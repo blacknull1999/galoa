@@ -144,7 +144,14 @@ addEventListener('keydown', e => {
 })
 addEventListener('resize', resize)
 
-const get = f => fetch(f).then(r => { if (!r.ok) throw Error(f); return r.arrayBuffer() })
+// Một lần tải có thể treo hoặc trượt giữa đường, nên quá 12 giây thì bỏ và tải lại.
+const get = async (f, n = 5) => {
+  try {
+    const r = await fetch(f, { signal: AbortSignal.timeout(n > 2 ? 12000 : 60000) })
+    if (!r.ok) throw Error(f)
+    return await r.arrayBuffer()
+  } catch (e) { if (n < 2) throw e; await new Promise(r => setTimeout(r, 300)); return get(f, n - 1) }
+}
 const [code, ...fonts] = await Promise.all([get('page.wasm'), ...[0, 1, 2, 3, 4].map(i => get(i + '.ttf'))])
 app = (await WebAssembly.instantiate(code, { page })).instance.exports
 fonts.forEach(f => give(app.font, f))
