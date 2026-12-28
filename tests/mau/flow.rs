@@ -147,7 +147,8 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
     let p = drive(p, |v| { assert!(v.s("instructions").contains("strict, fast examiner")); "{\"says\": \"đúng\", \"ok\": true, \"issues\": []}".into() });
     assert!(p.stage == STAGES && p.graph.solved() && p.checked && p.text.proof[0].text == "Lời của tôi.", "{}", p.error);
 }
-#[test] fn no_key_is_a_clear_error() { assert_eq!(gpt(&crate::obj! { "base" => "https://a.b" }).ask("", &[user("x")], "low", &Stop::default()).unwrap_err(), "NO_KEY") }
+/// Cần Codex thật; máy chưa cài (như máy build của GitHub) thì bỏ qua.
+#[test] fn no_key_is_a_clear_error() { if crate::engine::proc::which("codex").is_none() { return } assert_eq!(gpt(&crate::obj! { "base" => "https://a.b" }).ask("", &[user("x")], "low", &Stop::default()).unwrap_err(), "NO_KEY") }
 /// Chat với AI giả, qua Codex thật (máy chưa cài thì bỏ qua): thiếu dữ kiện thì hỏi lại, đủ rồi thì tự chốt đề; lần sau AI thấy cả cuộc nói chuyện.
 #[test] fn chat_settles_when_ready() {
     if crate::engine::proc::which("codex").is_none() { return }
