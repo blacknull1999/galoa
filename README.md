@@ -37,7 +37,5 @@ cargo test whole_flow -- --ignored --nocapture
 - `src/cli.rs` dòng lệnh, MCP và API, dùng chung một bảng lệnh
 - `src/engine/` xử lý: `chat` nói chuyện và chốt đề, `flow` sáu bước, `agent` vòng lặp của một agent, `ai` gọi các CLI, `tools` công cụ Lean cho agent (MCP, chỉ nghe trên máy này), `log` nhật ký, `files` tệp kèm, `markdown` đổi chữ dán từ web, `ear`, `voice`, `zipformer`, `tongues` nghe, `say`, `tts`, `phone` đọc, `live` và `turns` trò chuyện trực tiếp, `lean` biên dịch, `graph` đồ thị và khử lặp, `paper` ghi PDF và TeX, `setup` tải Lean
 - `src/os/` phần riêng của Windows, macOS, Linux
-- `bo-de/` bộ đề và kết quả đo bước dịch đề sang Lean
+- `bo-de/` bộ đề và kết quả đo bước dịch đề sang Lean; `bo-de/hinh/` 261 bài hình kèm chứng minh
 - `assets/Export.lean` xuất cây biểu thức từ Lean; `assets/mau.tex` mẫu TeX chung cho mọi bài; `tests/mau/` mẫu và bài thử
-
-Ghi công: phông DejaVu cho trang web (rút gọn, `assets/web/LICENSE_DEJAVU`); mô hình nghe TinyASR của Telegram (GPL-3.0, app tải về khi cần), cách giải mã theo Zipformer của k2-fsa/icefall (Apache-2.0); giọng đọc VieNeu-TTS và phiên âm sea-g2p (Apache-2.0); cách đặt công thức và ngắt dòng theo TeX, đọc trong mã Tectonic (MIT).
