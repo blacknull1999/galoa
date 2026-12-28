@@ -22,7 +22,7 @@ pub fn user(s: impl Into<String>) -> Turn { Turn { user: true, text: s.into() } 
 /// Các agent chọn được, theo đúng thứ tự trong cài đặt.
 pub const TOOLS: [&str; 3] = ["claude", "codex", "hermes"];
 pub const TOOL_NAMES: [&str; 3] = ["Claude Code", "Codex", "Hermes"];
-const CLAUDE: usize = 0; const CODEX: usize = 1; const HERMES: usize = 2;
+pub const CLAUDE: usize = 0; const CODEX: usize = 1; const HERMES: usize = 2;
 /// Một Claude Code hoặc Hermes đang chạy, cùng những lượt nó đã nghe và nói.
 struct Line { talk: proc::Talk, who: String, seen: Vec<String> }
 /// CLI trên máy: dùng được, chưa cài, hay chưa đăng nhập.

@@ -18,6 +18,15 @@ impl Slot {
     }
     fn with(&self, block: &str) -> String { [&self.before, block, &self.after].into_iter().filter(|s| !s.trim().is_empty()).map(|s| s.trim_matches('\n')).collect::<Vec<_>>().join("\n\n") }
 }
+/// Mở đầu ghi chú "đề sai" đã được Lean xác nhận. Bài cũ không có dấu này vì khi đó chỉ là lời AI.
+pub const SURE: &str = "LEAN|";
+/// Phát biểu do app viết, AI chỉ được viết phần chứng minh.
+fn denial(code: &str, name: &str, body: &str) -> String { format!("{}\n\ntheorem goal_is_false : ¬ (type_of% @{name}) := by\n{}\n", code.trim_end(), body.lines().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n")) }
+fn denied(r: &Raw) -> Res<()> {
+    let d = r.find("goal_is_false").ok_or("the theorem goal_is_false is missing")?;
+    if d.axioms.iter().any(|a| !SOUND.contains(&&**a)) { return Err("the proof of the negation must be complete, without `sorry`".into()) }
+    Ok(())
+}
 /// Tên một định lý dùng làm tên tệp.
 fn tag(name: &str) -> String { short(name).chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect() }
 /// Những khai báo còn bỏ trống, theo thứ tự trong tệp.
@@ -156,6 +165,8 @@ impl Run {
     }
     /// Agent giỏi nhất: phát biểu, giải và chia nhỏ.
     fn brain(&self) -> usize { ai::lead(&self.ais) }
+    /// Bài hình khó còn sót lại: Opus qua Claude Code, không có thì agent giỏi nhất.
+    fn deep(&self) -> usize { self.ais.iter().position(|a| a.tool == ai::CLAUDE && a.model.contains("opus")).unwrap_or(self.brain()) }
     /// Các agent chứng minh bổ đề, người lập khung đứng đầu.
     fn team(&self) -> Vec<usize> { let b = self.brain(); std::iter::once(b).chain((0..self.ais.len()).filter(|&i| i != b && !self.ais[i].small())).collect() }
     /// Người so phát biểu với đề: không phải người đã viết nó, khi có từ hai agent.
@@ -174,7 +185,7 @@ impl Run {
                 match good(&r.text) {
                     Ok(x) => return Ok(Some(x)),
                     Err(_) if self.halt() => return Err("STOPPED".into()),
-                    Err(e) => { if system == prompts::GEOMETRY { self.note("Geometry", "draw", &e) } else { self.note("Lean", "lean", &e) } t.push(Turn { user: false, text: r.text }); t.push(ai::user(format!("This was not accepted:\n{e}\n\nSend the corrected answer in full, in the same form."))) }
+                    Err(e) => { if [prompts::GEOMETRY, prompts::STEPS].contains(&system) { self.note("Geometry", "draw", &e) } else { self.note("Lean", "lean", &e) } t.push(Turn { user: false, text: r.text }); t.push(ai::user(format!("This was not accepted:\n{e}\n\nSend the corrected answer in full, in the same form."))) }
                 }
             }
             Ok(None)
@@ -217,7 +228,22 @@ impl Run {
     fn left(&self, name: &str) -> Option<String> { std::fs::read_to_string(self.get().dir().join(format!("{}.false", tag(name)))).ok() }
     fn refute(&self, name: &str, why: &str) {
         self.note("Lean", "wrong", &format!("{}: {why}", short(name)));
-        if name == self.get().goal { self.edit(|p| p.note = cut(why, 600)) } else { let _ = std::fs::write(self.get().dir().join(format!("{}.false", tag(name))), cut(why, 1500)); }
+        if name == self.get().goal {
+            // Nói cả đề sai là chuyện lớn: chỉ nhận khi Lean chứng minh được phủ định. Không được thì coi như chưa giải ra, và không hỏi lại lần nữa.
+            if self.get().log.iter().any(|l| l.text == "DOUBT|") { return }
+            match self.disprove(name, why) { Ok(true) => self.edit(|p| p.note = format!("{SURE}{}", cut(why, 600))), _ if self.halt() => {} _ => self.note("Lean", "", "DOUBT|") }
+        } else { let _ = std::fs::write(self.get().dir().join(format!("{}.false", tag(name))), cut(why, 1500)); }
+    }
+
+    /// Biến phản ví dụ của AI thành chứng minh Lean cho phủ định của `name`.
+    fn disprove(&self, name: &str, why: &str) -> Res<bool> {
+        let code = self.get().code;
+        let good = |s: &str| {
+            let body = tags(s, "lean").last().map_or("", |x| x.1).trim_matches(['\n', '\r']).to_string();
+            if body.trim().is_empty() { return Err("your answer has no <lean> part".to_string()) }
+            denied(&self.sound(&self.raw(&code)?, self.check(&denial(&code, name, &body), true)?, &[name])?)
+        };
+        Ok(self.press(self.brain(), "Prover", prompts::PROVE, &prompts::disprove(&code, name, why), "medium", 3, &good)?.is_some())
     }
 
     // 1. Đề bài thành phát biểu Lean, rồi người khác dịch ngược để so với đề.
@@ -275,7 +301,15 @@ impl Run {
             if g.checked > 0 { continue }
             let t = std::time::Instant::now();
             // Bộ kiểm không đồng ý cũng coi như chưa chứng minh được.
-            let r = geo::prove(&mut g, &self.stop).unwrap_or_else(|e| { self.note("Geometry", "", &e); false });
+            let try_with = |g: &mut _, step| geo::prove(g, step, &self.stop).unwrap_or_else(|e| { self.note("Geometry", "", &e); false });
+            let mut r = false;
+            for step in geo::STEPS { if !r && !self.halt() { r = try_with(&mut g, step) } }
+            // Tự tìm không ra thì AI đoán điểm phụ từ đề, chứng minh vẫn là việc của máy.
+            if !r && !self.halt() {
+                self.note("Geometry", "", &format!("NO_POINTS|{} ({} s)", g.goal, t.elapsed().as_secs()));
+                let p = self.get();
+                if let Some(q) = self.press(self.deep(), "Planner", prompts::STEPS, &prompts::steps(&p.input, &g.state, &g.place.join("\n"), &geo::words()), "medium", 3, &|s| geo::plan(s, &g, &self.stop)).unwrap_or_else(|e| { if !self.halt() { self.note("Geometry", "", &e) } None }) { (g, r) = (q, true) }
+            }
             if self.halt() { return Ok(()) }
             if !r {
                 self.note("Geometry", "", &format!("NO_PROOF|{} ({} s)", g.goal, t.elapsed().as_secs()));

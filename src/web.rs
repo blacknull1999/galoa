@@ -81,7 +81,14 @@ fn nap(ms: u64) { std::thread::sleep(Duration::from_millis(ms)) }
 fn key(name: &str) -> std::path::PathBuf { std::path::PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()).join(".ssh").join(name) }
 /// VPS chỉ chuyển tiếp: `tên@máy https://địa-chỉ`.
 #[derive(Clone)] struct Vps { login: String, url: String }
-impl Vps { fn read(s: &str) -> Option<Vps> { let mut w = s.split_whitespace(); let (l, u) = (w.next()?, w.next()?); (l.contains('@') && !l.starts_with('-') && u.starts_with("https://")).then(|| Vps { login: l.into(), url: u.trim_end_matches('/').into() }) } }
+impl Vps {
+    fn read(s: &str) -> Option<Vps> { let mut w = s.split_whitespace(); let (l, u) = (w.next()?, w.next()?); (l.contains('@') && !l.starts_with('-') && u.starts_with("https://")).then(|| Vps { login: l.into(), url: u.trim_end_matches('/').into() }) }
+    /// Chạy ngay trong `.ssh` nên chỉ cần tên tệp: đường dẫn có dấu nháy thì `ssh` của Git không đọc được. Chỉ dùng đúng một khoá, và chỉ nối tới VPS có khoá đã ghi.
+    fn args(&self, port: u16) -> Vec<String> {
+        let o = ["BatchMode=yes", "IdentitiesOnly=yes", "ForwardAgent=no", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ServerAliveCountMax=3", "ConnectTimeout=15", "StrictHostKeyChecking=yes", "IdentityFile=galoa", "UserKnownHostsFile=galoa.hosts"];
+        o.iter().flat_map(|o| ["-o", o]).chain(["-F", "none", "-v", "-N", "-T", "-R", &format!("127.0.0.1:{PORT}:127.0.0.1:{port}"), &self.login]).map(String::from).collect()
+    }
+}
 /// Một lần mở đường ra ngoài: `ssh` tới VPS nếu có, không thì `cloudflared`.
 #[derive(Default)] struct Way { vps: Option<Vps>, link: String, up: bool, bad: u32, /** Lỗi gần nhất nó in ra. */ why: String }
 impl Way {
@@ -89,10 +96,7 @@ impl Way {
         let mut c = proc::quiet(&proc::which(if self.vps.is_some() { "ssh" } else { "cloudflared" }).ok_or(std::io::ErrorKind::NotFound)?);
         os::group(&mut c);
         if let Some(v) = &self.vps {
-            let path = |n: &str| format!("\"{}\"", key(n).display().to_string().replace('\\', "/"));
-            // Chỉ dùng đúng một khoá, và chỉ nối tới VPS có khoá đã ghi.
-            for o in ["BatchMode=yes", "IdentitiesOnly=yes", "ForwardAgent=no", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ServerAliveCountMax=3", "ConnectTimeout=15", "StrictHostKeyChecking=yes", &format!("IdentityFile={}", path("galoa")), &format!("UserKnownHostsFile={}", path("galoa.hosts"))] { c.arg("-o").arg(o); }
-            c.args(["-F", "none", "-v", "-N", "-T", "-R", &format!("127.0.0.1:{PORT}:127.0.0.1:{port}"), &v.login]);
+            c.current_dir(key("")).args(v.args(port));
         } else {
             // Cấu hình riêng của máy có thể đổi hướng đường hầm, nên trỏ vào một tệp trống.
             let cfg = store::dir().join("web").join("cloudflared.yml");
@@ -424,6 +428,18 @@ mod tests { use super::*;
         assert!(w.hear("galoa@1.2.3.4: Permission denied (publickey).\r", "ma").is_none() && w.why.ends_with("(publickey).") && !w.up);
         let up = "debug1: remote forward success for: listen 127.0.0.1:8711, connect 127.0.0.1:8711\r";
         assert!(matches!(w.hear(up, "ma"), Some(Event::Web(true, l)) if l == "https://a.b/ma/") && w.hear(up, "ma").is_none());
+    }
+    /// Máy có thể có nhiều `ssh` (của Windows, của Git), bản nào đứng trước trong PATH cũng phải đọc được lệnh. `-G` chỉ đọc lệnh, không nối đi đâu.
+    #[test] fn every_ssh_understands() {
+        let v = Vps::read("galoa@1.2.3.4 https://a.b").unwrap();
+        assert!(!v.args(1).iter().any(|a| a.contains(['"', '\'', '\\', ' '])));
+        for d in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+            let Some(exe) = proc::which(&d.join("ssh").to_string_lossy()) else { continue };
+            let o = proc::quiet(&exe).arg("-G").args(v.args(1)).output().unwrap();
+            let said = String::from_utf8_lossy(&o.stdout).to_lowercase();
+            assert!(o.status.success() && said.contains("identityfile galoa") && said.contains("userknownhostsfile galoa.hosts"), "{}: {}", exe.display(), String::from_utf8_lossy(&o.stderr));
+            println!("{}", exe.display());
+        }
     }
     #[test] fn finds_the_link() { assert_eq!(public("INF |  https://a-b-c.trycloudflare.com   |").unwrap(), "https://a-b-c.trycloudflare.com"); assert!(public("Requesting https://api.trycloudflare.com/tunnel").is_none() && public("https://evil.com/.trycloudflare.com").is_none() && public("x").is_none()) }
     #[test] fn gives_the_link_only_when_it_works() {

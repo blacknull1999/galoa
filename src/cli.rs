@@ -100,7 +100,7 @@ fn state(p: &Project) -> V {
 fn full(p: &Project) -> V {
     let mut v = state(p);
     let last = p.chat.last().filter(|l| l.who == "ai").map_or("", |l| &l.text);
-    v.set("problem", &p.input).set("statement", &p.claim).set("reply", last).set("issues", p.issues.iter().chain(std::iter::once(&p.note).filter(|n| !n.is_empty())).map(V::from).collect::<Vec<_>>())
+    v.set("problem", &p.input).set("statement", &p.claim).set("reply", last).set("issues", p.issues.iter().chain(std::iter::once(&p.note.replace(crate::engine::flow::SURE, "Lean: ")).filter(|n| !n.is_empty())).map(V::from).collect::<Vec<_>>())
         .set("open_lemmas", p.graph.open().iter().map(|&i| V::from(&p.graph.nodes[i].name)).collect::<Vec<_>>()).set("agents", &p.model).set("ai_tokens", p.spent as f64)
         .set("proof_tokens", crate::obj! { "before" => p.before, "after" => p.after });
     let next = if engine::busy(&p.id) { "call `wait` again" } else if !p.settled { "answer with `chat`, or `resume` to solve it as it is" } else if p.stage < STAGES { "`resume` to continue" } else { "`show` part text or lean, or `export`" };

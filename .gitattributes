@@ -1,0 +1,2 @@
+# Tệp chữ được nhúng thẳng vào app, nên máy nào cũng phải lấy về đúng LF.
+* text=auto eol=lf

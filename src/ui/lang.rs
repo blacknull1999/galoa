@@ -78,6 +78,15 @@ pub const EXTRA: T = ["Auxiliary points", "辅助点", "Вспомогатель
 pub const TO_PROVE: T = ["To prove", "求证", "Доказать", "Cần chứng minh"];
 const ON_CIRCLE: T = [" on a circle", " 共圆", " на одной окружности", " cùng thuộc một đường tròn"];
 const ON_LINE: T = [" on a line", " 共线", " на одной прямой", " thẳng hàng"];
+/// Điều kiện vị trí.
+const PLACES: [(&str, T); 6] = [
+    (" in this order", [" in this order", " 依次排列", " в этом порядке", " theo thứ tự này"]),
+    (" on the same side of ", [" on the same side of ", " 在同侧：", " по одну сторону от ", " cùng phía đối với "]),
+    (" on opposite sides of ", [" on opposite sides of ", " 在异侧：", " по разные стороны от ", " khác phía đối với "]),
+    (" inside ", [" inside ", " 在内部：", " внутри ", " nằm trong "]),
+    (" outside ", [" outside ", " 在外部：", " вне ", " nằm ngoài "]),
+    (" convex", [" convex", " 为凸多边形", " — выпуклый", " lồi"]),
+];
 pub const GEO_YES: T = ["The geometry prover solved this problem, and an independent checker verified all {} facts and deductions.", "几何求解器解出了此题，独立检查器核验了全部 {} 条已知与推理。", "Задачу решил решатель геометрии; независимая проверка подтвердила все факты и выводы: {}.", "Bộ giải hình đã giải bài này; bộ kiểm độc lập đã soát đủ {} dữ kiện và suy luận."];
 pub const GEO_AI: T = ["The translation of the problem and the prose are by AI ({}): compare “Given” with your problem.", "题目转写与文字由 AI（{}）完成：请将“已知”与原题对照。", "Перевод условия и текст сделал ИИ ({}): сверьте «Дано» с условием.", "Phần dịch đề và lời văn do AI viết ({}): hãy so mục “Đề cho” với đề của bạn."];
 pub const PROVEN: T = ["Proven", "已证明", "Доказано", "Đã chứng minh"];
@@ -94,6 +103,7 @@ pub const AXIOMS: T = ["Axioms used: {}.", "使用的公理：{}。", "Испо�
 pub const NONE: T = ["none", "无", "нет", "không có"];
 pub const BY_AI: T = ["The prose was written by AI ({}). The kernel checks the proof, not the prose, nor whether the Lean statement matches the problem.", "文字由 AI（{}）撰写。内核检查证明，但不检查文字，也不检查 Lean 陈述是否与题目一致。", "Текст написан ИИ ({}). Ядро проверяет доказательство, но не текст и не соответствие утверждения Lean задаче.", "Lời văn do AI ({}) viết. Nhân Lean kiểm chứng minh, không kiểm lời văn, cũng không kiểm phát biểu Lean có đúng ý đề hay không."];
 pub const MAYBE: T = ["Check the problem statement: {}", "请核对题目：{}", "Проверьте условие: {}", "Kiểm lại đề: {}"];
+pub const DENIED: T = ["The formal statement is false; Lean has proved its negation. {}", "形式化命题为假，Lean 已证明其否定。{}", "Формальное утверждение ложно; Lean доказал его отрицание. {}", "Phát biểu này sai; Lean đã chứng minh phủ định của nó. {}"];
 pub const FALSE: T = ["The model believes this is false; Lean has not verified that. {}", "模型认为该命题为假，但 Lean 未予验证。{}", "Модель считает это ложным; Lean этого не проверял. {}", "Mô hình cho là đề sai; Lean chưa kiểm chứng điều này. {}"];
 pub const TOKENS: T = ["{} tokens", "{} 个词元", "{} токенов", "{} token"];
 
@@ -113,7 +123,9 @@ pub const EMPTY: T = ["Nothing here yet", "暂无内容", "Пока пусто",
 
 const WHO: [(&str, T); 10] = [("Geometry", ["Geometry prover", "几何求解器", "Решатель геометрии", "Bộ giải hình"]), ("Reader", ["Reader", "读取", "Чтец", "Đọc tệp"]), ("Statement", ["Statement", "陈述", "Формулировка", "Phát biểu"]), ("Planner", ["Solver", "求解", "Решатель", "Người giải"]), ("Prover", ["Prover", "证明", "Доказывающий", "Chứng minh bổ đề"]), ("Splitter", ["Splitter", "拆分", "Разбиение", "Chia nhỏ"]), ("Grader", ["Reviewer", "核对", "Проверяющий", "Người đối chiếu đề"]), ("Shortener", ["Shortener", "精简", "Редактор", "Rút gọn"]), ("Writer", ["Writer", "转述", "Автор", "Người viết"]), ("Lean", ["Lean", "Lean", "Lean", "Lean"])];
 const KINDS: [(&str, T); 13] = [("draw", ["checked the figure", "检查图形", "проверил чертёж", "vẽ thử hình"]), ("say", ["thinks", "思考", "думает", "nghĩ"]), ("lean", ["Lean answers", "Lean 回复", "ответ Lean", "Lean trả lời"]), ("search", ["searches", "搜索", "ищет", "tìm"]), ("read", ["reads", "阅读", "читает", "đọc"]), ("pass", ["accepted", "通过", "принято", "được nhận"]), ("steer", ["message", "留言", "сообщение", "lời dặn"]), ("shrink", ["summarised", "已总结", "сводка", "tóm tắt"]), ("wrong", ["says it is false", "认为为假", "считает ложным", "cho là sai"]), ("grade", ["remarks", "意见", "замечания", "nhận xét"]), ("tidy", ["result", "结果", "итог", "kết quả"]), ("write", ["wrote", "撰写", "написал", "đã viết"]), ("marks", ["marks", "评分", "оценка", "chấm"])];
-const ERRORS: [(&str, T); 36] = [
+const ERRORS: [(&str, T); 38] = [
+    ("DOUBT", ["An AI claims that the statement is false, but Lean could not confirm it. This is not counted; the problem is just not solved yet.", "AI 声称该命题为假，但 Lean 未能证实。此说法不予采信，该题只是尚未解出。", "ИИ утверждает, что условие ложно, но Lean этого не подтвердил. Это не засчитано: задача просто ещё не решена.", "AI nói đề sai nhưng Lean không xác nhận được, nên không tính; bài chỉ là chưa giải ra."]),
+    ("NO_POINTS", ["The geometry prover found no proof by itself, so the AI suggests auxiliary points:", "几何求解器自行未找到证明，由 AI 提示辅助点：", "Решатель геометрии сам не нашёл доказательства, ИИ подсказывает вспомогательные точки:", "Bộ giải hình tự tìm chưa ra, nhờ AI gợi ý điểm phụ:"]),
     ("NO_PROOF", ["The geometry prover found no proof, so the problem goes on to Lean:", "几何求解器未找到证明，转由 Lean 处理：", "Решатель геометрии не нашёл доказательства, задачу берёт Lean:", "Bộ giải hình chưa tìm ra chứng minh, bài chuyển sang Lean:"]),
     ("OPEN", ["Some lemmas are still unproven. Continue to try again, or give a hint in the chat.", "仍有引理未证明。可继续重试，或在对话中给出提示。", "Некоторые леммы ещё не доказаны. Продолжите или дайте подсказку в чате.", "Còn bổ đề chưa chứng minh được. Bấm chạy tiếp để thử lại, hoặc gợi ý trong chat."]),
     ("NO_SPEAKER", ["The speaker could not be opened.", "无法打开扬声器。", "Не удалось открыть динамик.", "Không mở được loa."]),
@@ -181,7 +193,7 @@ const RULES: [(&str, T); 32] = [
 ];
 pub fn rule(s: &str) -> &str { find(&RULES, s).unwrap_or(s) }
 /// Mệnh đề của bộ giải hình gần như chỉ có ký hiệu; dịch nốt vài chữ còn lại.
-pub fn claim(s: &str) -> String { s.replace(" on a line", t(ON_LINE)).replace(" on a circle", t(ON_CIRCLE)).replace(" and ", "; ") }
+pub fn claim(s: &str) -> String { let s = s.replace(" on a line", t(ON_LINE)).replace(" on a circle", t(ON_CIRCLE)).replace(" and ", "; "); PLACES.iter().fold(s, |s, x| s.replace(x.0, t(x.1))) }
 fn find(l: &[(&str, T)], s: &str) -> Option<&'static str> { l.iter().find(|x| x.0 == s).map(|x| t(x.1)) }
 /// Tên ghế; phần sau dấu chấm giữa là bổ đề đang làm.
 pub fn who(s: &str) -> String { let (a, b) = s.split_once(" · ").unwrap_or((s, "")); let a = find(&WHO, a).unwrap_or(a); if b.is_empty() { a.into() } else { format!("{a} · {b}") } }

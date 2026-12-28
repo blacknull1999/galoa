@@ -39,7 +39,7 @@ fn state(p: &Project) -> String {
     let step = ["formal statement", "solving and cutting into lemmas", "proving the lemmas", "splitting what is stuck", "shortening", "final check and prose", "finished"][p.stage.min(STAGES)];
     let mut s = format!("problem: {}\nstep: {step} ({})\n", cut(&p.input, 3000), if p.running { "running" } else if p.stage >= STAGES { "done" } else { "stopped" });
     if !p.error.is_empty() { s += &format!("error: {}\n", cut(&p.error, 400)) }
-    if !p.note.is_empty() { s += &format!("the statement seems to be false: {}\n", cut(&p.note, 600)) }
+    if !p.note.is_empty() { s += &match p.note.strip_prefix(super::flow::SURE) { Some(w) => format!("the formal statement is false, Lean has proved its negation: {}\n", cut(w, 600)), None => format!("a model claimed that the statement is false, nothing has verified that: {}\n", cut(&p.note, 600)) } }
     if !p.geo.is_empty() { s += &format!("geometry problem, handled by the geometry prover instead of Lean; proved and re-checked in full: {}\n{}\n", p.solved(), cut(&super::geo::script(&p.geo), 8000)) }
     if !p.code.is_empty() { s += &format!("accepted by the Lean kernel in full: {}\nLean file:\n{}\n", p.graph.solved(), cut(&p.code, 6000)) }
     if p.stage >= STAGES { for c in &p.text.proof { s += &format!("prose of {}: {}\n", c.name, cut(&c.text, 2500)) } }

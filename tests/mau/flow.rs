@@ -211,6 +211,32 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
         assert!(a.unwrap().geometry == Some(kind > 0) && p.error.is_empty() && p.geo.len() >= kind.min(1) && (kind == 0 || p.solved()), "#{n}");
     }); });
 }
+/// Lời "đề sai" chỉ được nhận khi Lean chứng minh được phủ định. Cần Lean, không cần AI.
+#[test] #[ignore] fn real_denial() {
+    let test = |claim: &str, body: &str| {
+        let code = format!("theorem goal {claim} := by\n  sorry");
+        let c = lean::check(&denial(&code, "goal", body), true, &|| false).unwrap();
+        match (c.ok, &c.raw) { (true, Some(r)) => denied(r), _ => Err(c.say(400)) }
+    };
+    let sums = "(x y : ℝ) (h : 0 < x) : x < x + y";
+    assert_eq!(test(sums, "intro h\nhave := h 1 (-1) one_pos\nnorm_num at this"), Ok(()));
+    assert!(test(sums, "sorry").is_err() && test("(x : ℝ) : 0 ≤ x ^ 2", "intro h\nhave := h 1\nnorm_num at this").is_err());
+}
+/// AI suy luận điểm phụ cho một bài khó, bỏ qua phần tự tìm. AI chỉ thấy đề và bản dịch. `cargo test real_plan -- --ignored --nocapture`
+#[test] #[ignore] fn real_plan() {
+    let input = "Cho tam giác đều ABC. Các điểm A1, B1, C1 nằm bên trong tam giác ABC sao cho BA1 = A1C, CB1 = B1A, AC1 = C1B và ∠BA1C + ∠CB1A + ∠AC1B = 480°. Gọi A2 là giao điểm của BC1 và CB1, B2 là giao điểm của CA1 và AC1, C2 là giao điểm của AB1 và BA1. Chứng minh rằng nếu tam giác A1B1C1 không có hai cạnh nào bằng nhau thì các đường tròn ngoại tiếp của các tam giác AA1A2, BB1B2, CC1C2 cùng đi qua hai điểm chung.";
+    let state = "a b c = ieq_triangle a b c; a1 = on_bline a1 b c; b1 = on_bline b1 c a; p = on_aline p a a1 c b a1; c1 = on_bline c1 a b, on_aline c1 a p a c b1; a2 = intersection_ll a2 b c1 c b1; b2 = intersection_ll b2 c a1 a c1; c2 = intersection_ll c2 a b1 b a1; x = on_circum x a a1 a2, on_circum x b b1 b2 ? cyclic c c1 c2 x";
+    let stop = Stop::default();
+    let g = geo::read(&format!("<geo>{state}</geo><where>\ninside a1 a b c\ninside b1 a b c\ninside c1 a b c\nangle b a1 c + c b1 a + a c1 b = 480\ndiffer a1 b1 b1 c1\ndiffer b1 c1 c1 a1\ndiffer c1 a1 a1 b1\n</where>"), &stop).unwrap().remove(0);
+    let ai = Ai::all(&crate::obj! {});
+    let room = Arc::new(Room::new(Project::new(input.into(), 3), channel().0, || {}));
+    let r = Run { ais: ai, down: Default::default(), room, stop: stop.clone(), mail: Mail::default() };
+    let t = std::time::Instant::now();
+    let q = r.press(r.deep(), "Planner", prompts::STEPS, &prompts::steps(input, &g.state, &g.place.join("\n"), &geo::words()), "medium", 3, &|s| geo::plan(s, &g, &stop));
+    println!("{:?} token {}", t.elapsed(), r.get().spent);
+    for l in &r.get().log { println!("[{} · {}] {}\n", l.who, l.kind, l.text) }
+    println!("KẾT QUẢ {:?}", q.map(|q| q.map(|q| (q.checked, q.extra))));
+}
 /// Bộ giải hình bó tay (ở đây là một điều sai) thì bài về bước đầu, đi luồng Lean.
 fn stuck(ais: Vec<Arc<Ai>>, n: usize) -> Run {
     let mut p = Project::new("Cho tam giác ABC có tâm nội tiếp I, tâm đường tròn chín điểm N. Chứng minh đường tròn chín điểm tiếp xúc với đường tròn nội tiếp.".into(), 3);

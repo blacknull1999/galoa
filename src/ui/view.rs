@@ -32,7 +32,7 @@ impl Col {
 fn notes(p: &Project) -> Vec<(&'static str, String)> {
     let g = &p.graph;
     let mut o = vec![];
-    if !p.note.is_empty() { o.push(("warn", lang::with(lang::FALSE, &p.note))) }
+    if !p.note.is_empty() { o.push(("warn", match p.note.strip_prefix(crate::engine::flow::SURE) { Some(w) => lang::with(lang::DENIED, w), None => lang::with(lang::FALSE, &p.note) })) }
     o.extend(p.issues.iter().map(|s| ("warn", lang::with(lang::MAYBE, s))));
     if p.stage >= 6 && !p.geo.is_empty() && p.solved() { o.push(("check", format!("{} {}", lang::with(lang::GEO_YES, &p.geo.iter().map(|g| g.checked).sum::<usize>().to_string()), lang::with(lang::GEO_AI, &p.model)))) }
     if p.stage >= 6 && !g.nodes.is_empty() {

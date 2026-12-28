@@ -36,8 +36,8 @@ fn done() -> Project {
 fn hinh() -> Project {
     let stop = crate::engine::ai::Stop::default();
     let mut p = Project::new("Cho tam giác *ABC* vuông tại *C*, *D* là chân đường cao kẻ từ *C*. Điểm *X* nằm trên đoạn *CD*. Lấy *K* trên *AX* sao cho *BK* = *BC* và *L* trên *BX* sao cho *AL* = *AC*. Gọi *M* là giao điểm của *AL* và *BK*. Chứng minh *MK* = *ML*.".into(), 3);
-    p.geo = crate::engine::geo::read(&format!("<geo>{}\na b c = triangle a b c; o = circle o a b c; h = orthocenter h a b c; x = midpoint x b c; y = midpoint y a c; g = on_line g a x, on_line g b y ? coll o g h</geo>", crate::engine::geo::tests::IMO), &stop).unwrap();
-    for g in &mut p.geo { assert!(crate::engine::geo::prove(g, &stop).unwrap()) }
+    p.geo = crate::engine::geo::read(&format!("<geo>{}\na b c = triangle a b c; o = circle o a b c; h = orthocenter h a b c; x = midpoint x b c; y = midpoint y a c; g = on_line g a x, on_line g b y ? coll o g h</geo><where>\norder c x d\norder a k x\norder b l x\ninside m a b x\nopposite a b c d\nangle a b c < 90</where>", crate::engine::geo::tests::IMO), &stop).unwrap();
+    for g in &mut p.geo { assert!(crate::engine::geo::prove(g, crate::engine::geo::STEPS[0], &stop).unwrap()) }
     (p.id, p.title, p.stage, p.settled, p.geometry, p.model) = ("e5".into(), "IMO 2012, bài 5".into(), 6, true, Some(true), "opus".into());
     p.text = Text { title: "Hai tiếp tuyến bằng nhau".into(), subtitle: "Chứng minh qua phương tích và một điểm phụ".into(), intro: String::new(), cards: vec![card("goal", "", "Đoạn *MK* bằng đoạn *ML*.")], proof: vec![card("goal", "", "Vì ∡BCA = 90° và CD ⟂ AB nên BC² = BD · BA (5).\n\nDo đó hai tam giác *BKD* và *BAK* đồng dạng (9).")] };
     p.say("Geometry", "draw", "a b c = triangle a b c ? coll a b c\nThe goal is false on a diagram"); p.say("Geometry", "", "NO_PROOF|MK = LM (120 s)"); p.say("Geometry", "pass", "MK = LM");

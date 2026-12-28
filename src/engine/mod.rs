@@ -16,6 +16,7 @@ pub mod markdown;
 pub mod net;
 pub mod paper;
 pub mod phone;
+pub mod place;
 pub mod proc;
 pub mod project;
 pub mod prompts;
