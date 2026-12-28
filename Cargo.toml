@@ -1,0 +1,19 @@
+[package]
+# Tên và mô tả ở đây là nguồn duy nhất: tên exe, tên cửa sổ, chỗ cài, chỗ lưu đều lấy từ hai dòng này.
+name = "galoa-math"
+description = "Galoa Math"
+version = "0.1.0"
+# Kho GitHub công khai để tự cập nhật; để trống thì không cập nhật.
+repository = ""
+edition = "2021"
+
+[dependencies]
+
+[profile.release]
+# 3 chứ không phải "s": cửa sổ lớn, vẽ ở tỉ lệ 200% nhanh hơn rõ.
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[workspace]

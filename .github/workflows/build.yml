@@ -1,0 +1,119 @@
+# GitHub build app cho cả Windows, macOS và Linux: đẩy mã lên là có ba file cài ở tab Actions. Đẩy tag v<version> thì tự phát hành.
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Test
+        run: cargo test
+      - name: Build
+        run: |
+          cargo build --release
+          if ($LASTEXITCODE) { exit 1 }
+          $p = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
+          Copy-Item "target/release/$($p.name).exe" "$($p.name)-Setup.exe"
+          "APP=$($p.name)" >> $env:GITHUB_ENV
+      # Máy này chưa từng có app nên là phép thử cài đặt thật.
+      - name: Cài thử, gỡ thử
+        run: |
+          $find = { Get-ChildItem "$env:LOCALAPPDATA\Programs\*\$env:APP.exe" -ErrorAction SilentlyContinue }
+          Start-Process "./$env:APP-Setup.exe"
+          for ($i = 0; $i -lt 60 -and -not ((& $find) -and (Get-Process $env:APP -ErrorAction SilentlyContinue)); $i++) { Start-Sleep -Milliseconds 500 }
+          Start-Sleep 3
+          $exe = & $find
+          $n = @(Get-Process $env:APP -ErrorAction SilentlyContinue).Count
+          if (-not $exe -or $n -ne 1) { throw "Cài không đạt: tệp '$exe', $n tiến trình" }
+          Start-Process $exe.FullName '--uninstall --yes'
+          for ($i = 0; $i -lt 60 -and (& $find); $i++) { Start-Sleep -Milliseconds 500 }
+          if (& $find) { throw 'Gỡ không sạch' }
+          "Cài, chạy và gỡ đều đạt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.APP }}-Setup
+          path: ${{ env.APP }}-Setup.exe
+          if-no-files-found: error
+
+  linux:
+    # Bản Ubuntu cũ để file chạy được trên nhiều bản Linux hơn.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      # Máy trống không có phông nào; máy người dùng thì có sẵn.
+      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-wqy-microhei
+      - run: cargo test
+      - name: Build
+        run: |
+          cargo build --release
+          APP=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].name')
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          target/release/$APP --pack goi
+          tar -C goi -czf "$APP-linux.tar.gz" "$APP"
+      - name: Cài thử, gỡ thử
+        run: |
+          mkdir thu && tar -C thu -xf "$APP-linux.tar.gz"
+          export EXE="$HOME/.local/share/$APP/$APP"
+          xvfb-run -a bash -ec 'thu/$APP; sleep 3; test "$(pgrep -xc "${APP:0:15}")" = 1; "$EXE" --uninstall --yes; sleep 1; test ! -e "$EXE"'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.APP }}-linux
+          path: ${{ env.APP }}-linux.tar.gz
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo test
+      - name: Build cho cả chip Apple và Intel
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+          APP=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].name')
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          lipo -create target/*-apple-darwin/release/$APP -output "$APP"
+          "./$APP" --pack goi
+          codesign --force -s - goi/*.app
+          ditto -c -k --keepParent goi/*.app "$APP-macos.zip"
+      - name: Cài thử, gỡ thử
+        run: |
+          mkdir thu && tar -C thu -xf "$APP-macos.zip"
+          thu/*.app/Contents/MacOS/$APP; sleep 5
+          EXE=$(ls "$HOME"/Applications/*.app/Contents/MacOS/$APP)
+          test "$(pgrep -x "$APP" | wc -l | tr -d ' ')" = 1
+          "$EXE" --uninstall --yes; sleep 2; test ! -e "$EXE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.APP }}-macos
+          path: ${{ env.APP }}-macos.zip
+          if-no-files-found: error
+
+  release:
+    # Chỉ phát hành khi cả ba hệ đều đạt.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: goi
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          test "$GITHUB_REF_NAME" = "v$V" || { echo "Tag phải là v$V"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" goi/* --title "$GITHUB_REF_NAME" --generate-notes
