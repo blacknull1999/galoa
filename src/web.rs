@@ -1,8 +1,8 @@
 //! Trang web của app: người khác mở bằng trình duyệt, còn mọi việc vẫn chạy trên máy này, chung phần xử lý và danh sách bài với cửa sổ.
-//! Chỉ nghe ở 127.0.0.1; `cloudflared` mang nó ra ngoài. Đường dẫn có mã ngẫu nhiên, mỗi lần bật một mã khác, tự tắt sau một ngày.
+//! Chỉ nghe ở 127.0.0.1; `ssh` tới VPS hoặc `cloudflared` mang nó ra ngoài. Đường dẫn có mã ngẫu nhiên, mỗi lần bật một mã khác, tự tắt sau một ngày.
 //! Trình duyệt chỉ được làm đúng những việc trong `order`: không đụng tới agent, khoá, cài đặt máy, và không xoá được bài.
-use crate::{engine::{self, files, json::{parse, V}, log, markdown, paper::tex, proc, project::{Project, STAGES}, store, tools, Cmd, Event}, os, ui::{font::Fonts, lang, paper, sheet::Sheet}};
-use std::{collections::{HashMap, VecDeque}, io::{BufRead, BufReader, Read, Write}, net::{Shutdown, TcpListener, TcpStream}, process::Stdio, sync::{atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Receiver, Sender}, Arc, Condvar, Mutex, MutexGuard}, thread::spawn, time::{Duration, Instant}};
+use crate::{engine::{files, json::{parse, V}, log, markdown, paper::tex, proc, project::{Project, STAGES}, store, tools, Cmd, Event}, os, ui::{font::Fonts, lang, paper, sheet::Sheet}};
+use std::{collections::{HashMap, VecDeque}, io::{BufRead, BufReader, Read, Write}, net::{Shutdown, TcpListener, TcpStream}, process::Stdio, sync::{atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Receiver, RecvTimeoutError, Sender}, Arc, Condvar, Mutex, MutexGuard}, thread::spawn, time::{Duration, Instant}};
 
 const PORT: u16 = 8711;
 const DAY: Duration = Duration::from_secs(24 * 3600);
@@ -48,7 +48,7 @@ pub fn join((to, from): (Sender<Cmd>, Receiver<Event>), wake: fn()) -> (Sender<C
 fn shut() { HALL.turn.fetch_add(1, SeqCst); ring(); }
 fn on(turn: u64) -> bool { HALL.turn.load(SeqCst) == turn }
 
-/// Mở cổng, rồi mở đường ra ngoài nếu máy có `cloudflared`.
+/// Mở cổng, rồi mở đường ra ngoài qua VPS hoặc `cloudflared`.
 fn open(tx: Sender<Cmd>, tell: impl Fn(Event) + Send + Clone + 'static) {
     let turn = HALL.turn.fetch_add(1, SeqCst) + 1;
     let l = match TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind("127.0.0.1:0")) { Ok(l) => l, Err(e) => { tell(Event::Web(false, String::new())); return tell(Event::Failed(e.to_string())) } };
@@ -58,53 +58,82 @@ fn open(tx: Sender<Cmd>, tell: impl Fn(Event) + Send + Clone + 'static) {
     listen(l, code.clone(), tx, turn);
     spawn(move || {
         let from = Instant::now();
-        let here = format!("http://127.0.0.1:{port}/{code}/");
-        let Some(exe) = proc::which("cloudflared") else { tell(Event::Web(true, here)); tell(Event::Failed("NO_TUNNEL".into())); return watch(turn, from, None, &tell) };
-        // Cấu hình riêng của máy có thể đổi hướng đường hầm, nên trỏ vào một tệp trống.
-        let cfg = store::dir().join("web").join("cloudflared.yml");
-        let _ = store::put(&cfg, b"");
-        let job = os::Job::new();
-        let mut c = proc::quiet(&exe);
-        os::group(&mut c);
-        c.arg("tunnel").arg("--config").arg(&cfg).args(["--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let mut ch = match c.spawn() { Ok(c) => c, Err(e) => { tell(Event::Web(true, here)); tell(Event::Failed(format!("TUNNEL|{e}"))); return watch(turn, from, None, &tell) } };
-        job.add(&ch);
-        let (said, why) = (tell.clone(), Arc::new(Mutex::new(String::new())));
-        let (r, w) = (ch.stderr.take(), why.clone());
-        // Đọc hết những gì nó in, không thì nó đứng chờ.
-        spawn(move || {
-            let mut way = Way::default();
-            for s in r.into_iter().flat_map(|r| BufReader::new(r).split(b'\n').map_while(Result::ok)) {
-                let s = String::from_utf8_lossy(&s);
-                if let Some(e) = way.hear(&s, &code).filter(|_| on(turn)) { said(e) }
-                if let Some(e) = s.split(" ERR ").nth(1) { *hold(&w) = e.trim().chars().take(200).collect() }
-            }
-        });
-        watch(turn, from, Some(&mut ch), &tell);
-        job.kill();
-        let _ = ch.wait();
-        if on(turn) { shut(); tell(Event::Web(false, String::new())); tell(Event::Failed(format!("TUNNEL|{}", hold(&why)))) }
+        let vps = proc::which("ssh").and_then(|_| Vps::read(&std::fs::read_to_string(key("galoa.vps")).ok()?));
+        if vps.is_none() && proc::which("cloudflared").is_none() { tell(Event::Web(true, format!("http://127.0.0.1:{port}/{code}/"))); tell(Event::Failed("NO_TUNNEL".into())); while going(turn, from) { nap(300) } }
+        let mut bad = 0;
+        // Đứt thì nối lại. Qua VPS liên kết giữ nguyên, qua Cloudflare là liên kết mới.
+        while going(turn, from) {
+            let mut w = Way { vps: vps.clone(), ..Way::default() };
+            ride(&mut w, port, &code, turn, from, &tell);
+            if !going(turn, from) { break }
+            log::add("web", &w.why);
+            if w.up { bad = 0; tell(Event::Web(true, String::new())) } else { bad += 1; if bad == 2 { tell(Event::Failed(format!("TUNNEL|{}", w.why))) } }
+            let rest = Instant::now();
+            while going(turn, from) && rest.elapsed().as_secs() < 5 { nap(200) }
+        }
+        // Hết ngày thì tự tắt.
+        if on(turn) { shut(); log::add("web", "off after a day"); tell(Event::Web(false, String::new())) }
     });
 }
-/// Chờ tới khi tắt, hết một ngày, hoặc đường hầm đứt.
-fn watch(turn: u64, from: Instant, mut tunnel: Option<&mut std::process::Child>, tell: &impl Fn(Event)) {
-    while on(turn) {
-        if from.elapsed() > DAY { shut(); log::add("web", "off after a day"); return tell(Event::Web(false, String::new())) }
-        if tunnel.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) { return }
-        std::thread::sleep(Duration::from_millis(300));
+fn going(turn: u64, from: Instant) -> bool { on(turn) && from.elapsed() < DAY }
+fn nap(ms: u64) { std::thread::sleep(Duration::from_millis(ms)) }
+/// Tệp cạnh khoá SSH của người dùng: `galoa` (khoá), `galoa.vps` (địa chỉ), `galoa.hosts` (khoá của VPS).
+fn key(name: &str) -> std::path::PathBuf { std::path::PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()).join(".ssh").join(name) }
+/// VPS chỉ chuyển tiếp: `tên@máy https://địa-chỉ`.
+#[derive(Clone)] struct Vps { login: String, url: String }
+impl Vps { fn read(s: &str) -> Option<Vps> { let mut w = s.split_whitespace(); let (l, u) = (w.next()?, w.next()?); (l.contains('@') && !l.starts_with('-') && u.starts_with("https://")).then(|| Vps { login: l.into(), url: u.trim_end_matches('/').into() }) } }
+/// Một lần mở đường ra ngoài: `ssh` tới VPS nếu có, không thì `cloudflared`.
+#[derive(Default)] struct Way { vps: Option<Vps>, link: String, up: bool, bad: u32, /** Lỗi gần nhất nó in ra. */ why: String }
+impl Way {
+    fn start(&self, port: u16) -> std::io::Result<std::process::Child> {
+        let mut c = proc::quiet(&proc::which(if self.vps.is_some() { "ssh" } else { "cloudflared" }).ok_or(std::io::ErrorKind::NotFound)?);
+        os::group(&mut c);
+        if let Some(v) = &self.vps {
+            let path = |n: &str| format!("\"{}\"", key(n).display().to_string().replace('\\', "/"));
+            // Chỉ dùng đúng một khoá, và chỉ nối tới VPS có khoá đã ghi.
+            for o in ["BatchMode=yes", "IdentitiesOnly=yes", "ForwardAgent=no", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ServerAliveCountMax=3", "ConnectTimeout=15", "StrictHostKeyChecking=yes", &format!("IdentityFile={}", path("galoa")), &format!("UserKnownHostsFile={}", path("galoa.hosts"))] { c.arg("-o").arg(o); }
+            c.args(["-F", "none", "-v", "-N", "-T", "-R", &format!("127.0.0.1:{PORT}:127.0.0.1:{port}"), &v.login]);
+        } else {
+            // Cấu hình riêng của máy có thể đổi hướng đường hầm, nên trỏ vào một tệp trống.
+            let cfg = store::dir().join("web").join("cloudflared.yml");
+            let _ = store::put(&cfg, b"");
+            c.arg("tunnel").arg("--config").arg(&cfg).args(["--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")]);
+        }
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
+    }
+    /// Nghe một dòng nó in ra. Chỉ đưa liên kết khi đã nối xong, không thì người nhận mở ra trang lỗi.
+    fn hear(&mut self, s: &str, code: &str) -> Option<Event> {
+        let s = s.trim();
+        if let Some(v) = &self.vps {
+            if !s.is_empty() && !s.starts_with("debug") { self.why = s.chars().take(200).collect() }
+            if self.up || !s.contains("remote forward success") { return None }
+            self.link = format!("{}/{code}/", v.url);
+        } else {
+            if let Some(e) = s.split(" ERR ").nth(1) { self.why = e.trim().chars().take(200).collect() }
+            if self.up { return None }
+            if let Some(u) = public(s) { self.link = format!("{u}/{code}/") }
+            // Trượt hai lần thì báo một lần; cloudflared vẫn tự thử lại, nối được là liên kết hiện ra.
+            if s.contains(" ERR ") && !self.link.is_empty() { self.bad += 1; if self.bad == 2 { return Some(Event::Failed("BLOCKED".into())) } }
+            if !s.contains("Registered tunnel connection") || self.link.is_empty() { return None }
+        }
+        self.up = true;
+        Some(Event::Web(true, self.link.clone()))
     }
 }
-/// Đường hầm đang mở tới đâu. Địa chỉ được cấp trước khi nối xong, nên chỉ đưa liên kết khi đã nối, không thì người nhận mở ra trang lỗi.
-#[derive(Default)] struct Way { link: String, up: bool, bad: u32 }
-impl Way {
-    fn hear(&mut self, s: &str, code: &str) -> Option<Event> {
-        if self.up { return None }
-        if let Some(u) = public(s) { self.link = format!("{u}/{code}/") }
-        if s.contains("Registered tunnel connection") && !self.link.is_empty() { self.up = true; return Some(Event::Web(true, self.link.clone())) }
-        // Trượt hai lần thì báo một lần; cloudflared vẫn tự thử lại, nối được là liên kết hiện ra.
-        if s.contains(" ERR ") && !self.link.is_empty() { self.bad += 1; if self.bad == 2 { return Some(Event::Failed("BLOCKED".into())) } }
-        None
+/// Giữ một đường ra tới khi tắt, hết ngày hoặc nó đứt.
+fn ride(w: &mut Way, port: u16, code: &str, turn: u64, from: Instant, tell: &impl Fn(Event)) {
+    let job = os::Job::new();
+    let mut ch = match w.start(port) { Ok(c) => c, Err(e) => { w.why = e.to_string(); return } };
+    job.add(&ch);
+    let ((tx, rx), r) = (channel(), ch.stderr.take());
+    // Đọc hết những gì nó in, không thì nó đứng chờ.
+    spawn(move || for s in r.into_iter().flat_map(|r| BufReader::new(r).split(b'\n').map_while(Result::ok)) { if tx.send(String::from_utf8_lossy(&s).into_owned()).is_err() { break } });
+    while going(turn, from) {
+        match rx.recv_timeout(Duration::from_millis(300)) { Ok(s) => if let Some(e) = w.hear(&s, code) { tell(e) }, Err(RecvTimeoutError::Timeout) => if !matches!(ch.try_wait(), Ok(None)) { break }, Err(_) => break }
     }
+    job.kill();
+    let _ = ch.kill();
+    let _ = ch.wait();
 }
 /// Địa chỉ công khai trong một dòng của `cloudflared`.
 fn public(s: &str) -> Option<String> { let r = &s[s.find("https://")? + 8..]; let h: String = r.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.')).collect(); (h.ends_with(".trycloudflare.com") && h != "api.trycloudflare.com").then(|| format!("https://{h}")) }
@@ -281,13 +310,11 @@ fn talk(s: &mut TcpStream, early: Vec<u8>, tx: Sender<Cmd>, turn: u64) -> Option
 fn order(s: &str, tx: &Sender<Cmd>, desk: &Mutex<Desk>) -> Result<(), String> {
     let v = parse(s).ok_or("SHAPE")?;
     let send = |c| tx.send(c).map_err(|_| "CRASH".to_string());
-    let ready = || if engine::ready() { Ok(()) } else { Err("NO_LEAN".to_string()) };
     let lang = (v.i("lang").max(0) as usize).min(3);
     let text = || { let t = markdown::clean(v.s("text")); if t.chars().count() > LONG { Err("LONG".to_string()) } else { Ok(t) } };
     let files = || v.get("files").list().iter().take(8).map(|f| kept(f.str())).collect::<Result<Vec<String>, String>>();
     if v.s("do") == "open" { hold(desk).open = v.s("id").into(); return Ok(()) }
     if v.s("do") == "new" {
-        ready()?;
         let (t, f) = (text()?, files()?);
         if t.is_empty() && f.is_empty() { return Ok(()) }
         let p = Project::with(&t, lang, &f)?;
@@ -299,9 +326,9 @@ fn order(s: &str, tx: &Sender<Cmd>, desk: &Mutex<Desk>) -> Result<(), String> {
     let id = p.id.clone();
     match v.s("do") {
         "say" => { let (t, f) = (text()?, files()?); if t.is_empty() && f.is_empty() { Ok(()) } else { send(Cmd::Say(id, t, f)) } }
-        "go" if p.stage < STAGES => { ready()?; send(Cmd::Go(id)) }
+        "go" if p.stage < STAGES => send(Cmd::Go(id)),
         "halt" => send(Cmd::Halt(id)),
-        "tell" if p.stage >= STAGES && !p.running => { ready()?; send(Cmd::Tell(id, lang)) }
+        "tell" if p.stage >= STAGES && !p.running => send(Cmd::Tell(id, lang)),
         _ => Ok(()),
     }
 }
@@ -391,6 +418,13 @@ mod tests { use super::*;
         // Không che, dài quá, cụt, hoặc nối vào chỗ không có gì.
         for b in [frame(1, b"x"), mask(1, &vec![0; LONG * 8 + 1], true), mask(1, b"abc", true)[..5].to_vec(), mask(0, b"x", true), vec![0x81, 0xff, 255, 255, 255, 255, 255, 255, 255, 255], vec![]] { assert!(hear(&mut &b[..]).is_none()) }
     }
+    #[test] fn goes_through_the_vps() {
+        for x in ["", "galoa@1.2.3.4", "-oProxyCommand=x@y https://a.b", "a@b http://a.b"] { assert!(Vps::read(x).is_none()) }
+        let mut w = Way { vps: Vps::read("galoa@1.2.3.4 https://a.b/\r\n"), ..Way::default() };
+        assert!(w.hear("galoa@1.2.3.4: Permission denied (publickey).\r", "ma").is_none() && w.why.ends_with("(publickey).") && !w.up);
+        let up = "debug1: remote forward success for: listen 127.0.0.1:8711, connect 127.0.0.1:8711\r";
+        assert!(matches!(w.hear(up, "ma"), Some(Event::Web(true, l)) if l == "https://a.b/ma/") && w.hear(up, "ma").is_none());
+    }
     #[test] fn finds_the_link() { assert_eq!(public("INF |  https://a-b-c.trycloudflare.com   |").unwrap(), "https://a-b-c.trycloudflare.com"); assert!(public("Requesting https://api.trycloudflare.com/tunnel").is_none() && public("https://evil.com/.trycloudflare.com").is_none() && public("x").is_none()) }
     #[test] fn gives_the_link_only_when_it_works() {
         let (url, bad, good) = ("Z INF |  https://a-b.trycloudflare.com  |", "Z ERR Failed to dial a quic connection error=\"timeout\" connIndex=0", "Z INF Registered tunnel connection connIndex=0 location=x protocol=http2");
@@ -446,7 +480,7 @@ mod tests { use super::*;
         });
         let row = || crate::obj! { "cli" => "codex", "model" => "gia", "base" => &at, "key" => store::Secret::new("khoa-thu".into()).lock().unwrap() };
         store::save("ai.json", &crate::obj! { "agents" => vec![row(), row()] }).unwrap();
-        let (tx, rx) = join(engine::start(|| ()), || ());
+        let (tx, rx) = join(crate::engine::start(|| ()), || ());
         for c in [Cmd::Load, Cmd::Web(true)] { tx.send(c).unwrap() }
         let end = Instant::now() + Duration::from_secs(std::env::var("GALOA_WEB").ok().and_then(|n| n.parse().ok()).unwrap_or(5));
         let mut found = false;

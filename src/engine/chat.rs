@@ -18,17 +18,17 @@ impl Room {
     pub fn gone(&self) -> bool { self.gone.load(SeqCst) }
 }
 
-#[derive(Debug, Default, PartialEq)] pub struct Answer { pub text: String, /** Đề đã chốt, bắt đầu giải. */ pub solve: Option<String>, /** Lời dặn cho hội đồng. */ pub hint: Option<String>, /** Câu hỏi, mỗi gợi ý trả lời một dòng bắt đầu bằng `- `. */ pub ask: Option<String>, /** Đề chuẩn chờ người dùng chốt. */ pub form: Option<String> }
-/// Tách lời nói khỏi các lệnh `@solve`, `@tell`, `@ask`, `@form`, mỗi lệnh kết thúc bằng `@end`.
+#[derive(Debug, Default, PartialEq)] pub struct Answer { pub text: String, /** Đề đã chốt, bắt đầu giải. */ pub solve: Option<String>, /** Đề đó là bài hình. */ pub geometry: Option<bool>, /** Lời dặn cho hội đồng. */ pub hint: Option<String>, /** Câu hỏi, mỗi gợi ý trả lời một dòng bắt đầu bằng `- `. */ pub ask: Option<String>, /** Đề chuẩn chờ người dùng chốt. */ pub form: Option<String> }
+/// Tách lời nói khỏi các lệnh `@solve`, `@geometry` (cũng là giải, cho bài hình), `@tell`, `@ask`, `@form`, mỗi lệnh kết thúc bằng `@end`.
 pub fn orders(s: &str) -> Answer {
     let (mut a, mut l) = (Answer::default(), s.lines());
     while let Some(x) = l.next() {
-        let Some((k, rest)) = ["@solve", "@tell", "@ask", "@form"].iter().find_map(|k| x.trim().strip_prefix(k).filter(|r| !r.starts_with(char::is_alphanumeric)).map(|r| (*k, r.trim()))) else { if x.trim() != "@end" { a.text += x; a.text.push('\n') } continue };
+        let Some((k, rest)) = ["@solve", "@geometry", "@tell", "@ask", "@form"].iter().find_map(|k| x.trim().strip_prefix(k).filter(|r| !r.starts_with(char::is_alphanumeric)).map(|r| (*k, r.trim()))) else { if x.trim() != "@end" { a.text += x; a.text.push('\n') } continue };
         let (mut b, mut open) = (String::new(), true);
         for y in std::iter::once(rest).chain(l.by_ref()) { if let Some((z, _)) = y.split_once("@end") { b += z; open = false } else { b += y; b.push('\n') } if !open { break } }
         let b = b.trim().to_string();
-        if b.is_empty() && k != "@solve" { continue }
-        *(match k { "@solve" => &mut a.solve, "@tell" => &mut a.hint, "@ask" => &mut a.ask, _ => &mut a.form }) = Some(b);
+        if k == "@solve" || k == "@geometry" { a.geometry = Some(k == "@geometry") } else if b.is_empty() { continue }
+        *(match k { "@solve" | "@geometry" => &mut a.solve, "@tell" => &mut a.hint, "@ask" => &mut a.ask, _ => &mut a.form }) = Some(b);
     }
     a.text = a.text.trim().into();
     a
@@ -40,6 +40,7 @@ fn state(p: &Project) -> String {
     let mut s = format!("problem: {}\nstep: {step} ({})\n", cut(&p.input, 3000), if p.running { "running" } else if p.stage >= STAGES { "done" } else { "stopped" });
     if !p.error.is_empty() { s += &format!("error: {}\n", cut(&p.error, 400)) }
     if !p.note.is_empty() { s += &format!("the statement seems to be false: {}\n", cut(&p.note, 600)) }
+    if !p.geo.is_empty() { s += &format!("geometry problem, handled by the geometry prover instead of Lean; proved and re-checked in full: {}\n{}\n", p.solved(), cut(&super::geo::script(&p.geo), 8000)) }
     if !p.code.is_empty() { s += &format!("accepted by the Lean kernel in full: {}\nLean file:\n{}\n", p.graph.solved(), cut(&p.code, 6000)) }
     if p.stage >= STAGES { for c in &p.text.proof { s += &format!("prose of {}: {}\n", c.name, cut(&c.text, 2500)) } }
     else { for l in p.log.iter().rev().take(8).rev() { s += &format!("[{} {}] {}\n", l.who, l.kind, cut(&l.text, 300)) } }
@@ -48,7 +49,7 @@ fn state(p: &Project) -> String {
 fn turns(p: &Project) -> Vec<Turn> {
     let mut o: Vec<Turn> = vec![];
     for l in p.chat.iter().skip(p.chat.len().saturating_sub(60)).filter(|l| l.kind != "error") {
-        let (user, text) = (l.who == "user", if matches!(&*l.kind, "go" | "ask" | "form") { format!("@{}\n{}\n@end", if l.kind == "go" { "solve" } else { &l.kind }, l.text) } else { cut(&l.text, 12_000) });
+        let (user, text) = (l.who == "user", if matches!(&*l.kind, "go" | "ask" | "form") { format!("@{}\n{}\n@end", if l.kind == "go" { if p.geometry == Some(true) { "geometry" } else { "solve" } } else { &l.kind }, l.text) } else { cut(&l.text, 12_000) });
         match o.last_mut() { Some(t) if t.user == user => { t.text += "\n\n"; t.text += &text } None if !user => {} _ => o.push(Turn { user, text }) }
     }
     if let Some(t) = o.last_mut() { t.text = format!("<state>\n{}\n</state>\n\n{}", state(p).trim(), t.text) }
@@ -101,6 +102,8 @@ mod tests { use super::*;
         assert_eq!(orders("@solve\nthiếu kết thúc").solve.unwrap(), "thiếu kết thúc");
         let a = orders("Còn thiếu một chỗ.\n@ask\nn lấy ở đâu?\n- ℕ\n- ℤ\n@end");
         assert!(a.text == "Còn thiếu một chỗ." && a.ask.unwrap() == "n lấy ở đâu?\n- ℕ\n- ℤ" && orders("@form\nCho n ∈ ℕ.\n@end").form.unwrap() == "Cho n ∈ ℕ.");
+        let a = orders("Bài hình.\n@geometry\nCho tam giác ABC.\n@end");
+        assert!(a.geometry == Some(true) && a.solve.unwrap() == "Cho tam giác ABC." && orders("@solve\nx\n@end").geometry == Some(false) && orders("chào").geometry.is_none());
         assert!(orders("@tell @end").hint.is_none() && orders("@solved x").solve.is_none());
     }
     #[test] fn settles_the_problem() {

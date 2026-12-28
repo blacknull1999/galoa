@@ -8,6 +8,14 @@ pub const STEPS: [&str; STAGES] = ["state", "solve", "lemmas", "split", "shorten
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Line { /** Ghế hay vai đang nói. */ pub who: String, pub kind: String, pub text: String }
 /// Đoạn văn của một khai báo.
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Card { pub name: String, pub title: String, pub text: String }
+/// Một nét của hình: đoạn thẳng (4 số), đường tròn (tâm, bán kính) hoặc tam giác (6 số). `look`: 0 đề cho, 1 nét phụ, 2 nét đứt, 3 của điểm phụ, 4 điều phải chứng minh, 5 của một bước.
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Mark { pub look: u8, pub at: Vec<f32> }
+/// Một điểm và chỗ đặt tên nó; `new` là điểm phụ máy thêm.
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Dot { pub name: String, pub at: [f32; 2], pub tag: [f32; 2], pub new: bool }
+/// Một bước suy luận: số thứ tự, điều rút ra, định lý dùng, dùng vào đâu, và những nét nó nói tới.
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Row { pub no: String, pub claim: String, pub rule: String, pub uses: String, pub marks: Vec<Mark> }
+/// Một ý của bài hình. Chứng minh xong và bộ kiểm đồng ý thì `checked` là số điều đã kiểm, khác 0.
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Part { /** Đề trong ngôn ngữ dựng hình. */ pub state: String, pub given: Vec<String>, pub goal: String, /** Điểm phụ AI gợi ý, thử trước. */ pub hints: Vec<String>, /** Thứ tự các điểm trên một đường theo đề, chỉ để vẽ. */ pub order: Vec<String>, /** Điểm phụ đã dùng và cách dựng. */ pub extra: Vec<(String, String)>, pub dots: Vec<Dot>, pub marks: Vec<Mark>, pub rows: Vec<Row>, pub checked: usize }
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Text { pub title: String, pub subtitle: String, pub intro: String, pub cards: Vec<Card>, pub proof: Vec<Card> }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Project {
@@ -18,6 +26,8 @@ pub struct Project {
     pub note: String, pub issues: Vec<String>,
     pub claim: String, pub code: String, pub before: usize, pub after: usize,
     pub graph: Graph, pub text: Text, pub log: Vec<Line>, pub spent: u64, pub model: String,
+    /// Bài hình đi luồng riêng, không qua Lean; None là chưa xem. Các ý của nó nằm ở `geo`.
+    pub geometry: Option<bool>, pub geo: Vec<Part>,
     /// Ảnh và PDF còn chờ AI chép ra chữ.
     pub files: Vec<String>,
     /// Dấu của bản mã đã qua lần kiểm cuối: kể lại bằng thứ tiếng khác thì khỏi kiểm lại.
@@ -66,6 +76,10 @@ impl Project {
         miss
     }
     pub fn open(id: &str) -> Option<Project> { let mut p = Project::load(&parse(&std::fs::read_to_string(root().join(id).join("project.json")).ok()?)?); p.id = id.into(); id.chars().all(|c| c.is_ascii_hexdigit()).then_some(p) }
+    /// Mọi ý đã được chứng minh và kiểm lại, bằng Lean hoặc bằng bộ giải hình.
+    pub fn solved(&self) -> bool { if self.geo.is_empty() { self.graph.solved() } else { self.geo.iter().all(|g| g.checked > 0) } }
+    /// Các bước bài này đi qua; bài hình không có bổ đề, chia nhỏ và rút gọn.
+    pub fn path(&self) -> &'static [usize] { if self.geo.is_empty() && self.geometry != Some(true) { &[0, 1, 2, 3, 4, 5] } else { &[0, 1, 5] } }
     pub fn dir(&self) -> PathBuf { root().join(&self.id) }
     pub fn say(&mut self, who: &str, kind: &str, text: &str) { self.log.push(Line { who: who.into(), kind: kind.into(), text: cut(text, 6000) }); if self.log.len() > LOG { self.log.drain(..LOG / 4); } }
     pub fn save(&self) -> std::io::Result<()> { store::put(&self.dir().join("project.json"), self.dump().dump().as_bytes()) }
@@ -80,22 +94,33 @@ impl Project {
         let card = |c: &Card| crate::obj! { "name" => &c.name, "title" => &c.title, "text" => &c.text };
         let lines = |l: &[Line]| l.iter().map(|l| crate::arr![&l.who, &l.kind, &l.text]).collect::<Vec<_>>();
         let text = |t: &Text| crate::obj! { "title" => &t.title, "subtitle" => &t.subtitle, "intro" => &t.intro, "cards" => t.cards.iter().map(card).collect::<Vec<_>>(), "proof" => t.proof.iter().map(card).collect::<Vec<_>>() };
+        let nums = |l: &[f32]| l.iter().map(|x| V::from((*x as f64 * 10.0).round() / 10.0)).collect::<Vec<_>>();
+        let marks = |l: &[Mark]| l.iter().map(|m| crate::arr![m.look as usize, nums(&m.at)]).collect::<Vec<_>>();
+        let strs = |l: &[String]| l.iter().map(V::from).collect::<Vec<_>>();
+        let part = |g: &Part| crate::obj! { "state" => &g.state, "given" => strs(&g.given), "goal" => &g.goal, "hints" => strs(&g.hints), "order" => strs(&g.order), "extra" => g.extra.iter().map(|e| crate::arr![&e.0, &e.1]).collect::<Vec<_>>(), "dots" => g.dots.iter().map(|d| crate::arr![&d.name, nums(&d.at), nums(&d.tag), d.new]).collect::<Vec<_>>(), "marks" => marks(&g.marks), "rows" => g.rows.iter().map(|r| crate::arr![&r.no, &r.claim, &r.rule, &r.uses, marks(&r.marks)]).collect::<Vec<_>>(), "checked" => g.checked };
         crate::obj! { "title" => &self.title, "input" => &self.input, "lang" => self.lang, "pasted" => self.pasted, "goal" => &self.goal, "stage" => self.stage, "error" => &self.error, "note" => &self.note, "issues" => self.issues.iter().map(V::from).collect::<Vec<_>>(),
             "claim" => &self.claim, "code" => &self.code, "before" => self.before, "after" => self.after, "spent" => self.spent as f64, "model" => &self.model, "graph" => self.graph.dump(),
             "text" => text(&self.text), "files" => self.files.iter().map(V::from).collect::<Vec<_>>(), "sealed" => &self.sealed, "told" => self.told.iter().map(|t| crate::arr![t.0, text(&t.1)]).collect::<Vec<_>>(),
-            "log" => lines(&self.log), "chat" => lines(&self.chat), "settled" => self.settled, "until" => self.until, "checked" => self.checked }
+            "log" => lines(&self.log), "chat" => lines(&self.chat), "settled" => self.settled, "geometry" => self.geometry, "geo" => self.geo.iter().map(part).collect::<Vec<_>>(), "until" => self.until, "checked" => self.checked }
     }
     pub fn load(v: &V) -> Project {
         let s = |k: &str| v.s(k).to_string();
         let n = |k: &str| v.i(k).max(0) as usize;
         fn cards(v: &V) -> Vec<Card> { v.list().iter().map(|c| Card { name: c.s("name").into(), title: c.s("title").into(), text: c.s("text").into() }).collect() }
         let lines = |k: &str| -> Vec<Line> { v.get(k).list().iter().map(|l| { let g = |i: usize| l.list().get(i).map_or("", |x| x.str()).to_string(); Line { who: g(0), kind: g(1), text: g(2) } }).collect() };
+        let strs = |v: &V| -> Vec<String> { v.list().iter().map(|x| x.str().into()).collect() };
+        let nums = |v: &V| -> Vec<f32> { v.list().iter().map(|x| x.num().unwrap_or(0.0) as f32).collect() };
+        // Nét sai số lượng thì bỏ, để giao diện khỏi phải kiểm.
+        let marks = |v: &V| -> Vec<Mark> { v.list().iter().filter_map(|m| { let l = m.list(); Some(Mark { look: l.first()?.num()? as u8, at: nums(l.get(1)?) }) }).filter(|m| matches!(m.at.len(), 3 | 4 | 6)).collect() };
+        let two = |v: Option<&V>| -> [f32; 2] { v.and_then(|v| nums(v).try_into().ok()).unwrap_or_default() };
+        let at = |v: &V, i: usize| v.list().get(i).map_or("", |x| x.str()).to_string();
+        let part = |g: &V| Part { state: g.s("state").into(), given: strs(g.get("given")), goal: g.s("goal").into(), hints: strs(g.get("hints")), order: strs(g.get("order")), extra: g.get("extra").list().iter().map(|e| (at(e, 0), at(e, 1))).collect(), dots: g.get("dots").list().iter().map(|d| Dot { name: at(d, 0), at: two(d.list().get(1)), tag: two(d.list().get(2)), new: d.list().get(3) == Some(&V::Bool(true)) }).collect(), marks: marks(g.get("marks")), rows: g.get("rows").list().iter().map(|r| Row { no: at(r, 0), claim: at(r, 1), rule: at(r, 2), uses: at(r, 3), marks: r.list().get(4).map_or(vec![], &marks) }).collect(), checked: g.i("checked").max(0) as usize };
         // Bài của bản cũ chưa có chat: đề là tin đầu tiên, và đã chốt.
         let old = !v.has("chat");
         let text = |t: &V| Text { title: t.s("title").into(), subtitle: t.s("subtitle").into(), intro: t.s("intro").into(), cards: cards(t.get("cards")), proof: cards(t.get("proof")) };
         Project { id: String::new(), title: s("title"), input: s("input"), lang: n("lang").min(3), pasted: v.b("pasted"), goal: if s("goal").is_empty() { "goal".into() } else { s("goal") }, stage: n("stage").min(STAGES), running: false, error: s("error"), note: s("note"), issues: v.get("issues").list().iter().map(|x| x.str().into()).collect(), claim: s("claim"), code: s("code"), before: n("before"), after: n("after"), spent: n("spent") as u64, model: s("model"), graph: Graph::load(v.get("graph")),
             text: text(v.get("text")), files: v.get("files").list().iter().map(|x| x.str().into()).collect(), sealed: s("sealed"), told: v.get("told").list().iter().filter_map(|x| { let l = x.list(); Some(((l.first()?.num()? as usize).min(3), text(l.get(1)?))) }).collect(),
-            log: lines("log"), chat: if old { vec![Line { who: "user".into(), text: s("input"), ..Default::default() }] } else { lines("chat") }, settled: old || v.b("settled"), talking: false, until: n("until"), checked: v.b("checked") }
+            log: lines("log"), chat: if old { vec![Line { who: "user".into(), text: s("input"), ..Default::default() }] } else { lines("chat") }, settled: old || v.b("settled"), talking: false, geometry: match v.get("geometry") { V::Bool(b) => Some(*b), _ => None }, geo: v.get("geo").list().iter().map(part).collect(), until: n("until"), checked: v.b("checked") }
     }
 }
 /// Tin của người dùng kèm tên các tệp ảnh, PDF.
@@ -114,10 +139,13 @@ mod tests { use super::*;
         p.text.cards.push(Card { name: "goal".into(), title: "T".into(), text: "[[Even'|chẵn]]".into() });
         p.say("Direct", "say", "xin"); p.stage = 4; p.until = 5; p.checked = true; p.note = "n".into(); p.before = 9;
         p.files = vec!["a.png".into()]; p.sealed = "x".into(); p.told = vec![(0, p.text.clone())];
+        let m = Mark { look: 4, at: vec![1.5, 2.0, 3.0] };
+        p.geometry = Some(true); p.geo = vec![Part { state: "s".into(), given: vec!["g".into()], goal: "x".into(), hints: vec!["h".into()], order: vec!["a b c".into()], extra: vec![("X".into(), "y".into())], dots: vec![Dot { name: "A".into(), at: [1.0, 2.5], tag: [3.0, 4.0], new: true }], marks: vec![m.clone()], rows: vec![Row { no: "1".into(), claim: "c".into(), rule: "AA".into(), uses: "2".into(), marks: vec![m] }], checked: 7 }];
+        assert!(p.solved() && p.path().len() == 3);
         let mut q = Project::load(&parse(&p.dump().dump()).unwrap());
         q.id = p.id.clone();
         assert!(q == p);
-        for s in ["null", "{}", r#"{"stage":99,"log":[1,[2]],"text":{"cards":[{}]},"graph":[]}"#] { let p = Project::load(&parse(s).unwrap()); assert!(p.stage <= STAGES) }
+        for s in ["null", "{}", r#"{"stage":99,"log":[1,[2]],"text":{"cards":[{}]},"graph":[],"geo":[1,{"dots":[[1]],"marks":[[0,[1]],3],"rows":[[],{}]}]}"#] { let p = Project::load(&parse(s).unwrap()); assert!(p.stage <= STAGES) }
     }
     #[test] fn speaks_other_languages() {
         let mut p = Project { lang: 3, stage: STAGES, ..Default::default() };

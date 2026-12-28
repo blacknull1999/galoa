@@ -1,10 +1,10 @@
 //! Bảng xem nhanh bản PDF và bản TeX: đọc, bôi đen và chép được, không sửa được.
 use super::{app::*, canvas::*, font::{Fonts, GUEST}, geom::*, kit::*, lang, paper};
-use crate::{engine::{paper::{shrink, tex, A4}, project::Project}, os};
+use crate::{engine::{paper::{shrink, tex, A4, PENS}, project::{Mark, Project}}, os};
 
 /// Một chữ trên trang. `pre` là thứ đứng ngay trước nó khi chép: không gì, dấu cách, hay xuống dòng.
 struct Sign { c: char, face: u8, id: u16, size: f32, x: f32, y: f32, wide: f32, grey: bool, bold: bool, pre: &'static str }
-struct Side { signs: std::ops::Range<usize>, boxes: Vec<[f32; 4]>, h: f32 }
+struct Side { signs: std::ops::Range<usize>, boxes: Vec<[f32; 4]>, lines: Vec<Mark>, h: f32 }
 pub struct Sheet { pub pdf: bool, pub name: String, pub bytes: Vec<u8>, pub big: bool, signs: Vec<Sign>, sides: Vec<Side>, wide: f32, /** Chỗ bắt đầu và chỗ kết thúc phần đang bôi đen. */ pick: (usize, usize), /** Khung giấy của lần vẽ gần nhất, và tỉ lệ. */ at: (f32, f32, f32) }
 const GAP: f32 = 14.0;
 const PRE: [&str; 4] = ["", " ", "\n", "\n\n"];
@@ -29,7 +29,7 @@ impl Sheet {
                 let c = chars.get(&m.face).and_then(|c| c.get(&m.id)).copied().unwrap_or('?');
                 self.signs.push(Sign { c, face: m.face, id: m.id, size: m.size, x: m.x, y: m.y, wide, grey: m.grey, bold: m.bold, pre });
             }
-            self.sides.push(Side { signs: from..self.signs.len(), boxes: p.boxes.clone(), h: A4.1 });
+            self.sides.push(Side { signs: from..self.signs.len(), boxes: p.boxes.clone(), lines: p.lines.clone(), h: A4.1 });
         }
         self.bytes = paper::file(f, l, &pages, chars)?;
         Some(())
@@ -51,7 +51,7 @@ impl Sheet {
             // Dòng trống không có chữ nào để gắn, nên dồn dấu xuống dòng cho chữ kế.
             pre = match pre { "" => "\n", _ => "\n\n" };
         }
-        self.sides.push(Side { signs: 0..self.signs.len(), boxes: vec![], h: y + side });
+        self.sides.push(Side { signs: 0..self.signs.len(), boxes: vec![], lines: vec![], h: y + side });
     }
     /// Gói bản PDF để gửi cho trình duyệt: chỗ của từng chữ, đúng những hình chữ có trong PDF, rồi tới tệp PDF. Trình duyệt chỉ việc vẽ.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -72,7 +72,7 @@ impl Sheet {
             o.extend([k as u8, s.grey as u8 | (s.bold as u8) << 1 | (PRE.iter().position(|p| *p == s.pre)? as u8) << 2]);
         }
         int(&mut o, self.sides.len());
-        for s in &self.sides { int(&mut o, s.signs.end); int(&mut o, s.boxes.len()); for v in s.boxes.iter().flatten().chain([&s.h]) { o.extend(v.to_le_bytes()) } }
+        for s in &self.sides { int(&mut o, s.signs.end); int(&mut o, s.boxes.len()); for v in s.boxes.iter().flatten().chain([&s.h]) { o.extend(v.to_le_bytes()) } int(&mut o, s.lines.len()); for m in &s.lines { int(&mut o, m.look as usize); int(&mut o, m.at.len()); for v in &m.at { o.extend(v.to_le_bytes()) } } }
         o.extend(&self.bytes);
         Some(o)
     }
@@ -102,7 +102,9 @@ impl Sheet {
             let (end, n) = (r.int()?, r.int()?);
             if end < from || end > o.signs.len() { return None }
             let boxes = (0..n).map(|_| Some([r.real()?, r.real()?, r.real()?, r.real()?])).collect::<Option<_>>()?;
-            o.sides.push(Side { signs: from..end, boxes, h: r.real()? });
+            let h = r.real()?;
+            let lines = (0..r.int()?).map(|_| { let (look, n) = (r.int()? as u8, r.int()?); if !matches!(n, 3 | 4 | 6) { return None } Some(Mark { look: look.min(6), at: (0..n).map(|_| r.real()).collect::<Option<_>>()? }) }).collect::<Option<_>>()?;
+            o.sides.push(Side { signs: from..end, boxes, lines, h });
             from = end;
         }
         o.bytes = r.0.into();
@@ -171,6 +173,11 @@ impl App {
             if page.b < v.y || page.y > v.b { continue }
             u.c.fill(page, 3.0, paper);
             let seen = |g: &Sign| { let y = page.y + g.y * k; y > v.y - g.size * k && y < v.b + g.size * k };
+            for m in &p.lines {
+                let (_, c, w) = PENS[m.look as usize];
+                let (c, w, p) = (c | 0xff00_0000, (w * k).max(1.0), |i: usize| (page.x + m.at[i] * k, page.y + m.at[i + 1] * k));
+                match m.look { 6 => { let ((x, y), r) = (p(0), m.at[2] * k); u.c.fill(rc(x - r, y - r, r * 2.0, r * 2.0), r, c) } _ => super::figure::trace(u, m, (page.x, page.y), k, c, w) }
+            }
             // Tô hết phần chọn trước, liền tới chữ kế cùng dòng để không hở giữa các từ, rồi mới vẽ chữ lên trên.
             for i in from.max(p.signs.start)..to.min(p.signs.end) {
                 let g = &s.signs[i];

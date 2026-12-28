@@ -72,6 +72,14 @@ pub const LEMMA: T = ["Lemma {}.", "引理 {}。", "Лемма {}.", "Bổ đề
 pub const RESULT: T = ["Main result", "主要结果", "Основной результат", "Kết quả chính"];
 pub const QED: T = ["Proof.", "证明。", "Доказательство.", "Chứng minh."];
 pub const PROOF: T = ["The proof", "证明", "Доказательство", "Chứng minh"];
+pub const STEPS: T = ["Verified steps", "已核验的步骤", "Проверенные шаги", "Các bước đã kiểm"];
+pub const GIVEN: T = ["Given", "已知", "Дано", "Đề cho"];
+pub const EXTRA: T = ["Auxiliary points", "辅助点", "Вспомогательные точки", "Điểm phụ"];
+pub const TO_PROVE: T = ["To prove", "求证", "Доказать", "Cần chứng minh"];
+const ON_CIRCLE: T = [" on a circle", " 共圆", " на одной окружности", " cùng thuộc một đường tròn"];
+const ON_LINE: T = [" on a line", " 共线", " на одной прямой", " thẳng hàng"];
+pub const GEO_YES: T = ["The geometry prover solved this problem, and an independent checker verified all {} facts and deductions.", "几何求解器解出了此题，独立检查器核验了全部 {} 条已知与推理。", "Задачу решил решатель геометрии; независимая проверка подтвердила все факты и выводы: {}.", "Bộ giải hình đã giải bài này; bộ kiểm độc lập đã soát đủ {} dữ kiện và suy luận."];
+pub const GEO_AI: T = ["The translation of the problem and the prose are by AI ({}): compare “Given” with your problem.", "题目转写与文字由 AI（{}）完成：请将“已知”与原题对照。", "Перевод условия и текст сделал ИИ ({}): сверьте «Дано» с условием.", "Phần dịch đề và lời văn do AI viết ({}): hãy so mục “Đề cho” với đề của bạn."];
 pub const PROVEN: T = ["Proven", "已证明", "Доказано", "Đã chứng minh"];
 pub const LEMMAS: T = ["Lemmas", "引理", "Леммы", "Bổ đề"];
 pub const OPEN: T = ["Unsolved", "未解决", "Не решено", "Chưa giải quyết"];
@@ -103,9 +111,10 @@ pub const SAME: T = ["Duplicate of {}", "与 {} 重复", "Дубликат {}", 
 pub const DEAD: T = ["Unused", "未使用", "Не используется", "Không dùng tới"];
 pub const EMPTY: T = ["Nothing here yet", "暂无内容", "Пока пусто", "Chưa có gì"];
 
-const WHO: [(&str, T); 9] = [("Reader", ["Reader", "读取", "Чтец", "Đọc tệp"]), ("Statement", ["Statement", "陈述", "Формулировка", "Phát biểu"]), ("Planner", ["Solver", "求解", "Решатель", "Người giải"]), ("Prover", ["Prover", "证明", "Доказывающий", "Chứng minh bổ đề"]), ("Splitter", ["Splitter", "拆分", "Разбиение", "Chia nhỏ"]), ("Grader", ["Reviewer", "核对", "Проверяющий", "Người đối chiếu đề"]), ("Shortener", ["Shortener", "精简", "Редактор", "Rút gọn"]), ("Writer", ["Writer", "转述", "Автор", "Người viết"]), ("Lean", ["Lean", "Lean", "Lean", "Lean"])];
-const KINDS: [(&str, T); 12] = [("say", ["thinks", "思考", "думает", "nghĩ"]), ("lean", ["Lean answers", "Lean 回复", "ответ Lean", "Lean trả lời"]), ("search", ["searches", "搜索", "ищет", "tìm"]), ("read", ["reads", "阅读", "читает", "đọc"]), ("pass", ["accepted", "通过", "принято", "được nhận"]), ("steer", ["message", "留言", "сообщение", "lời dặn"]), ("shrink", ["summarised", "已总结", "сводка", "tóm tắt"]), ("wrong", ["says it is false", "认为为假", "считает ложным", "cho là sai"]), ("grade", ["remarks", "意见", "замечания", "nhận xét"]), ("tidy", ["result", "结果", "итог", "kết quả"]), ("write", ["wrote", "撰写", "написал", "đã viết"]), ("marks", ["marks", "评分", "оценка", "chấm"])];
+const WHO: [(&str, T); 10] = [("Geometry", ["Geometry prover", "几何求解器", "Решатель геометрии", "Bộ giải hình"]), ("Reader", ["Reader", "读取", "Чтец", "Đọc tệp"]), ("Statement", ["Statement", "陈述", "Формулировка", "Phát biểu"]), ("Planner", ["Solver", "求解", "Решатель", "Người giải"]), ("Prover", ["Prover", "证明", "Доказывающий", "Chứng minh bổ đề"]), ("Splitter", ["Splitter", "拆分", "Разбиение", "Chia nhỏ"]), ("Grader", ["Reviewer", "核对", "Проверяющий", "Người đối chiếu đề"]), ("Shortener", ["Shortener", "精简", "Редактор", "Rút gọn"]), ("Writer", ["Writer", "转述", "Автор", "Người viết"]), ("Lean", ["Lean", "Lean", "Lean", "Lean"])];
+const KINDS: [(&str, T); 13] = [("draw", ["checked the figure", "检查图形", "проверил чертёж", "vẽ thử hình"]), ("say", ["thinks", "思考", "думает", "nghĩ"]), ("lean", ["Lean answers", "Lean 回复", "ответ Lean", "Lean trả lời"]), ("search", ["searches", "搜索", "ищет", "tìm"]), ("read", ["reads", "阅读", "читает", "đọc"]), ("pass", ["accepted", "通过", "принято", "được nhận"]), ("steer", ["message", "留言", "сообщение", "lời dặn"]), ("shrink", ["summarised", "已总结", "сводка", "tóm tắt"]), ("wrong", ["says it is false", "认为为假", "считает ложным", "cho là sai"]), ("grade", ["remarks", "意见", "замечания", "nhận xét"]), ("tidy", ["result", "结果", "итог", "kết quả"]), ("write", ["wrote", "撰写", "написал", "đã viết"]), ("marks", ["marks", "评分", "оценка", "chấm"])];
 const ERRORS: [(&str, T); 36] = [
+    ("NO_PROOF", ["The geometry prover found no proof, so the problem goes on to Lean:", "几何求解器未找到证明，转由 Lean 处理：", "Решатель геометрии не нашёл доказательства, задачу берёт Lean:", "Bộ giải hình chưa tìm ra chứng minh, bài chuyển sang Lean:"]),
     ("OPEN", ["Some lemmas are still unproven. Continue to try again, or give a hint in the chat.", "仍有引理未证明。可继续重试，或在对话中给出提示。", "Некоторые леммы ещё не доказаны. Продолжите или дайте подсказку в чате.", "Còn bổ đề chưa chứng minh được. Bấm chạy tiếp để thử lại, hoặc gợi ý trong chat."]),
     ("NO_SPEAKER", ["The speaker could not be opened.", "无法打开扬声器。", "Не удалось открыть динамик.", "Không mở được loa."]),
     ("NO_SAVE", ["The file could not be saved there.", "无法保存到该位置。", "Не удалось сохранить файл.", "Không lưu được tệp vào chỗ đó."]),
@@ -115,7 +124,6 @@ const ERRORS: [(&str, T); 36] = [
     ("TUNNEL", ["The public link could not be opened:", "无法打开公开链接：", "Не удалось открыть публичную ссылку:", "Không mở được liên kết ra ngoài:"]),
     ("SLOW", ["Too many messages at once. Wait a few seconds.", "消息过于频繁，请稍等几秒。", "Слишком много сообщений. Подождите несколько секунд.", "Gửi dồn dập quá. Chờ vài giây rồi gửi lại."]),
     ("LONG", ["The text is too long.", "文字过长。", "Текст слишком длинный.", "Nội dung dài quá."]),
-    ("NO_LEAN", ["Lean is not ready on the server yet.", "服务器上的 Lean 尚未就绪。", "Lean на сервере ещё не готов.", "Lean trên máy chủ chưa sẵn sàng."]),
     ("NO_ATTACH", ["Could not open the file:", "无法打开文件：", "Не удалось открыть файл:", "Không mở được tệp:"]),
     ("BAD_ATTACH", ["This kind of file cannot be read:", "无法读取此类文件：", "Такой файл прочитать нельзя:", "Không đọc được loại tệp này:"]),
     ("BIG_ATTACH", ["The file is too large:", "文件过大：", "Файл слишком большой:", "Tệp quá lớn:"]),
@@ -124,7 +132,7 @@ const ERRORS: [(&str, T); 36] = [
     ("NO_MIC", ["The microphone could not be opened.", "无法打开麦克风。", "Не удалось открыть микрофон.", "Không mở được micro."]),
     ("DEAD_MIC", ["The microphone is silent. Check that it is on and allowed for apps.", "麦克风没有声音。请检查是否开启并允许应用使用。", "Микрофон молчит. Проверьте, что он включён и разрешён.", "Micro không có tiếng. Xem micro có bật và được phép dùng không."]),
     ("NO_KEY", ["Add an API key in Settings first.", "请先在设置中添加 API 密钥。", "Сначала добавьте ключ API в настройках.", "Hãy thêm khoá API trong Cài đặt trước."]),
-    ("NO_LEAN", ["Lean is not on this computer yet. Turn it on in Settings.", "此电脑尚无 Lean，请在设置中开启。", "Lean ещё не установлен. Включите его в настройках.", "Máy chưa có Lean. Hãy bật trong Cài đặt."]),
+    ("NO_LEAN", ["This problem needs Lean, which is not installed yet. Turn it on in Settings, then continue.", "此题需要 Lean，但尚未安装。请在设置中开启，然后继续。", "Для этой задачи нужен Lean, он ещё не установлен. Включите его в настройках и продолжите.", "Bài này cần Lean mà máy chưa có. Hãy bật trong Cài đặt rồi bấm làm tiếp."]),
     ("NO_GIT", ["Git is needed to download Mathlib.", "下载 Mathlib 需要 Git。", "Для загрузки Mathlib нужен Git.", "Cần có Git để tải Mathlib."]),
     ("NO_CURL", ["curl is needed to go online.", "联网需要 curl。", "Для сети нужен curl.", "Cần có curl để vào mạng."]),
     ("STOPPED", ["Stopped.", "已停止。", "Остановлено.", "Đã dừng."]), ("TIMEOUT", ["It took too long.", "超时。", "Слишком долго.", "Quá giờ."]),
@@ -136,6 +144,44 @@ const ERRORS: [(&str, T); 36] = [
     ("NO_PACK", ["Lean has no build for this computer.", "Lean 没有适合此电脑的版本。", "Нет сборки Lean для этого компьютера.", "Lean không có bản cho máy này."]), ("PART", ["The download is incomplete. Turn it on again to continue.", "下载不完整，请重新开启以继续。", "Загрузка не завершена. Включите снова.", "Tải chưa đủ. Bật lại để tải tiếp."]),
     ("BAD_FILE", ["The downloaded file is damaged. Try again.", "下载的文件已损坏，请重试。", "Файл повреждён. Попробуйте снова.", "Tệp tải về bị hỏng. Hãy thử lại."]),
 ];
+/// Định lý dùng ở mỗi bước của bộ giải hình.
+const RULES: [(&str, T); 32] = [
+    ("made", ["by construction", "由作图", "по построению", "cách dựng điểm phụ"]),
+    ("given", ["given", "已知", "дано", "đề cho"]),
+    ("goal", ["proved", "得证", "доказано", "điều phải chứng minh"]),
+    ("line", ["parallels through one point", "过一点的平行线", "параллели через одну точку", "hai đường song song qua một điểm"]),
+    ("circle", ["inscribed angles", "圆周角定理", "вписанные углы", "góc nội tiếp"]),
+    ("isosceles", ["isosceles triangle", "等腰三角形", "равнобедренный треугольник", "tam giác cân"]),
+    ("base-angles", ["equal base angles, equal sides", "等角对等边", "равные углы — равные стороны", "hai góc bằng nhau nên tam giác cân"]),
+    ("centre", ["angle at the centre", "圆心角定理", "центральный угол", "góc ở tâm"]),
+    ("on-circle", ["angle at the centre, converse", "圆心角定理的逆定理", "центральный угол, обратная", "góc ở tâm, chiều đảo"]),
+    ("perpendicular-bisector", ["perpendicular bisector", "垂直平分线", "серединный перпендикуляр", "đường trung trực"]),
+    ("median", ["midpoint of the hypotenuse", "斜边中点", "середина гипотенузы", "trung điểm cạnh huyền"]),
+    ("AA", ["similar triangles, two angles", "相似三角形（两角）", "подобие по двум углам", "tam giác đồng dạng góc–góc"]),
+    ("SAS", ["similar triangles, two sides and the angle", "相似三角形（两边夹角）", "подобие по двум сторонам и углу", "tam giác đồng dạng cạnh–góc–cạnh"]),
+    ("SSS", ["similar triangles, three sides", "相似三角形（三边）", "подобие по трём сторонам", "tam giác đồng dạng cạnh–cạnh–cạnh"]),
+    ("bisector", ["angle bisector theorem", "角平分线定理", "теорема о биссектрисе", "tính chất đường phân giác"]),
+    ("bisector-converse", ["angle bisector theorem, converse", "角平分线定理的逆定理", "теорема о биссектрисе, обратная", "đường phân giác, chiều đảo"]),
+    ("split", ["ratios on a line", "直线上的线段比", "отношения на прямой", "tỉ số đoạn thẳng trên một đường"]),
+    ("thales", ["Thales' theorem", "平行线分线段成比例", "теорема Фалеса", "định lý Thales"]),
+    ("thales-converse", ["Thales' theorem, converse", "平行线分线段成比例的逆定理", "теорема Фалеса, обратная", "định lý Thales đảo"]),
+    ("between", ["a point between two others", "点在两点之间", "точка между двумя другими", "điểm nằm giữa hai điểm"]),
+    ("straight", ["equality in the triangle inequality", "三角不等式取等", "равенство в неравенстве треугольника", "dấu bằng của bất đẳng thức tam giác"]),
+    ("scale", ["a rational ratio", "有理比", "рациональное отношение", "tỉ số hữu tỉ"]),
+    ("pythagoras", ["Pythagoras' theorem", "勾股定理", "теорема Пифагора", "định lý Pythagoras"]),
+    ("pythagoras-converse", ["Pythagoras' theorem, converse", "勾股定理的逆定理", "теорема Пифагора, обратная", "định lý Pythagoras đảo"]),
+    ("stewart", ["Stewart's theorem", "斯图尔特定理", "теорема Стюарта", "định lý Stewart"]),
+    ("stewart-converse", ["Stewart's theorem, converse", "斯图尔特定理的逆定理", "теорема Стюарта, обратная", "định lý Stewart đảo"]),
+    ("power", ["power of a point", "圆幂定理", "степень точки", "phương tích của điểm"]),
+    ("power-converse", ["power of a point, converse", "圆幂定理的逆定理", "степень точки, обратная", "phương tích, chiều đảo"]),
+    ("sines", ["law of sines around a cycle", "正弦定理（沿环）", "теорема синусов по циклу", "định lý sin theo vòng"]),
+    ("arcsine", ["equal sines, equal angles", "正弦相等则角相等", "равные синусы — равные углы", "sin bằng nhau nên góc bằng nhau"]),
+    ("same-point", ["two curves cross once here", "两曲线在此仅交一次", "линии пересекаются здесь один раз", "hai đường chỉ cắt nhau tại đây"]),
+    ("ceva", ["trigonometric Ceva", "角元塞瓦定理", "теорема Чевы в синусах", "định lý Ceva dạng sin"]),
+];
+pub fn rule(s: &str) -> &str { find(&RULES, s).unwrap_or(s) }
+/// Mệnh đề của bộ giải hình gần như chỉ có ký hiệu; dịch nốt vài chữ còn lại.
+pub fn claim(s: &str) -> String { s.replace(" on a line", t(ON_LINE)).replace(" on a circle", t(ON_CIRCLE)).replace(" and ", "; ") }
 fn find(l: &[(&str, T)], s: &str) -> Option<&'static str> { l.iter().find(|x| x.0 == s).map(|x| t(x.1)) }
 /// Tên ghế; phần sau dấu chấm giữa là bổ đề đang làm.
 pub fn who(s: &str) -> String { let (a, b) = s.split_once(" · ").unwrap_or((s, "")); let a = find(&WHO, a).unwrap_or(a); if b.is_empty() { a.into() } else { format!("{a} · {b}") } }

@@ -1,6 +1,7 @@
 //! Dây chuyền của một bài: phát biểu → lời giải và khung bổ đề → chứng minh bổ đề → tách chỗ kẹt → rút gọn → kiểm lại và kể bằng lời. Bước nào xong thì lưu ngay, nên dừng rồi làm tiếp được.
+//! Bài hình đi đường ngắn hơn: dịch đề → bộ giải hình → kể bằng lời; bộ giải bó tay thì quay về đường của Lean.
 //! Việc nào máy và Lean làm được thì không hỏi AI. Chỉ nhân Lean quyết định một chứng minh có đúng không; mô hình chỉ đề xuất.
-use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop, Turn}, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
+use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop, Turn}, geo, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
 use std::{collections::HashSet, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
 
 pub struct Run { /** Các agent, ít nhất một. */ pub ais: Vec<Arc<Ai>>, /** Agent từng lỗi: việc sau đưa cho agent khác trước. */ pub down: AtomicUsize, pub room: Arc<Room>, pub stop: Stop, pub mail: Mail }
@@ -130,6 +131,7 @@ fn tactics(says: &str) -> Vec<String> {
 /// Cách trả lời của người lập khung cho một định lý.
 enum Plan { Cut(String, String), False(String) }
 
+fn need(lean: bool) -> Res<()> { if lean { Ok(()) } else { Err("NO_LEAN".into()) } }
 impl Run {
     pub fn edit<T>(&self, f: impl FnOnce(&mut Project) -> T) -> T { self.room.edit(f) }
     fn get(&self) -> Project { self.room.get() }
@@ -172,7 +174,7 @@ impl Run {
                 match good(&r.text) {
                     Ok(x) => return Ok(Some(x)),
                     Err(_) if self.halt() => return Err("STOPPED".into()),
-                    Err(e) => { self.note("Lean", "lean", &e); t.push(Turn { user: false, text: r.text }); t.push(ai::user(format!("This was not accepted:\n{e}\n\nSend the corrected answer in full, in the same form."))) }
+                    Err(e) => { if system == prompts::GEOMETRY { self.note("Geometry", "draw", &e) } else { self.note("Lean", "lean", &e) } t.push(Turn { user: false, text: r.text }); t.push(ai::user(format!("This was not accepted:\n{e}\n\nSend the corrected answer in full, in the same form."))) }
                 }
             }
             Ok(None)
@@ -183,14 +185,17 @@ impl Run {
     pub fn go(&self) {
         self.edit(|p| { p.running = true; p.error.clear(); if p.stage >= p.until { p.until = 0 } p.model = { let mut l: Vec<String> = self.ais.iter().map(|a| a.title()).collect(); l.dedup(); l.join(", ") } });
         // Nạp Mathlib ngay từ đầu, trong lúc AI còn đang đọc đề.
-        if self.get().stage < STAGES - 1 { for side in [false, true] { let stop = self.stop.clone(); std::thread::spawn(move || { let _ = lean::open(side, &|| stop.on()); }); } }
+        if super::ready() && self.get().stage < STAGES - 1 && self.get().geometry != Some(true) { for side in [false, true] { let stop = self.stop.clone(); std::thread::spawn(move || { let _ = lean::open(side, &|| stop.on()); }); } }
         let r = (|| loop {
             let p = self.get();
             if self.halt() || p.stage >= STAGES || p.until > 0 && p.stage >= p.until { return Ok(()) }
+            // Bài hình không cần Lean. Bài khác mà máy chưa có Lean thì dừng ở đây, cài xong bấm làm tiếp.
+            if p.geo.is_empty() && (p.pasted || p.stage > 0 || p.geometry == Some(false)) { need(super::ready())? }
             // Đề sai thì các bước giữa không còn gì để làm.
-            if p.note.is_empty() || p.stage == 5 { match p.stage { 0 => self.formal()?, 1 => self.solve()?, 2 => self.lemmas()?, 3 => self.branch()?, 4 => self.shorten()?, _ => self.write()? } }
+            if p.note.is_empty() || p.stage == 5 { match p.stage { 0 => self.formal()?, 1 => self.solve()?, 2..=4 if !p.geo.is_empty() => {} 2 => self.lemmas()?, 3 => self.branch()?, 4 => self.shorten()?, _ => self.write()? } }
             if self.halt() { return Ok(()) }
-            self.edit(|q| q.stage = p.stage + 1);
+            // Bộ giải hình bó tay thì bài quay về bước đầu, đi luồng Lean.
+            if self.get().stage >= p.stage { self.edit(|q| q.stage = p.stage + 1) }
         })();
         lean::rest();
         let stopped = self.halt();
@@ -235,6 +240,8 @@ impl Run {
                 p.files.clear();
             });
         }
+        if self.figure()? { return Ok(()) }
+        need(super::ready())?;
         let ask = prompts::formal(&self.get().input);
         let good = |s: &str| -> Res<(String, Raw)> {
             let code = code_in(s)?;
@@ -253,6 +260,32 @@ impl Run {
         let more = code.lines().filter_map(|l| l.trim().strip_prefix("-- added:")).map(|l| l.trim().to_string()).collect();
         Ok(self.edit(|p| { p.graph = Graph::new(&r, &code, "goal"); p.claim = code.clone(); p.code = code; p.issues = more; p.checked = true }))
     }
+    /// Bài hình thì dịch sang ngôn ngữ dựng hình, vẽ thử ngay để bắt lỗi dịch. `false` là bài này đi luồng Lean.
+    fn figure(&self) -> Res<bool> {
+        let p = self.get();
+        if p.geometry == Some(false) { return Ok(false) }
+        let l = self.press(self.brain(), "Statement", prompts::GEOMETRY, &prompts::geometry(&p.input, &geo::words()), "medium", 5, &|s| geo::read(s, &self.stop))?.unwrap_or_default();
+        let on = !l.is_empty();
+        self.edit(|p| { p.geometry = Some(on); if on { p.claim = l.iter().map(|g| &*g.state).collect::<Vec<_>>().join("\n"); p.checked = true } p.geo = l });
+        Ok(on)
+    }
+    /// Tìm chứng minh cho từng ý của bài hình. Có ý không ra thì cả bài quay lại luồng Lean.
+    fn prove(&self) -> Res<()> {
+        for (i, mut g) in self.get().geo.into_iter().enumerate() {
+            if g.checked > 0 { continue }
+            let t = std::time::Instant::now();
+            // Bộ kiểm không đồng ý cũng coi như chưa chứng minh được.
+            let r = geo::prove(&mut g, &self.stop).unwrap_or_else(|e| { self.note("Geometry", "", &e); false });
+            if self.halt() { return Ok(()) }
+            if !r {
+                self.note("Geometry", "", &format!("NO_PROOF|{} ({} s)", g.goal, t.elapsed().as_secs()));
+                return Ok(self.edit(|p| { p.geo.clear(); p.claim.clear(); (p.geometry, p.checked, p.stage) = (Some(false), false, 0) }));
+            }
+            self.note("Geometry", "pass", &format!("{}: {:.1} s, {} + {} ✓{}", g.goal, t.elapsed().as_secs_f64(), g.rows.iter().filter(|r| matches!(&*r.rule, "given" | "made")).count(), g.rows.iter().filter(|r| !matches!(&*r.rule, "given" | "made")).count(), g.extra.iter().map(|e| format!("\n{}: {}", e.0, e.1)).collect::<String>()));
+            self.edit(|p| p.geo[i] = g);
+        }
+        Ok(())
+    }
     /// Phát biểu có đúng là đề không. Trả về các chỗ lệch.
     fn judge(&self) -> Res<Vec<String>> {
         let p = self.get();
@@ -266,6 +299,7 @@ impl Run {
 
     // 2. Lời giải bằng lời và khung bổ đề, trong một lượt hỏi. Bài dễ thì các cách tự động của Lean làm xong mà không tốn lượt nào.
     fn solve(&self) -> Res<()> {
+        if !self.get().geo.is_empty() { return self.prove() }
         let goal = self.get().goal;
         if !self.holes()?.contains(&goal) { return Ok(()) }
         self.auto(false)?;
@@ -548,6 +582,7 @@ impl Run {
     // 6. Một tiến trình Lean mới hoàn toàn kiểm lại kết quả; chưa qua lần kiểm đó thì bài chưa xong. Cùng lúc lo phần lời nếu còn thiếu.
     fn write(&self) -> Res<()> {
         let p = self.get();
+        if !p.geo.is_empty() { return self.words() }
         let seal: String = hash::sha256(format!("{}\0{}", p.claim, p.code).as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         if p.sealed == seal { return self.words() }
         let (base, r) = (self.raw(&p.claim)?, self.raw(&p.code)?);
@@ -574,7 +609,8 @@ impl Run {
             self.tell(t);
         } else if p.text.proof.is_empty() && p.note.is_empty() {
             let good = |s: &str| { clean(s)?; let t = read(s, &p.goal); if t.title.is_empty() || !s.contains("</proof>") || t.cards.iter().all(|c| c.name != p.goal) { return Err("a tag is missing".into()) } Ok(t) };
-            let t = self.press(self.brain(), "Writer", prompts::TELL, &prompts::tell(if p.pasted { "" } else { &p.input }, &p.code, lang), "low", 3, &good)?.ok_or("SHAPE")?;
+            let (sys, ask) = if p.geo.is_empty() { (prompts::TELL, prompts::tell(if p.pasted { "" } else { &p.input }, &p.code, lang)) } else { (prompts::TELL_GEOMETRY, prompts::tell_geometry(&p.input, &geo::script(&p.geo), lang)) };
+            let t = self.press(self.brain(), "Writer", sys, &ask, "low", 3, &good)?.ok_or("SHAPE")?;
             self.tell(t);
         }
         // Liên kết tới bổ đề đã được rút gọn mất thì chỉ giữ chữ.
@@ -599,6 +635,7 @@ pub fn feed(p: &mut Project, step: usize, code: &str, words: &str) -> Res<()> {
     if !words.trim().is_empty() { p.text = read(words, &p.goal); p.told.clear() } else if step < 5 { p.text = Text::default(); p.told.clear() }
     if !p.text.title.is_empty() { p.title = p.text.title.clone() }
     (p.graph, p.code, p.stage) = (g, code, step);
+    (p.geometry, p.geo) = (Some(false), vec![]);
     (p.before, p.after) = (0, 0);
     p.error.clear(); p.note.clear(); p.sealed.clear();
     Ok(())

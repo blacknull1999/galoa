@@ -123,6 +123,17 @@ impl<'a> Canvas<'a> {
         let b = self.fonts.glyph(face, id, size * s, q.rem_euclid(4) as u8);
         Self::mask(self.px, self.w, self.clip, &b.m, b.w, q.div_euclid(4) + b.x, ((y + self.at.1) * s).round() as i32 + b.y, c);
     }
+    /// Tam giác tô đặc; mép do người gọi viền lại.
+    pub fn area(&mut self, p: [(f32, f32); 3], c: u32) {
+        let p = p.map(|p| ((p.0 + self.at.0) * self.s, (p.1 + self.at.1) * self.s));
+        let (lo, hi) = (p.iter().fold(f32::MAX, |m, p| m.min(p.1)), p.iter().fold(f32::MIN, |m, p| m.max(p.1)));
+        for y in (lo.floor() as i32).max(self.clip[1])..(hi.ceil() as i32).min(self.clip[3]) {
+            let fy = y as f32 + 0.5;
+            let (mut l, mut r) = (f32::MAX, f32::MIN);
+            for i in 0..3 { let (a, b) = (p[i], p[(i + 1) % 3]); if (a.1 <= fy) != (b.1 <= fy) { let x = a.0 + (b.0 - a.0) * (fy - a.1) / (b.1 - a.1); (l, r) = (l.min(x), r.max(x)) } }
+            for x in (l.round() as i32).max(self.clip[0])..(r.round() as i32).min(self.clip[2]) { self.dot(x, y, c, 1.0) }
+        }
+    }
     /// Đoạn thẳng dày `t`, đầu tròn.
     pub fn stroke(&mut self, a: (f32, f32), b: (f32, f32), t: f32, c: u32) {
         let (s, o) = (self.s, self.at);

@@ -1,7 +1,7 @@
 //! Đọc bản TeX theo mẫu `assets/mau.tex` rồi dàn ra trang A4. Bản TeX là bản gốc duy nhất, trang in và PDF đều từ đây mà ra.
 //! Hai phần lõi viết theo TeX (đọc trong mã Tectonic, giấy phép MIT): đặt công thức theo bảng MATH của phông, và chọn chỗ ngắt dòng cho cả đoạn cùng lúc.
 use super::font::{Fonts, Glyph};
-use crate::engine::paper::{sign_at, Mark, Page, A4, WORDS};
+use crate::engine::{paper::{sign_at, Mark, Page, A4, PENS, WIDE, WORDS}, project::Mark as Stroke};
 use std::collections::HashMap;
 
 /// Hình nào của phông nào là chữ gì, để chép được chữ từ trang.
@@ -12,7 +12,6 @@ const LEAN: usize = 7;
 const MATH: usize = 8;
 const SIZE: f32 = 13.0;
 const SIDE: f32 = 56.7; // 2 cm
-const WIDE: f32 = A4.0 - SIDE * 2.0;
 const END: f32 = A4.1 - SIDE;
 
 // ---- Đọc TeX ----
@@ -21,7 +20,9 @@ use Class::*;
 #[derive(Clone, Debug)] enum Kind { Sign(char, Class), Name(String), Text(String), Root(Vec<Node>), Over(Vec<Node>, Vec<Node>), Group(Vec<Node>) }
 #[derive(Clone, Debug)] struct Node { k: Kind, up: Vec<Node>, down: Vec<Node> }
 #[derive(Clone, Debug)] enum Bit { Char(char, bool), Math(Vec<Node>) }
-#[derive(Clone, Debug)] enum Part { Title(Vec<Bit>), Head(Vec<Bit>), /** Nhãn, lời, kiểu môi trường, thụt đầu dòng, có ô hết chứng minh. */ Para(Vec<Bit>, Vec<Bit>, Env, bool, bool), Show(Vec<Node>) }
+#[derive(Clone, Debug)] enum Part { Title(Vec<Bit>), Head(Vec<Bit>), /** Nhãn, lời, kiểu môi trường, thụt đầu dòng, có ô hết chứng minh. */ Para(Vec<Bit>, Vec<Bit>, Env, bool, bool), /** Công thức đứng riêng, có đánh số hay không. */ Show(Vec<Node>, bool), Figures(Vec<Figure>), /** Các đoạn ngắn bên trái, hình bên phải. */ Side(f32, Vec<Vec<Bit>>, Figure) }
+/// Hình đứng cạnh nhau: phần bề rộng trang, câu ghi, nét, và tên điểm kèm chỗ đặt. Toạ độ như trong TeX, `y` đi lên.
+#[derive(Clone, Debug)] struct Figure { share: f32, say: Vec<Bit>, lines: Vec<Stroke>, names: Vec<(f32, f32, Vec<Node>)> }
 #[derive(Clone, Copy, PartialEq, Debug)] enum Env { Body, Abstract, Definition, Theorem, Proof }
 
 fn class(c: char) -> Class {
@@ -99,6 +100,23 @@ fn text(c: &[char], lean: bool) -> Option<Vec<Bit>> {
     }
     Some(o)
 }
+fn figure(head: &str, lines: &mut dyn Iterator<Item = &str>) -> Option<Figure> {
+    let c: Vec<char> = head.chars().collect();
+    let mut r = Read { c: &c, i: 0 };
+    let mut o = Figure { share: r.group()?.iter().collect::<String>().parse().ok()?, say: text(&r.group()?, false)?, lines: vec![], names: vec![] };
+    loop {
+        let l = lines.next()?;
+        if l == "\\end{gmfigure}" { return Some(o) }
+        let (pen, x) = l.split_once('[')?.1.split_once(']')?;
+        let (x, name) = x.split_once('{').unwrap_or((x, ""));
+        let at: Vec<f32> = x.split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').filter_map(|n| n.parse().ok()).collect();
+        if pen == "gmname" { o.names.push((*at.first()?, *at.get(1)?, math(&name.split('$').nth(1)?.chars().collect::<Vec<_>>())?)); continue }
+        let look = PENS.iter().position(|p| p.0 == pen)?;
+        let at = if pen == "gmdot" { vec![*at.first()?, *at.get(1)?, 1.8] } else { at };
+        if !matches!(at.len(), 3 | 4 | 6) { return None }
+        o.lines.push(Stroke { look: look as u8, at });
+    }
+}
 /// Thân bài của mẫu. Gặp lệnh ngoài mẫu thì None, để không in sai mà không báo.
 fn body(s: &str) -> Option<Vec<Part>> {
     let s = s.split_once("\\begin{document}")?.1.split_once("\\end{document}")?.0;
@@ -114,11 +132,29 @@ fn body(s: &str) -> Option<Vec<Part>> {
         if l.is_empty() { end(&mut o, &mut para, env, &mut label, fresh, false)?; fresh = true; }
         else if let Some(x) = l.strip_prefix("\\gmtitle") { o.push(Part::Title(text(&group(x)?, false)?)) }
         else if let Some(x) = l.strip_prefix("\\section") { o.push(Part::Head(text(&group(x)?, false)?)) }
-        else if l == "\\begin{equation}" {
+        else if l == "\\begin{gmfigures}" {
+            end(&mut o, &mut para, env, &mut label, fresh, false)?;
+            let mut v = vec![];
+            loop { let l = lines.next()?; if l == "\\end{gmfigures}" { break } v.push(figure(l.strip_prefix("\\begin{gmfigure}")?, &mut lines)?) }
+            o.push(Part::Figures(v));
+            fresh = true;
+        }
+        else if l == "\\begin{gmside}" {
+            end(&mut o, &mut para, env, &mut label, fresh, false)?;
+            let mut v = vec![String::new()];
+            let left = lines.next()?.strip_prefix("\\begin{gmleft}{")?.strip_suffix('}')?.parse().ok()?;
+            loop { let l = lines.next()?; if l == "\\end{gmleft}" { break } if l.is_empty() { v.push(String::new()) } else { let s = v.last_mut()?; *s += l; s.push(' ') } }
+            let v = v.iter().filter(|s| !s.is_empty()).map(|s| text(&s.trim().chars().collect::<Vec<_>>(), false)).collect::<Option<_>>()?;
+            let g = figure(lines.next()?.strip_prefix("\\begin{gmfigure}")?, &mut lines)?;
+            if lines.next()? != "\\end{gmside}" { return None }
+            o.push(Part::Side(left, v, g));
+            fresh = true;
+        }
+        else if let Some(star) = l.strip_prefix("\\begin{equation").and_then(|x| x.strip_suffix('}')) {
             end(&mut o, &mut para, env, &mut label, fresh, false)?;
             let mut m = String::new();
-            loop { let l = lines.next()?; if l == "\\end{equation}" { break } m += l; m.push(' '); }
-            o.push(Part::Show(math(&m.chars().collect::<Vec<_>>())?));
+            loop { let l = lines.next()?; if l.starts_with("\\end{equation") { break } m += l; m.push(' '); }
+            o.push(Part::Show(math(&m.chars().collect::<Vec<_>>())?, star.is_empty()));
             fresh = false;
         }
         else if let Some(x) = l.strip_prefix("\\begin{gm") {
@@ -135,13 +171,16 @@ fn body(s: &str) -> Option<Vec<Part>> {
 
 // ---- Đặt công thức ----
 /// Một ô đã dàn; gốc toạ độ là đầu đường chân, `y` đi xuống. `lean` là phần chữ nghiêng nhô quá bề rộng.
-#[derive(Clone, Debug, Default)] struct Tile { w: f32, h: f32, d: f32, lean: f32, marks: Vec<Mark>, bars: Vec<[f32; 4]> }
+#[derive(Clone, Debug, Default)] struct Tile { w: f32, h: f32, d: f32, lean: f32, marks: Vec<Mark>, bars: Vec<[f32; 4]>, lines: Vec<Stroke> }
 impl Tile {
     fn put(&mut self, t: &Tile, x: f32, y: f32) {
         self.h = self.h.max(t.h - y); self.d = self.d.max(t.d + y); self.w = self.w.max(x + t.w);
         self.marks.extend(t.marks.iter().map(|m| Mark { x: m.x + x, y: m.y + y, ..*m }));
         self.bars.extend(t.bars.iter().map(|b| [b[0] + x, b[1] + y, b[2], b[3]]));
+        self.lines.extend(t.lines.iter().map(|l| Stroke { look: l.look, at: l.at.iter().enumerate().map(|(i, v)| if l.at.len() == 3 && i == 2 { *v } else if i % 2 == 0 { v + x } else { v + y }).collect() }));
     }
+    /// Đặt cả khối lên trên đường chân, để khi sang trang nó đi trọn vẹn.
+    fn seated(&self) -> Tile { let mut o = Tile::default(); o.put(self, 0.0, -self.d); o.d = 4.0; o }
     fn add(&mut self, t: &Tile, gap: f32) { let x = self.w + gap; self.put(t, x, 0.0); self.w = x + t.w; }
 }
 /// Bậc của công thức: riêng dòng, trong dòng, chỉ số, chỉ số của chỉ số.
@@ -160,7 +199,27 @@ impl Set<'_> {
         self.chars.entry(g.face).or_default().entry(g.id).or_insert(c);
         let b = self.f.ink(g.face, g.id);
         let w = g.wide * size;
-        Tile { w, h: b[3].max(0.0) * size, d: (-b[1]).max(0.0) * size, lean: (b[2] * size - w).max(0.0), marks: vec![Mark { face: g.face, id: g.id, size, x: 0.0, y: 0.0, grey: false, bold: false }], bars: vec![] }
+        Tile { w, h: b[3].max(0.0) * size, d: (-b[1]).max(0.0) * size, lean: (b[2] * size - w).max(0.0), marks: vec![Mark { face: g.face, id: g.id, size, x: 0.0, y: 0.0, grey: false, bold: false }], ..Default::default() }
+    }
+    /// Một hình; đường chân là chân hình, câu ghi nằm dưới đường chân.
+    fn figure(&mut self, g: &Figure) -> Tile {
+        let (mut a, mut b) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+        let mut see = |x: f32, y: f32, r: f32| { a = (a.0.min(x - r), a.1.min(y - r)); b = (b.0.max(x + r), b.1.max(y + r)) };
+        for m in &g.lines { if let [x, y, r] = m.at[..] { see(x, y, r) } else { for p in m.at.chunks(2) { see(p[0], p[1], 0.0) } } }
+        for (x, y, _) in &g.names { see(*x, *y, 6.0) }
+        let mut t = Tile { w: b.0 - a.0, h: b.1 - a.1, ..Default::default() };
+        t.lines = g.lines.iter().map(|m| Stroke { look: m.look, at: m.at.iter().enumerate().map(|(i, v)| if m.at.len() == 3 && i == 2 { *v } else if i % 2 == 0 { v - a.0 } else { a.1 - v }).collect() }).collect();
+        for (x, y, n) in &g.names { let n = self.row(n, 11.0, Level::Line); t.put(&n, x - a.0 - n.w / 2.0, a.1 - y + 11.0 * 0.33) }
+        let mut it = vec![];
+        self.items(&g.say, UP, 11.0, &mut it);
+        if it.is_empty() { return t }
+        // Câu ghi có thể rộng hơn hình: hai bên chừa đều nhau để hình vẫn ở giữa.
+        let (l, mut o) = (self.lines(it, WIDE * g.share - 8.0, 11.0), Tile::default());
+        let w = l.iter().map(|u| u.w).fold(t.w, f32::max);
+        o.put(&t, (w - t.w) / 2.0, 0.0);
+        for (k, u) in l.iter().enumerate() { o.put(u, (w - u.w) / 2.0, 17.0 + k as f32 * 13.5) }
+        o.w = w;
+        o
     }
     fn char(&mut self, c: char, style: usize, size: f32) -> Tile { let g = self.f.pick(c, style); self.glyph(g, c, size) }
     fn sign(&mut self, c: char, size: f32) -> Tile {
@@ -411,12 +470,32 @@ pub fn pages(f: &mut Fonts, tex: &str) -> Option<(Vec<Page>, Chars)> {
                     if n == 0 || rows.last().is_some_and(|r| r.x + r.t.w > WIDE - 14.0) { if let Some(r) = rows.last_mut() { r.hold = true } rows.push(Row { t: Tile::default(), x: 0.0, gap: 0.0, step: SIZE * 1.2, hold: false, qed: true }) } else { rows.last_mut()?.qed = true }
                 }
             }
-            Part::Show(v) => {
-                eq += 1;
+            Part::Figures(l) => {
+                if let Some(r) = rows.last_mut() { r.hold = true }
+                // Các hình đứng chung một chân, câu ghi ở dưới; cả hàng là một khối nên không bị cắt đôi.
+                let (mut t, room) = (Tile::default(), WIDE / l.len() as f32);
+                for (i, g) in l.iter().enumerate() { let g = s.figure(g); t.put(&g, room * (i as f32 + 0.5) - g.w / 2.0, 0.0) }
+                rows.push(Row { t: t.seated(), x: 0.0, gap: 8.0, step: SIZE * 1.2, hold: false, qed: false });
+            }
+            Part::Side(left, l, g) => {
+                if let Some(r) = rows.last_mut() { r.hold = true }
+                let (mut t, mut y, w) = (Tile::default(), 0.0, WIDE * left);
+                for b in l {
+                    let mut it = vec![Item::Tile(Tile { w: 28.3, ..Default::default() })];
+                    s.items(b, UP, SIZE, &mut it);
+                    for u in s.lines(it, w, SIZE) { t.put(&u, 0.0, y); y += SIZE * 1.2 }
+                    y += 3.0;
+                }
+                let (share, g) = (g.share, s.figure(g));
+                t.put(&g, WIDE * (1.0 - share / 2.0) - g.w / 2.0, g.h - SIZE * 0.7);
+                rows.push(Row { t: t.seated(), x: 0.0, gap: 6.0, step: SIZE * 1.2, hold: false, qed: false });
+            }
+            Part::Show(v, count) => {
+                eq += *count as usize;
                 if let Some(r) = rows.last_mut() { r.hold = true }
                 let list = s.list(v, SIZE, Level::Show);
                 let mut no = Tile::default();
-                for c in format!("({eq})").chars() { let g = s.char(c, UP, SIZE); no.add(&g, 0.0) }
+                for c in if *count { format!("({eq})") } else { String::new() }.chars() { let g = s.char(c, UP, SIZE); no.add(&g, 0.0) }
                 // Dài quá thì xuống dòng trước dấu quan hệ, hoặc trước phép tính.
                 let (room, mut lines, mut t, mut good) = (WIDE - no.w * 2.0 - 20.0, vec![], Tile::default(), None::<(usize, Tile)>);
                 let mut i = 0;
@@ -452,7 +531,7 @@ pub fn pages(f: &mut Fonts, tex: &str) -> Option<(Vec<Page>, Chars)> {
         for (r, y) in rows[i..j].iter().zip(at) {
             let mut t = Tile::default();
             t.put(&r.t, SIDE + r.x, y);
-            p.marks.extend(t.marks); p.boxes.extend(t.bars);
+            p.marks.extend(t.marks); p.boxes.extend(t.bars); p.lines.extend(t.lines);
             if r.qed { p.boxes.push([SIDE + WIDE - 7.0, y - 7.0, 7.0, 7.0]) }
         }
         o.push(p);

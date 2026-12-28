@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "galoa-math"
 version = "0.1.0"
+dependencies = [
+ "porism",
+]
+
+[[package]]
+name = "porism"
+version = "0.1.0"

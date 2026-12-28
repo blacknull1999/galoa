@@ -5,6 +5,7 @@ pub mod chat;
 pub mod ear;
 pub mod files;
 pub mod flow;
+pub mod geo;
 pub mod graph;
 pub mod hash;
 pub mod json;
@@ -130,13 +131,13 @@ impl Hub {
         let p = room.get();
         if let (Some(h), Some(l)) = (a.hint, self.live.lock().unwrap_or_else(|e| e.into_inner()).get(&p.id)) { l.1.put(h) }
         let Some(s) = a.solve else { return };
-        if !p.settled { room.edit(|p| p.settle(&s)) }
+        if !p.settled { room.edit(|p| { p.settle(&s); p.geometry = a.geometry }) }
         else if s.is_empty() || s == p.input { if p.stage >= project::STAGES { return } }
-        else if p.stage < project::STAGES { self.halt(&p.id); self.rest(&p.id); if self.on(&p.id) { return } room.edit(|p| p.restart(&s)) }
+        else if p.stage < project::STAGES { self.halt(&p.id); self.rest(&p.id); if self.on(&p.id) { return } room.edit(|p| { p.restart(&s); p.geometry = a.geometry }) }
         else {
             // Bài cũ đã xong thì giữ lại; đề mới thành một bài mới.
             let mut q = Project::new(s, p.lang);
-            (q.settled, q.pasted) = (true, false);
+            (q.settled, q.pasted, q.geometry) = (true, false, a.geometry);
             let r = self.put(q);
             r.edit(|_| ());
             return self.go(r);

@@ -182,3 +182,53 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
     p.save().unwrap();
     println!("{:?}, bước {}, đã chứng minh: {}, token {} → {}, lỗi: {:?}", t.elapsed(), p.stage, p.graph.solved(), p.before, p.after, p.error);
 }
+/// Bài thật với Claude trên máy: bài hình đi luồng hình, bài đại số quay về Lean. Mỗi đề một luồng. `cargo test real_geometry -- --ignored --nocapture`
+#[test] #[ignore] fn real_geometry() {
+    let all = [
+        (3, "Cho tam giác ABC nhọn nội tiếp đường tròn (O), trực tâm H. Gọi D là điểm đối xứng của H qua BC. Chứng minh D nằm trên (O)."),
+        (1, "Tam giác ABC cân tại A có góc A bằng 36°, đường phân giác góc B cắt AC tại D. Tính góc BDC."),
+        (3, "Từ điểm A nằm ngoài đường tròn (O) kẻ hai tiếp tuyến AB, AC (B, C là tiếp điểm) và cát tuyến ADE không qua O. Gọi I là trung điểm DE. a) Chứng minh A, B, O, I, C cùng thuộc một đường tròn. b) Chứng minh AB² = AD·AE. c) Chứng minh IA là phân giác của góc BIC."),
+        (2, "Let ABC be an acute-angled triangle with AB ≠ AC. The circle with diameter BC intersects the sides AB and AC at M and N respectively. Denote by O the midpoint of the side BC. The bisectors of the angles BAC and MON intersect at R. Prove that the circumcircles of the triangles BMR and CNR have a common point lying on the side BC."),
+        (0, "Cho tam giác ABC có ba cạnh a, b, c. Chứng minh a² + b² + c² < 2(ab + bc + ca)."),
+    ];
+    std::thread::scope(|s| for (n, (kind, text)) in all.into_iter().enumerate() { s.spawn(move || {
+        let ai = Ai::all(&crate::obj! { "cli" => "claude", "model" => "opus" });
+        let mut p = Project::new(text.into(), 3);
+        (p.id, p.settled) = (format!("fe{:x}{n}", std::process::id()), true);
+        let room = Arc::new(Room::new(p, channel().0, || {}));
+        // Hỏi như trong chat: AI phải tự nhận ra loại bài.
+        room.edit(|p| { p.settled = false; p.tell("user", "", text) });
+        let a = crate::engine::chat::reply(&ai, &room, &Stop::default(), false);
+        println!("#{n} chat: {:?}", a.as_ref().map(|a| (a.geometry, a.text.clone())));
+        room.edit(|p| { p.settled = true; p.until = usize::from(kind == 0) });
+        let t = std::time::Instant::now();
+        let r = Run { ais: ai, down: Default::default(), room, stop: Stop::default(), mail: Mail::default() };
+        r.go();
+        let p = r.get();
+        println!("#{n} {:?}, bước {}, lỗi {:?}, token {}\n{}", t.elapsed(), p.stage, p.error, p.spent, p.log.iter().map(|l| format!("  [{} · {}] {}\n", l.who, l.kind, cut(&l.text.replace('\n', " / "), 900))).collect::<String>());
+        println!("{}\n{:?}\n{:?}\n{:?}\n", p.geo.iter().map(|g| format!("{} ⊢ {} [{} bước]\n", g.state, g.goal, g.rows.len())).collect::<String>(), p.text.subtitle, p.text.cards, p.text.proof);
+        p.delete();
+        assert!(a.unwrap().geometry == Some(kind > 0) && p.error.is_empty() && p.geo.len() >= kind.min(1) && (kind == 0 || p.solved()), "#{n}");
+    }); });
+}
+/// Bộ giải hình bó tay (ở đây là một điều sai) thì bài về bước đầu, đi luồng Lean.
+fn stuck(ais: Vec<Arc<Ai>>, n: usize) -> Run {
+    let mut p = Project::new("Cho tam giác ABC có tâm nội tiếp I, tâm đường tròn chín điểm N. Chứng minh đường tròn chín điểm tiếp xúc với đường tròn nội tiếp.".into(), 3);
+    let state = "a b c = triangle a b c ? cong a b a c";
+    p.geo = vec![crate::engine::project::Part { state: state.into(), goal: "AB = AC".into(), ..Default::default() }];
+    (p.id, p.settled, p.geometry, p.stage) = (format!("fa{:x}{n}", std::process::id()), true, Some(true), 1);
+    let r = Run { ais, down: Default::default(), room: Arc::new(Room::new(p, channel().0, || {})), stop: Stop::default(), mail: Mail::default() };
+    r.prove().unwrap();
+    let p = r.get();
+    assert!(p.geo.is_empty() && p.geometry == Some(false) && p.stage == 0 && p.log.iter().any(|l| l.text.starts_with("NO_PROOF|")), "{:?}", p.log);
+    r
+}
+#[test] fn stuck_geometry_goes_to_lean() { stuck(vec![gpt(&crate::obj! {})], 0).get().delete() }
+#[test] #[ignore] fn real_geometry_falls_back() {
+    let r = stuck(Ai::all(&crate::obj! { "cli" => "claude", "model" => "opus" }), 1);
+    r.edit(|p| p.until = 1);
+    r.go();
+    let p = r.get();
+    p.delete();
+    assert!(p.stage == 1 && p.error.is_empty() && p.claim.contains("theorem goal"), "{} {}", p.error, p.claim);
+}

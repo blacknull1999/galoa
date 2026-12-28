@@ -33,6 +33,16 @@ fn done() -> Project {
     for (w, k, t) in [("Statement", "say", "Trước hết tôi viết phát biểu cho cả hai giả thiết."), ("Grader", "pass", ""), ("Planner · goal · opus", "say", "Thử `omega` sau khi tách hai số.\n@lean\ntheorem goal …"), ("Lean", "lean", "line 3: error: unsolved goals\nk l : Nat\n⊢ 2 * k + 2 * l = 2 * (k + l)"), ("Prover · gpt-6.3-astra", "say", "Một bổ đề còn thiếu bước phân phối."), ("Grader", "grade", "Với mọi a, b chẵn thì a + b chẵn."), ("Splitter · a1", "pass", ""), ("Lean", "tidy", "96 → 61")] { p.say(w, k, t) }
     p
 }
+fn hinh() -> Project {
+    let stop = crate::engine::ai::Stop::default();
+    let mut p = Project::new("Cho tam giác *ABC* vuông tại *C*, *D* là chân đường cao kẻ từ *C*. Điểm *X* nằm trên đoạn *CD*. Lấy *K* trên *AX* sao cho *BK* = *BC* và *L* trên *BX* sao cho *AL* = *AC*. Gọi *M* là giao điểm của *AL* và *BK*. Chứng minh *MK* = *ML*.".into(), 3);
+    p.geo = crate::engine::geo::read(&format!("<geo>{}\na b c = triangle a b c; o = circle o a b c; h = orthocenter h a b c; x = midpoint x b c; y = midpoint y a c; g = on_line g a x, on_line g b y ? coll o g h</geo>", crate::engine::geo::tests::IMO), &stop).unwrap();
+    for g in &mut p.geo { assert!(crate::engine::geo::prove(g, &stop).unwrap()) }
+    (p.id, p.title, p.stage, p.settled, p.geometry, p.model) = ("e5".into(), "IMO 2012, bài 5".into(), 6, true, Some(true), "opus".into());
+    p.text = Text { title: "Hai tiếp tuyến bằng nhau".into(), subtitle: "Chứng minh qua phương tích và một điểm phụ".into(), intro: String::new(), cards: vec![card("goal", "", "Đoạn *MK* bằng đoạn *ML*.")], proof: vec![card("goal", "", "Vì ∡BCA = 90° và CD ⟂ AB nên BC² = BD · BA (5).\n\nDo đó hai tam giác *BKD* và *BAK* đồng dạng (9).")] };
+    p.say("Geometry", "draw", "a b c = triangle a b c ? coll a b c\nThe goal is false on a diagram"); p.say("Geometry", "", "NO_PROOF|MK = LM (120 s)"); p.say("Geometry", "pass", "MK = LM");
+    p
+}
 fn half() -> Project { let mut p = done(); p.id = "b2".into(); p.title = "Một bài đang giải có tên rất dài để thử chỗ cắt chữ".into(); p.stage = 1; p.running = true; p.text = Text::default(); p.issues = vec!["n = 0 chưa được nhắc tới".into()]; p.after = 0; p.tell("user", "", "Đang tới đâu rồi?"); p.tell("ai", "error", "NET|timeout"); p.talking = true; p }
 fn third() -> Project { let mut p = half(); (p.id, p.title, p.running, p.stage, p.talking) = ("c3".into(), "√2 + √3 là số vô tỉ".into(), false, 4, false); p }
 fn asking() -> Project { let mut p = Project::new("Tổng hai số chẵn là số chẵn".into(), 3); p.id = "d4".into(); p.tell("ai", "", "Đề còn một chỗ chưa rõ."); p.tell("ai", "ask", "Hai số lấy ở tập nào?\n- Số tự nhiên\n- Số nguyên\n- Số chẵn nghĩa là chia hết cho 2 trong một vành giao hoán bất kỳ"); p }
@@ -42,6 +52,7 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
 /// Vẽ mọi màn hình ra `target/*.bmp`: sáng, tối, bốn thứ tiếng, hai tỉ lệ. Mở ra xem trước khi giao.
 #[test] fn draws_every_screen() {
     let _one = lang::tests::hold();
+    let hinh = hinh();
     for (i, code) in lang::CODES.iter().enumerate() { for dark in [false, true] {
         lang::set(i);
         let (mut a, s) = (full(dark), if i % 2 == 0 { 1.0 } else { 1.5 });
@@ -66,6 +77,10 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         a.act(Act::Menu("b2".into())); shot(&mut a, s); save(&n("bagach"), &shot(&mut a, s)); a.act(Act::Cancel);
         a.act(Act::Tab(3)); save(&n("dangnoi"), &shot(&mut a, s));
         a.rows = [("Codex", "31.8 s · gpt-6.3-astra · medium · 8373 token · You translate mathematics"), ("a1 · Direct · gpt-6.3-astra", "lean line 3: error: unsolved goals / ⊢ a + b = b + a"), ("Claude Code", "0.9 s · opus · Not logged in · Please run /login")].iter().cycle().take(30).enumerate().map(|(i, r)| Row { at: 40_000 + 7 * i as u64, who: r.0.into(), text: r.1.into() }).collect();
+        a.take(Arc::new(hinh.clone())); a.act(Act::Pick("e5".into())); save(&n("hinh"), &shot(&mut a, s));
+        let row = hinh.geo[0].rows.iter().position(|r| r.marks.iter().any(|m| m.at.len() == 6)).unwrap(); a.act(Act::Jump(0)); a.act(Act::Jump(row)); shot(&mut a, s); save(&n("hinh2"), &shot(&mut a, s));
+        a.act(Act::Jump(hinh.geo[0].rows.len() + 3)); shot(&mut a, s); save(&n("hinh3"), &shot(&mut a, s));
+        a.act(Act::Clear); a.act(Act::View(true)); save(&n("hinhpdf"), &shot(&mut a, s)); a.escape(); a.act(Act::Tab(3)); save(&n("hinhhd"), &shot(&mut a, s)); a.act(Act::Tab(0)); save(&n("hinhchat"), &shot(&mut a, s));
         a.act(Act::Tab(5)); save(&n("nhatky"), &shot(&mut a, s)); a.act(Act::Tab(0));
         a.act(Act::Task(2)); save(&n("xoa"), &shot(&mut a, s)); a.act(Act::Cancel); a.act(Act::Tab(0));
         (a.pins, a.on_air) = (vec!["C:/x/đề thi học kỳ rất dài để thử cắt chữ.pdf".into(), "b.png".into()], true);

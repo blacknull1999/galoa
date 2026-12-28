@@ -1,0 +1,9 @@
+[package]
+# Bộ giải hình học: viết lại bằng Rust từ porism của Andrei Vasile Ciubara (MIT, xem LICENSE).
+name = "porism"
+version = "0.1.0"
+edition = "2024"
+description = "Olympiad geometry prover with an independent checker"
+license = "MIT"
+
+[dependencies]

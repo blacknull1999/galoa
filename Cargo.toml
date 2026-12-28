@@ -8,6 +8,8 @@ repository = ""
 edition = "2021"
 
 [dependencies]
+# Bộ giải hình học.
+porism = { path = "porism" }
 
 [profile.release]
 # 3 chứ không phải "s": cửa sổ lớn, vẽ ở tỉ lệ 200% nhanh hơn rõ.
@@ -15,5 +17,9 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+# Tính toán nặng: bản thử cũng phải chạy nhanh.
+[profile.dev.package.porism]
+opt-level = 3
 
 [workspace]

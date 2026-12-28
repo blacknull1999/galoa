@@ -1,14 +1,51 @@
 //! Lời giải để in: danh sách khối chữ, ghi thành LaTeX hoặc PDF. PDF dàn từ chính bản LaTeX đó ở `ui::tex`, vì cần phông chữ.
+use super::project::{Dot, Mark as Stroke, Part};
 use std::{collections::HashMap, fmt::Write};
 
 /// Một khối của bài báo. `Item` có nhãn đậm đứng đầu đoạn, như "Định lý 1.".
-#[derive(Clone, Debug, PartialEq)] pub enum Block { Title(String), Head(String), Text(String), Item(Kind, String, String) }
+#[derive(Clone, Debug, PartialEq)] pub enum Block { Title(String), Head(String), Text(String), Item(Kind, String, String), /** Chứng minh có hình xen giữa: nhãn, rồi lời và hình. */ Proof(String, Vec<Block>), /** Các hình đứng cạnh nhau, giữa trang. */ Figures(Vec<Figure>), /** Hình đi cùng các dòng ngắn: đứng bên phải nếu còn chỗ, không thì giữa trang. */ Side(Figure, Vec<String>) }
+/// Một hình và câu ghi dưới nó. Nét dùng cùng số kiểu với `project::Mark`.
+#[derive(Clone, Debug, PartialEq)] pub struct Figure { pub say: String, pub dots: Vec<Dot>, pub marks: Vec<Stroke> }
+impl Figure {
+    /// Hình của đề: không có điểm phụ, không tô điều phải chứng minh.
+    pub fn plain(g: &Part) -> Figure { Figure { say: String::new(), dots: g.dots.iter().filter(|d| !d.new).cloned().collect(), marks: g.marks.iter().filter(|m| m.look < 3).cloned().collect() } }
+    /// Hình của một ý: tô điều phải chứng minh, ghi nó ở dưới.
+    pub fn part(g: &Part, say: String) -> Figure { Figure { say, dots: g.dots.clone(), marks: g.marks.clone() } }
+    /// Hình viết bằng TikZ, toạ độ tính theo điểm: chiếm `share` bề rộng trang, cao không quá `tall`. Trả về cả bề cao.
+    fn tex(&self, share: f32, tall: f32, say: &str) -> (String, f32) {
+        let (mut a, mut b) = ([f32::MAX; 2], [f32::MIN; 2]);
+        let mut see = |x: f32, y: f32, r: f32| { a = [a[0].min(x - r), a[1].min(y - r)]; b = [b[0].max(x + r), b[1].max(y + r)] };
+        for m in &self.marks { if let [x, y, r] = m.at[..] { see(x, y, r) } else { for p in m.at.chunks(2) { see(p[0], p[1], 0.0) } } }
+        for d in &self.dots { see(d.at[0], d.at[1], 0.0) }
+        let k = ((WIDE * share - 24.0) / (b[0] - a[0]).max(1.0)).min(tall / (b[1] - a[1]).max(1.0)).min(1.0);
+        let at = |x: f32, y: f32| format!("({:.1},{:.1})", (x - a[0]) * k, (b[1] - y) * k);
+        let mut o = format!("\\begin{{gmfigure}}{{{share}}}{{{say}}}\n");
+        for m in &self.marks {
+            let pen = PENS[m.look.min(6) as usize].0;
+            let _ = if let [x, y, r] = m.at[..] { writeln!(o, "\\draw[{pen}] {} circle ({:.1});", at(x, y), r * k) } else {
+                let l = m.at.chunks(2).map(|p| at(p[0], p[1])).collect::<Vec<_>>().join(" -- ");
+                writeln!(o, "\\draw[{pen}] {l}{};", if m.at.len() == 6 { " -- cycle" } else { "" })
+            };
+        }
+        for d in &self.dots { let _ = writeln!(o, "\\node[gmdot] at {} {{}};", at(d.at[0], d.at[1])); }
+        // Tên giữ nguyên khoảng cách tới điểm dù hình thu nhỏ.
+        for d in &self.dots { let t = |i: usize| d.at[i] + (d.tag[i] - d.at[i]) * 0.72 / k; let _ = writeln!(o, "\\node[gmname] at {} {{${}$}};", at(t(0), t(1)), math(&d.name)); }
+        (o + "\\end{gmfigure}\n", (b[1] - a[1]) * k + 24.0)
+    }
+}
+/// Bút vẽ hình: tên trong TeX, màu, bề rộng nét. Theo thứ tự kiểu nét, thêm chấm điểm.
+pub const PENS: [(&str, u32, f32); 7] = [("gmline", 0x1a1a1a, 0.8), ("gmthin", 0x9a9a9a, 0.5), ("gmdash", 0x9a9a9a, 0.5), ("gmextra", 0xc27a12, 0.8), ("gmgoal", 0x2f8f57, 1.6), ("gmstep", 0x2f6fe0, 1.4), ("gmdot", 0x1a1a1a, 0.0)];
+fn pens() -> String {
+    let mut o = String::from("\\usepackage{tikz}\n");
+    for (n, c, w) in PENS { let _ = writeln!(o, "\\definecolor{{{n}}}{{HTML}}{{{c:06X}}}\n\\tikzset{{{n}/.style={{{}}}}}", match n { "gmdot" => format!("circle,fill={n},inner sep=0pt,minimum size=3.6pt"), _ => format!("draw={n},line width={w}pt{}", if n == "gmdash" { ",dash pattern=on 3pt off 3pt" } else { "" }) }); }
+    o + "\\tikzset{gmname/.style={inner sep=0pt,font=\\small}}\n\\newenvironment{gmfigures}{\\par\\nobreak\\vskip6pt\\begingroup\\centering\\noindent\\ignorespaces}{\\par\\endgroup\\vskip8pt}\n\\newenvironment{gmfigure}[2]{\\def\\gmsay{#2}\\begin{minipage}[t]{#1\\linewidth}\\centering\\begin{tikzpicture}[x=1pt,y=1pt,baseline/.expanded=\\gmbase]}{\\end{tikzpicture}\\par\\smallskip{\\small\\gmsay\\par}\\end{minipage}}\n\\newcommand{\\gmbase}{0pt}\n\\newenvironment{gmside}{\\par\\smallskip\\noindent\\renewcommand{\\gmbase}{(current bounding box.north)}}{\\par\\smallskip}\n\\newenvironment{gmleft}[1]{\\begin{minipage}[t]{#1\\linewidth}\\setlength{\\parindent}{1cm}\\setlength{\\parskip}{3pt}}{\\end{minipage}\\hfill}\n"
+}
 /// Tóm tắt lùi hai lề, định lý in nghiêng, chứng minh kết thúc bằng ô vuông.
 #[derive(Clone, Copy, Debug, PartialEq)] pub enum Kind { Abstract, Definition, Theorem, Proof }
 /// Bỏ liên kết `[[tên|chữ]]`, chỉ giữ chữ.
 pub fn plain(s: &str) -> String { let (mut o, mut r) = (String::new(), s); while let Some(i) = r.find("[[") { let Some(j) = r[i..].find("]]") else { break }; o += &r[..i]; let x = &r[i + 2..i + j]; o += x.split_once('|').map_or(x, |x| x.1); r = &r[i + j + 2..]; } o + r }
 
-pub const SIGNS: &str = "≤ \\le|≥ \\ge|≠ \\ne|≡ \\equiv|≢ \\not\\equiv|≈ \\approx|∼ \\sim|≅ \\cong|∈ \\in|∉ \\notin|∋ \\ni|⊂ \\subset|⊆ \\subseteq|⊃ \\supset|⊇ \\supseteq|∪ \\cup|∩ \\cap|∅ \\varnothing|∖ \\setminus|∀ \\forall|∃ \\exists|∄ \\nexists|¬ \\neg|∧ \\land|∨ \\lor|→ \\to|← \\leftarrow|↔ \\leftrightarrow|⇒ \\Rightarrow|⇐ \\Leftarrow|⇔ \\Leftrightarrow|↦ \\mapsto|⟹ \\Longrightarrow|⟺ \\Longleftrightarrow|∣ \\mid|∤ \\nmid|∥ \\parallel|⊥ \\perp|· \\cdot|⋅ \\cdot|× \\times|÷ \\div|± \\pm|∓ \\mp|∘ \\circ|⊕ \\oplus|⊗ \\otimes|∑ \\sum|∏ \\prod|∫ \\int|∂ \\partial|∇ \\nabla|∞ \\infty|⋯ \\cdots|… \\dots|⌊ \\lfloor|⌋ \\rfloor|⌈ \\lceil|⌉ \\rceil|⟨ \\langle|⟩ \\rangle|− -|′ '|∎ \\blacksquare|□ \\square|∴ \\therefore|∵ \\because|∠ \\angle|△ \\triangle|° ^{\\circ}|ℕ \\mathbb{N}|ℤ \\mathbb{Z}|ℚ \\mathbb{Q}|ℝ \\mathbb{R}|ℂ \\mathbb{C}|ℙ \\mathbb{P}|𝔽 \\mathbb{F}|ℓ \\ell|α \\alpha|β \\beta|γ \\gamma|δ \\delta|ε \\varepsilon|ϵ \\epsilon|ζ \\zeta|η \\eta|θ \\theta|ι \\iota|κ \\kappa|λ \\lambda|μ \\mu|ν \\nu|ξ \\xi|π \\pi|ρ \\rho|σ \\sigma|τ \\tau|υ \\upsilon|φ \\varphi|ϕ \\phi|χ \\chi|ψ \\psi|ω \\omega|Γ \\Gamma|Δ \\Delta|Θ \\Theta|Λ \\Lambda|Ξ \\Xi|Π \\Pi|Σ \\Sigma|Φ \\Phi|Ψ \\Psi|Ω \\Omega";
+pub const SIGNS: &str = "≤ \\le|≥ \\ge|≠ \\ne|≡ \\equiv|≢ \\not\\equiv|≈ \\approx|∼ \\sim|≅ \\cong|∈ \\in|∉ \\notin|∋ \\ni|⊂ \\subset|⊆ \\subseteq|⊃ \\supset|⊇ \\supseteq|∪ \\cup|∩ \\cap|∅ \\varnothing|∖ \\setminus|∀ \\forall|∃ \\exists|∄ \\nexists|¬ \\neg|∧ \\land|∨ \\lor|→ \\to|← \\leftarrow|↔ \\leftrightarrow|⇒ \\Rightarrow|⇐ \\Leftarrow|⇔ \\Leftrightarrow|↦ \\mapsto|⟹ \\Longrightarrow|⟺ \\Longleftrightarrow|∣ \\mid|∤ \\nmid|∥ \\parallel|⊥ \\perp|· \\cdot|⋅ \\cdot|× \\times|÷ \\div|± \\pm|∓ \\mp|∘ \\circ|⊕ \\oplus|⊗ \\otimes|∑ \\sum|∏ \\prod|∫ \\int|∂ \\partial|∇ \\nabla|∞ \\infty|⋯ \\cdots|… \\dots|⌊ \\lfloor|⌋ \\rfloor|⌈ \\lceil|⌉ \\rceil|⟨ \\langle|⟩ \\rangle|− -|′ '|∎ \\blacksquare|□ \\square|∴ \\therefore|⟂ \\perp|∡ \\measuredangle|∵ \\because|∠ \\angle|△ \\triangle|° ^{\\circ}|ℕ \\mathbb{N}|ℤ \\mathbb{Z}|ℚ \\mathbb{Q}|ℝ \\mathbb{R}|ℂ \\mathbb{C}|ℙ \\mathbb{P}|𝔽 \\mathbb{F}|ℓ \\ell|α \\alpha|β \\beta|γ \\gamma|δ \\delta|ε \\varepsilon|ϵ \\epsilon|ζ \\zeta|η \\eta|θ \\theta|ι \\iota|κ \\kappa|λ \\lambda|μ \\mu|ν \\nu|ξ \\xi|π \\pi|ρ \\rho|σ \\sigma|τ \\tau|υ \\upsilon|φ \\varphi|ϕ \\phi|χ \\chi|ψ \\psi|ω \\omega|Γ \\Gamma|Δ \\Delta|Θ \\Theta|Λ \\Lambda|Ξ \\Xi|Π \\Pi|Σ \\Sigma|Φ \\Phi|Ψ \\Psi|Ω \\Omega";
 pub const WORDS: [&str; 17] = ["gcd", "sin", "cos", "tan", "log", "ln", "max", "min", "lim", "det", "exp", "sup", "inf", "deg", "dim", "ker", "arg"];
 const UPS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9⁺+⁻-⁼=⁽(⁾)ⁿnⁱi";
 const DOWNS: &str = "₀0₁1₂2₃3₄4₅5₆6₇7₈8₉9₊+₋-₌=₍(₎)ₙnᵢiⱼjₖkₘmₐaₓx";
@@ -190,21 +227,43 @@ pub fn tex(l: &[Block], lang: usize) -> String {
     let pick = format!("{pick}\n{}", if lang == 1 { "\\XeTeXlinebreaklocale \"zh\"\n\\XeTeXlinebreakskip=0pt plus 1pt\n" } else { "" });
     // Tên và nhãn nằm trong tham số của lệnh, ở đó LaTeX không nhận dòng trống.
     let line = |s: &str| words(&s.split_whitespace().collect::<Vec<_>>().join(" "));
-    let o: String = l.iter().map(|b| match b {
+    fn block(b: &Block, line: &dyn Fn(&str) -> String) -> String { match b {
+        Block::Proof(n, l) => format!("\n\\begin{{gmproof}}{{{}}}\n{}\\end{{gmproof}}\n", line(n), l.iter().map(|b| block(b, line)).collect::<Vec<_>>().join("\n").trim_end().to_string() + "\n"),
         Block::Title(s) => format!("\\gmtitle{{{}}}\n", line(s)),
         Block::Head(s) => format!("\n\\section{{{}}}\n", line(s)),
         Block::Text(s) => format!("{}\n", body(s)),
         Block::Item(k, n, s) => { let e = ["gmabstract", "gmdefinition", "gmtheorem", "gmproof"][*k as usize]; format!("\n\\begin{{{e}}}{{{}}}\n{}\n\\end{{{e}}}\n", line(n), body(s).trim()) }
-    }).collect();
-    FORM.replace("@ENC@", ["T1", "T1", "T2A", "T5"][lang.min(3)]).replace("@FONTS@", pick.trim_end()).replace("@BABEL@", ["", "", "\\IfFileExists{russian.ldf}{\\usepackage[russian,shorthands=off]{babel}}{}", "\\IfFileExists{vietnamese.ldf}{\\usepackage[vietnamese]{babel}}{}"][lang.min(3)]).replace("@BODY@", o.trim())
+        Block::Figures(l) => format!("\n\\begin{{gmfigures}}\n{}\\end{{gmfigures}}\n", l.iter().map(|f| { let n = l.len().clamp(1, 3) - 1; f.tex([0.6, 0.48, 0.31][n], [215.0, 170.0, 150.0][n], &line(&f.say)).0 }).collect::<String>()),
+        Block::Side(f, l) => {
+            // Dòng càng ngắn thì hình càng rộng. Ước chừng số dòng khi viết trong phần bên trái, rồi lấy vừa đủ bước để ngang với hình.
+            let texts = |l: &[String]| l.iter().map(|s| body(s)).collect::<Vec<_>>().join("\n");
+            let beside = [(0.5, 0.48, 41, 190.0, 0), (0.62, 0.36, 47, 170.0, 1)].into_iter().find_map(|(left, share, long, most, many)| {
+                let (fig, tall) = f.tex(share, most, &line(&f.say));
+                let rows = |s: &String| (s.chars().count() + 5).div_ceil(long);
+                let (mut n, mut y) = (0, 0.0);
+                while n < l.len() && y < tall - 8.0 { y += rows(&l[n]) as f32 * 15.6 + 3.0; n += 1 }
+                let wrapped = l[..n].iter().filter(|s| rows(s) > 1).count();
+                (y > tall * 0.6 && wrapped * 2 <= n * many).then(|| format!("\n\\begin{{gmside}}\n\\begin{{gmleft}}{{{left}}}\n{}\\end{{gmleft}}\n{fig}\\end{{gmside}}\n\n{}\n", texts(&l[..n]), texts(&l[n..])))
+            });
+            if let Some(s) = beside { s }
+            else { format!("\n\\begin{{gmfigures}}\n{}\\end{{gmfigures}}\n\n{}\n", f.tex(0.6, 215.0, &line(&f.say)).0, texts(l)) }
+        }
+    } }
+    let mut o: String = l.iter().map(|b| block(b, &line)).collect();
+    // Bài hình trích số bước như (12), nên công thức không đánh số để khỏi nhầm.
+    let drawn = l.iter().any(|b| matches!(b, Block::Figures(_) | Block::Side(..) | Block::Proof(..)));
+    if drawn { o = o.replace("{equation}", "{equation*}") }
+    FORM.replace("@FIGURES@\n", &if drawn { pens() } else { String::new() }).replace("@ENC@", ["T1", "T1", "T2A", "T5"][lang.min(3)]).replace("@FONTS@", pick.trim_end()).replace("@BABEL@", ["", "", "\\IfFileExists{russian.ldf}{\\usepackage[russian,shorthands=off]{babel}}{}", "\\IfFileExists{vietnamese.ldf}{\\usepackage[vietnamese]{babel}}{}"][lang.min(3)]).replace("@BODY@", o.trim())
 }
 
 /// Một chữ trên trang; `y` tính từ mép trên, đơn vị điểm (1/72 inch).
 #[derive(Clone, Copy, Debug)] pub struct Mark { pub face: u8, pub id: u16, pub size: f32, pub x: f32, pub y: f32, pub grey: bool, pub bold: bool }
-#[derive(Default)] pub struct Page { pub marks: Vec<Mark>, /** Khung; mảnh hơn 2 điểm thì là một gạch tô kín. */ pub boxes: Vec<[f32; 4]> }
+#[derive(Default)] pub struct Page { pub marks: Vec<Mark>, /** Khung; mảnh hơn 2 điểm thì là một gạch tô kín. */ pub boxes: Vec<[f32; 4]>, /** Nét của hình vẽ. */ pub lines: Vec<Stroke> }
 /// Phông gốc: dữ liệu, chỗ bảng mục lục, và chữ ứng với từng hình đã dùng.
 pub struct Source { pub d: &'static [u8], pub at: usize, pub chars: HashMap<u16, char> }
 pub const A4: (f32, f32) = (595.0, 842.0);
+/// Bề rộng phần chữ.
+pub const WIDE: f32 = A4.0 - 56.7 * 2.0;
 fn n16(d: &[u8], i: usize) -> usize { d.get(i..i + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize) }
 fn n32(d: &[u8], i: usize) -> usize { d.get(i..i + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize) }
 fn i16_(d: &[u8], i: usize) -> f32 { n16(d, i) as u16 as i16 as f32 }
@@ -292,6 +351,17 @@ pub fn pdf(title: &str, pages: &[Page], fonts: &HashMap<u8, Source>) -> Option<V
     for (i, p) in pages.iter().enumerate() {
         let mut s = String::from("0.1 G 0.1 g 0.6 w\n");
         for b in &p.boxes { let _ = writeln!(s, "{:.2} {:.2} {:.2} {:.2} re {}", b[0], A4.1 - b[1] - b[3], b[2], b[3], if b[3] < 2.0 { "f" } else { "S" }); }
+        for m in &p.lines {
+            let ((_, c, w), y) = (PENS[m.look.min(6) as usize], |y: f32| A4.1 - y);
+            let c = [16, 8, 0].map(|i| format!("{:.3}", (c >> i & 255) as f32 / 255.0)).join(" ");
+            let _ = write!(s, "q {c} RG {c} rg {w} w 1 J 1 j {}", if m.look == 2 { "[3 3] 0 d 0 J " } else { "" });
+            if let [x, v, r] = m.at[..] {
+                let (v, q) = (y(v), r * 0.5523);
+                let _ = write!(s, "{:.2} {v:.2} m ", x + r);
+                for (a, b) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0f32)] { let _ = write!(s, "{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c ", x + a * r - b * q, v + b * r + a * q, x - b * r + a * q, v + a * r + b * q, x - b * r, v + a * r); }
+            } else { for (i, a) in m.at.chunks(2).enumerate() { let _ = write!(s, "{:.2} {:.2} {} ", a[0], y(a[1]), if i == 0 { "m" } else { "l" }); } if m.at.len() == 6 { s += "h " } }
+            s += if m.look > 5 { "f Q\n" } else { "S Q\n" };
+        }
         let mut k = 0;
         while k < p.marks.len() {
             // Một dòng cùng phông, cùng cỡ thì ghi một lần, kèm khoảng xê dịch giữa hai chữ.
@@ -336,6 +406,17 @@ mod tests { use super::*;
             ("by Nat.add_comm, i.e. it's a set of a and b", "by Nat.add\\_comm, i.e. it's a set of $a$ and $b$"), ("chia hết cho 3 (xem mục 2) và số a là", "chia hết cho 3 (xem mục 2) và số $a$ là"), ("the 2nd p-adic case, x' = 3", "the 2nd $p$-adic case, $x'=3$"), ("из n следует x − 1 ≥ 0", "из $n$ следует $x-1\\ge 0$")] { assert_eq!(words(s), t, "{s}") }
         for (s, t) in [("1 / (a^{3}(b + c)) = 2", "\\frac{1}{a^{3}(b+c)} =2"), ("1/(a³(b + c)) + (x+1)/2 ≥ 3/2", "\\frac{1}{a^{3}(b+c)}+ \\frac{x+1}{2}\\ge \\frac{3}{2}"), ("1/2x = ℤ/3ℤ", "1/2x=\\mathbb{Z}/3\\mathbb{Z}"), ("x²/(y+z)", "\\frac{x^{2}}{y+z}")] { assert_eq!(over(s), t, "{s}") }
         for (s, t) in [("n = 2k.", "n=2k."), ("abc = 1", "abc=1"), ("x²³ + a₁₀ = √(a+b)", "x^{23}+a_{10}=\\sqrt{a+b}"), ("gcd(a, b) = 1 với mọi n", "\\gcd (a,b)=1\\text{ với mọi }n"), ("∑_{i=1}^{n} i", "\\sum _{i=1}^{n}i")] { assert_eq!(math(s), t, "{s}") }
+    }
+    /// Chỉ bài hình mới kéo theo TikZ và bỏ số công thức; bài khác thì mẫu không đổi.
+    #[test] fn only_figures_bring_tikz() {
+        let f = Figure { say: "AB = AC".into(), dots: vec![Dot { name: "A".into(), at: [10.0, 20.0], tag: [5.0, 5.0], new: false }], marks: vec![Stroke { look: 0, at: vec![10.0, 20.0, 110.0, 220.0] }, Stroke { look: 4, at: vec![60.0, 60.0, 40.0] }] };
+        let e = Block::Text(":: a = b".into());
+        let a = tex(&[e.clone()], 0);
+        assert!(a.contains("\\begin{equation}") && !a.contains("tikz") && !a.contains("@FIGURES@") && a.contains("\\usepackage{indentfirst}\n\\setlength"));
+        let few = tex(&[Block::Side(f.clone(), vec!["(1) x".into()])], 0);
+        let many = tex(&[e, Block::Side(f, vec!["(1) x".into(); 20])], 0);
+        assert!(few.contains("\n\\begin{gmfigures}") && !few.contains("\n\\begin{gmside}"), "ít dòng thì hình đứng giữa");
+        assert!(many.contains("\n\\begin{gmside}") && many.contains("equation*") && many.contains("\\draw[gmgoal]") && many.contains("circle ("), "{many}");
     }
     #[test] fn odd_text_is_no_crash() { for s in ["", "^{", "√", "√(", "*", "**", "a^{b", "_{", "👨‍👩‍👧 \\ $ {", "((", "*a* (", ") *a*"] { let _ = (math(s), words(s), tex(&[Block::Text(s.into()), Block::Title(s.into())], 3)); } }
 }

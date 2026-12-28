@@ -18,14 +18,14 @@ fn look<'a>(p: &'a Project, th: Theme, hot: Act) -> impl Fn(&str) -> (u32, Act, 
     }
 }
 /// Cột chữ đang được xếp từ trên xuống.
-struct Col { x: f32, w: f32, y: f32, view: R }
+pub struct Col { pub x: f32, pub w: f32, pub y: f32, pub view: R }
 impl Col {
-    fn put(&mut self, u: &mut Ui, l: &Lay, c: u32) { if self.y + l.h > self.view.y && self.y < self.view.b { u.c.draw(l, self.x, self.y, c) } self.y += l.h }
-    fn say(&mut self, u: &mut Ui, s: &str, f: Font, c: u32) { let l = u.c.lay(s, f, self.w, 99); self.put(u, &l, c) }
+    pub fn put(&mut self, u: &mut Ui, l: &Lay, c: u32) { if self.y + l.h > self.view.y && self.y < self.view.b { u.c.draw(l, self.x, self.y, c) } self.y += l.h }
+    pub fn say(&mut self, u: &mut Ui, s: &str, f: Font, c: u32) { let l = u.c.lay(s, f, self.w, 99); self.put(u, &l, c) }
     /// Đầu mục của bài đọc.
-    fn head(&mut self, u: &mut Ui, s: &str, c: u32) { self.y += 26.0; self.say(u, s, serif(21), c); self.y += 8.0 }
+    pub fn head(&mut self, u: &mut Ui, s: &str, c: u32) { self.y += 26.0; self.say(u, s, serif(21), c); self.y += 8.0 }
     /// Nhãn nhỏ chữ đều, viết hoa.
-    fn tag(&mut self, u: &mut Ui, s: &str) { let c = u.th.dim; self.say(u, &s.to_uppercase(), mono(11), c); self.y += 6.0 }
+    pub fn tag(&mut self, u: &mut Ui, s: &str) { let c = u.th.dim; self.say(u, &s.to_uppercase(), mono(11), c); self.y += 6.0 }
 }
 
 /// Những điều cần biết về lời giải mà không thuộc lời giải: cảnh báo, và nhân Lean đã kiểm tra tới đâu.
@@ -34,6 +34,7 @@ fn notes(p: &Project) -> Vec<(&'static str, String)> {
     let mut o = vec![];
     if !p.note.is_empty() { o.push(("warn", lang::with(lang::FALSE, &p.note))) }
     o.extend(p.issues.iter().map(|s| ("warn", lang::with(lang::MAYBE, s))));
+    if p.stage >= 6 && !p.geo.is_empty() && p.solved() { o.push(("check", format!("{} {}", lang::with(lang::GEO_YES, &p.geo.iter().map(|g| g.checked).sum::<usize>().to_string()), lang::with(lang::GEO_AI, &p.model)))) }
     if p.stage >= 6 && !g.nodes.is_empty() {
         let ax: Vec<&str> = g.axioms.iter().map(|a| a.as_str()).filter(|a| SOUND.contains(a)).collect();
         let s = if g.solved() { lang::with(lang::KERNEL_YES, VERSION) } else { lang::with(lang::KERNEL_NO, &g.open().len().to_string()) };
@@ -48,7 +49,7 @@ impl App {
         // Năm trang của bài, rồi nhật ký của cả app.
         u.c.fill(rc(r.x, 0.0, r.w(), TOP), 0.0, th.side);
         let mut x = r.x + 14.0 + self.lead();
-        for (i, s) in lang::TABS.iter().enumerate().take(if crate::os::WEB { 5 } else { 6 }) {
+        for (i, s) in lang::TABS.iter().enumerate().take(if crate::os::WEB { 5 } else { 6 }).filter(|x| p.geo.is_empty() || !matches!(x.0, 2 | 4)) {
             let l = u.c.lay(t(*s), med(14), 200.0, 1);
             let q = rc(x, 10.0, l.w + 22.0, 28.0);
             if self.tab == i { u.c.fill(q, 14.0, th.off) } else if u.over(q) { u.c.fill(q, 14.0, th.hover) }
@@ -58,6 +59,7 @@ impl App {
         }
         u.c.fill(rc(r.x, TOP, r.w(), 1.0), 0.0, th.line);
         let body = R { y: TOP + 1.0, ..r };
+        if !p.geo.is_empty() && matches!(self.tab, 1 | 2 | 4) { return self.geometry(u, body, p) }
         match self.tab { 0 => self.chat(u, body, p), 1 => self.read(u, body, p), 2 => self.chart(u, body, p), 3 => self.council(u, body, p), 4 => self.lean(u, body, p), _ => self.logs(u, body) }
     }
     /// Tiến độ của một bài: đường ngang sáu mốc là sáu bước, mũi tên ở cuối, rồi nút vuông dừng hoặc chạy tiếp, rồi nút ba chấm. Tên bài ở bên trái.
@@ -80,16 +82,17 @@ impl App {
             u.c.icon(if p.running { "stop" } else { "play" }, 12.0, s, if p.running { th.ink } else { th.on_ink });
             u.zone(s, if p.running { Act::Halt(p.id.clone()) } else { Act::Go(p.id.clone()) });
         }
-        let l: Vec<Lay> = lang::STAGES.iter().map(|s| u.c.lay(t(*s), text(11), 200.0, 1)).collect();
+        let l: Vec<(usize, Lay)> = p.path().iter().map(|&i| (i, u.c.lay(t(lang::STAGES[i]), text(11), 200.0, 1))).collect();
+        let n = l.len() - 1;
         // Mốc đầu và mốc cuối lùi vào nửa chữ, để chữ dưới mốc không tràn ra ngoài.
-        let (from, end) = (name.r + 14.0 + l[0].w / 2.0, s.x - 10.0);
-        let gap = (end - l[5].w.max(32.0) / 2.0 - from) / 5.0;
+        let (from, end) = (name.r + 14.0 + l[0].1.w / 2.0, s.x - 10.0);
+        let gap = (end - l[n].1.w.max(32.0) / 2.0 - from) / n as f32;
         u.c.fill(rc(from, mid - 1.0, end - from, 2.0), 1.0, th.line);
         for k in [-4.0, 4.0] { u.c.stroke((end - 4.0, mid + k), (end, mid), 2.0, if p.stage >= 6 { th.on } else { th.line }) }
-        let to = if p.stage >= 6 { end - from } else { gap * p.stage as f32 };
+        let to = if p.stage >= 6 { end - from } else { gap * l.iter().filter(|s| s.0 < p.stage).count() as f32 };
         if to > 0.0 { u.c.fill(rc(from, mid - 1.0, to, 2.0), 1.0, th.on) }
-        for (i, l) in l.iter().enumerate() {
-            let x = from + gap * i as f32;
+        for (k, (i, l)) in l.iter().enumerate() {
+            let (x, i) = (from + gap * k as f32, *i);
             let (done, now) = (i < p.stage, i == p.stage && p.running);
             let b = R { x: (x - gap / 2.0).max(name.r + 4.0), y: y - 2.0, r: (x + gap / 2.0).min(s.x - 4.0), b: q.b };
             let dot = if now || u.over(b) && p.settled { 5.0 } else { 3.5 };
@@ -459,12 +462,12 @@ impl App {
         let x = r.x + (r.w() - w) / 2.0;
         // Dãy bước và nút dừng hoặc chạy tiếp ở trên cùng.
         let mut at = r.x + 24.0;
-        for (i, s) in lang::STAGES.iter().enumerate() {
+        for &i in p.path() {
             let (done, now) = (i < p.stage, i == p.stage && p.settled);
             if i > 0 { u.c.line("·", text(13), rc(at, r.y, 14.0, 40.0), 0.5, th.dim); at += 18.0 }
             let dot = rc(at, r.y + 17.0, 7.0, 7.0);
             if done || now { u.c.fill(dot, 3.5, if done { th.on } else { th.accent }) } else { u.c.frame(dot, 3.5, 1.0, th.dim) }
-            let l = u.c.lay(t(*s), if now { med(13) } else { text(13) }, 200.0, 1);
+            let l = u.c.lay(t(lang::STAGES[i]), if now { med(13) } else { text(13) }, 200.0, 1);
             u.c.draw(&l, at + 13.0, r.y + (40.0 - l.h) / 2.0, if done || now { th.ink } else { th.dim });
             let q = rc(at - 4.0, r.y + 4.0, l.w + 21.0, 32.0);
             if p.settled { u.zone(q, Act::Step(p.id.clone(), i)) }
@@ -482,9 +485,10 @@ impl App {
         let mut long = 16.0;
         let oops = (!p.error.is_empty()).then(|| ("", "", lang::error(&p.error)));
         for (who, kind, s) in oops.into_iter().chain(p.log.iter().rev().take(160).map(|l| (l.who.as_str(), l.kind.as_str(), l.text.clone()))) {
-            let raw = matches!(kind, "lean" | "tidy" | "marks" | "write" | "search" | "read");
+            let raw = matches!(kind, "lean" | "draw" | "tidy" | "marks" | "write" | "search" | "read");
+            let s = if kind.is_empty() { lang::error(&s) } else { s };
             let s = s.lines().filter(|l| !l.trim().is_empty()).take(14).collect::<Vec<_>>().join("\n");
-            let c = match kind { "pass" => th.on, "" | "wrong" => th.red, "lean" if s.contains(": error:") => th.red, "grade" | "steer" => th.amber, _ => th.accent };
+            let c = match kind { "pass" => th.on, "" | "wrong" | "draw" => th.red, "lean" if s.contains(": error:") => th.red, "grade" | "steer" => th.amber, _ => th.accent };
             let l = self.prose_plain(u, &s, if raw { 4 } else { 0 }, if raw { 12.0 } else { 14.0 }, w - 24.0);
             let h = l.0.h + if who.is_empty() { 18.0 } else { 40.0 };
             y -= h + 8.0;

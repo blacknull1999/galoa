@@ -6,7 +6,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src");
     no_keys("src".as_ref());
     no_keys("assets".as_ref());
-    for d in ["src/ui", "src/engine"] { one_code(d.as_ref()) }
+    println!("cargo:rerun-if-changed=porism/src");
+    no_keys("porism/src".as_ref());
+    for d in ["src/ui", "src/engine", "porism/src"] { one_code(d.as_ref()) }
     if env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32") { return }
     page();
     if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|o| o != "windows") { return }

@@ -46,7 +46,7 @@ fn guide() -> String {
 
 FIRST TIME
 A fresh install holds only the program. Nothing else is downloaded until asked for. Call `status`; its `next` list names what is missing, in order:
-1. `install_lean`: Lean 4 and Mathlib, about 10 GB, needs Git, 16 GB of memory recommended. Ask the user first. Poll `status` until `lean.ready` is true. Keep this server running meanwhile; if it stops, call it again and the download continues.
+1. `install_lean` (plane geometry works without it): Lean 4 and Mathlib, about 10 GB, needs Git, 16 GB of memory recommended. Ask the user first. Poll `status` until `lean.ready` is true. Keep this server running meanwhile; if it stops, call it again and the download continues.
 2. Agents: they do the reasoning, each through a CLI on this computer (Claude Code, Codex or Hermes). One is enough; two of different makers are better, because one can take over from the other and the grader is then not the author. `agent_add`, `agent_set`, `agent_remove`.
    - Account on this computer: set only `cli` and `model`. If the CLI is `missing` or `signed out`, call `agent_login`; the USER finishes in the window that opens.
    - API key: set `cli`, `model` and `base`, then the USER runs this in their own terminal and pastes the key there: \"{me}\" agent_key <number>
@@ -62,8 +62,9 @@ Steps, and who does them:
 4. split: what is stuck is cut into smaller lemmas until nothing is left.
 5. shorten: by program only, no AI.
 6. explain: a fresh Lean process and the kernel check everything again; the words come from step 2.
+Plane geometry (points, lines, circles) skips Lean: an agent translates the problem for a geometry prover, whose proof an independent checker verifies step by step; then `explain`. `show` part lean gives those steps. If the prover finds nothing, the problem goes through the steps above.
 Any step can be used alone or as an entry: `feed` puts your own input into a step and goes on from there, `until` stops after a step. Examples: a finished proof into `shorten`; a file with `sorry` into `lemmas`; `solve` with until=state to get only the Lean statement.
-`proven` is true only when the kernel accepted the whole proof without gaps. If it is false when finished, say so: read `error`, `issues` and `show` part council, then `resume`, or `chat` with a hint.
+`proven` is true only when the kernel, or the checker of the geometry prover, accepted the whole proof without gaps. If it is false when finished, say so: read `error`, `issues` and `show` part council, then `resume`, or `chat` with a hint.
 Always compare `statement` with what the user meant: the kernel checks the proof, not whether the statement is the right one.
 `show` part text is the explanation, part lean the checked file; `export` writes .pdf, .tex or .lean.
 When this program ends, the problems it was running stop at their last finished step; `resume` continues them. An open app window shows them all live.
@@ -92,7 +93,7 @@ fn open(id: &str) -> Result<Project, String> { if id.is_empty() || !id.chars().a
 fn state(p: &Project) -> V {
     let running = engine::busy(&p.id);
     let end = p.stage >= STAGES;
-    let proven = p.graph.solved() && p.stage > 1;
+    let proven = p.solved() && p.stage > 1;
     crate::obj! { "id" => &p.id, "title" => &p.title, "running" => running, "finished" => end && !running, "proven" => proven,
         "step" => if end { "done" } else if !p.settled { "chat" } else { STEPS[p.stage] }, "steps_done" => p.stage, "error" => if p.error.is_empty() { String::new() } else { words(p.error.clone()) } }
 }
@@ -109,7 +110,7 @@ fn full(p: &Project) -> V {
 /// Chữ của lời giải, đúng những khối có trong bản in.
 fn prose(p: &Project) -> String {
     let at = |s: &str| s.lines().map(|l| l.trim().strip_prefix(":: ").map_or(l.to_string(), |m| format!("    {m}"))).collect::<Vec<_>>().join("\n");
-    paper::blocks(p).iter().map(|b| match b { Block::Title(s) => format!("# {s}"), Block::Head(s) => format!("## {s}"), Block::Text(s) => at(s), Block::Item(k, n, s) => format!("**{n}** {}{}", at(s), if *k == Kind::Proof { " ∎" } else { "" }) }).collect::<Vec<_>>().join("\n\n")
+    paper::blocks(p).iter().filter(|b| !matches!(b, Block::Figures(_))).map(|b| match b { Block::Proof(n, l) => format!("**{n}** {} ∎", l.iter().filter_map(|b| if let Block::Text(s) = b { Some(at(s)) } else { None }).collect::<Vec<_>>().join("\n\n")), Block::Side(_, l) => l.iter().map(|s| at(s)).collect::<Vec<_>>().join("\n\n"), Block::Title(s) => format!("# {s}"), Block::Head(s) => format!("## {s}"), Block::Text(s) => at(s), Block::Item(k, n, s) => format!("**{n}** {}{}", at(s), if *k == Kind::Proof { " ∎" } else { "" }), _ => String::new() }).collect::<Vec<_>>().join("\n\n")
 }
 
 impl Desk {
@@ -155,13 +156,13 @@ impl Desk {
         let ear = ear::chosen();
         let s = self.seen();
         let mut next: Vec<V> = vec![];
-        if !have { next.push(if s.lean.is_some() { "Lean and Mathlib are downloading; call `status` again later".into() } else { format!("install_lean ({}; ask the user first)", setup::SIZE).into() }) }
+        if !have { next.push(if s.lean.is_some() { "Lean and Mathlib are downloading; call `status` again later".into() } else { format!("install_lean ({}; ask the user first). Plane geometry works without it; everything else needs it", setup::SIZE).into() }) }
         for a in agents.list().iter().filter(|a| !a.b("ready")) {
             let (n, c) = (a.i("agent"), a.s("cli").split(' ').next().unwrap_or("").to_lowercase());
             next.push(match a.s("cli_state") { "ready" => format!("agent {n} has an API address but no key: the user runs `agent_key {n}` in their terminal"), st => format!("agent {n}: {} is {st}: `agent_login` with cli {c}, or another agent_set", a.s("cli")) }.into())
         }
         let some = agents.list().iter().any(|a| a.b("ready"));
-        crate::obj! { "ready" => have && some, "next" => next, "version" => env!("CARGO_PKG_VERSION"),
+        crate::obj! { "ready" => some, "next" => next, "version" => env!("CARGO_PKG_VERSION"),
             "lean" => crate::obj! { "ready" => have, "lean" => lean::exe("lean").is_some(), "mathlib" => lean::has_mathlib(), "downloading_percent" => s.lean.map(|n| n as f64) }, "agents" => agents,
             "voice_input" => crate::obj! { "language" => ear.map_or("no", |i| ear::TONGUES[i].1), "ready" => ear.is_some_and(ear::ready), "downloading_percent" => s.voice.map(|n| n as f64) },
             "live_chat" => crate::obj! { "on" => v.b("live"), "voice" => &say::names()[say::index(v.s("who"))].0, "ready" => say::ready(), "downloading_percent" => s.live.map(|n| n as f64) },
@@ -200,7 +201,6 @@ impl Desk {
                 crate::obj! { "models" => l.iter().enumerate().map(|(i, l)| crate::obj! { "agent" => i + 1, "models" => l.iter().map(V::from).collect::<Vec<_>>() }).collect::<Vec<_>>() }
             }
             "solve" => {
-                self.able()?;
                 let mut p = Project::with(a.s("problem"), tongue(a.s("lang"))?, &files).map_err(words)?;
                 p.until = until(a)?;
                 p.save().map_err(|e| e.to_string())?;
@@ -208,7 +208,7 @@ impl Desk {
                 full(&open(&p.id)?)
             }
             "feed" => {
-                self.able()?;
+                if a.s("step").trim() != STEPS[0] { self.able()? }
                 let (at, end, input) = (step(a.s("step"))?, until(a)?, a.s("input"));
                 if end > 0 && end <= at { return Err("until comes before step".into()) }
                 let old = !a.s("id").is_empty();
@@ -228,7 +228,6 @@ impl Desk {
                 full(&open(&id)?)
             }
             "chat" if a.s("id").is_empty() => {
-                self.able()?;
                 let p = Project::with(a.s("message"), tongue(a.s("lang"))?, &files).map_err(words)?;
                 p.save().map_err(|e| e.to_string())?;
                 self.send(if p.settled { Cmd::Go(p.id.clone()) } else { Cmd::Answer(p.id.clone()) })?;
@@ -243,14 +242,14 @@ impl Desk {
                 match a.s("part") {
                     "" | "state" => full(&p),
                     "text" => { if p.text.proof.is_empty() && p.text.cards.is_empty() { return Err("not explained yet".into()) } crate::obj! { "text" => lang::within(p.lang, || prose(&p)) } }
-                    "lean" => crate::obj! { "text" => if p.code.is_empty() { &p.claim } else { &p.code }, "proven" => p.graph.solved() },
+                    "lean" => crate::obj! { "text" => if !p.geo.is_empty() { engine::geo::script(&p.geo) } else if p.code.is_empty() { p.claim.clone() } else { p.code.clone() }, "proven" => p.solved() },
                     "chat" => crate::obj! { "text" => lines(&p.chat) },
                     "council" => crate::obj! { "text" => lines(&p.log[p.log.len().saturating_sub(60)..]) },
                     "graph" => p.graph.dump(),
                     _ => return Err("part must be state, text, lean, chat, council or graph".into()),
                 }
             }
-            "resume" => { self.able()?; let mut p = id()?; self.free(&p.id)?; if a.has("until") && !engine::busy(&p.id) { p.until = until(a)?; self.send(Cmd::Put(Box::new(p.clone())))? } else { self.send(Cmd::Go(p.id.clone()))? } full(&open(&p.id)?) }
+            "resume" => { let mut p = id()?; self.free(&p.id)?; if a.has("until") && !engine::busy(&p.id) { p.until = until(a)?; self.send(Cmd::Put(Box::new(p.clone())))? } else { self.send(Cmd::Go(p.id.clone()))? } full(&open(&p.id)?) }
             "stop" => { let p = id()?; if !engine::busy(&p.id) { return Ok(full(&p)) } self.send(Cmd::Halt(p.id.clone()))?; let t = Instant::now(); while engine::busy(&p.id) && t.elapsed().as_secs() < 30 { std::thread::sleep(Duration::from_millis(200)) } full(&open(&p.id)?) }
             "translate" => { let p = id()?; if p.stage < STAGES { return Err("not finished yet".into()) } self.free(&p.id)?; self.send(Cmd::Tell(p.id.clone(), tongue(a.s("lang"))?))?; full(&open(&p.id)?) }
             "export" => {
@@ -259,12 +258,13 @@ impl Desk {
                 let b = match to.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
                     "lean" if !p.code.is_empty() => format!("{}\n{}", lean::header(), p.code).into_bytes(),
                     "pdf" | "tex" | "lean" if engine::busy(&p.id) || !paper::ready(&p) => return Err("not finished yet".into()),
+                    "lean" => return Err("solved by the geometry prover, so there is no Lean file; `show` part lean gives the checked steps".into()),
                     "pdf" => lang::within(p.lang, || { let (mut f, l) = (Fonts::default(), paper::blocks(&p)); let (g, c) = pages(&mut f, &tex(&l, p.lang))?; paper::file(&mut f, &l, &g, c) }).ok_or("the page could not be made")?,
                     "tex" => lang::within(p.lang, || tex(&paper::blocks(&p), p.lang)).into_bytes(),
                     _ => return Err("path must end in .pdf, .tex or .lean".into()),
                 };
                 std::fs::OpenOptions::new().write(true).create_new(true).open(&to).and_then(|mut f| f.write_all(&b)).map_err(|e| format!("{}: {e}", to.display()))?;
-                crate::obj! { "saved" => to.display().to_string(), "bytes" => b.len(), "proven" => p.graph.solved() }
+                crate::obj! { "saved" => to.display().to_string(), "bytes" => b.len(), "proven" => p.solved() }
             }
             "delete" => { let p = id()?; self.free(&p.id)?; self.send(Cmd::Delete(p.id.clone()))?; let t = Instant::now(); while Project::open(&p.id).is_some() { if t.elapsed().as_secs() > 60 { return Err("could not be deleted".into()) } std::thread::sleep(Duration::from_millis(50)) } crate::obj! { "deleted" => &p.id } }
             "lean_check" => { self.able()?; let c = lean::body(a.s("code")); lean::guard(&c).map_err(words)?; let r = lean::check(&c, false, &|| false).map_err(words)?; crate::obj! { "ok" => r.ok, "text" => r.say(6000) } }

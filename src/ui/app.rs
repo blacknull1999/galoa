@@ -198,7 +198,7 @@ impl App {
         let th = u.th;
         if !p.settled { return (if p.talking { th.accent } else { th.dim }, t(lang::TABS[0]).into()) }
         let step = t(lang::STAGES[p.stage.min(5)]);
-        if p.running { (th.accent, format!("{step}…")) } else if !p.error.is_empty() { (th.red, lang::error(&p.error).lines().next().unwrap_or("").into()) } else if p.graph.solved() && p.stage > 1 { (th.on, t(lang::PROVEN).into()) } else if p.stage >= 6 { (th.amber, t(lang::OPEN).into()) } else { (th.dim, step.into()) }
+        if p.running { (th.accent, format!("{step}…")) } else if !p.error.is_empty() { (th.red, lang::error(&p.error).lines().next().unwrap_or("").into()) } else if p.solved() && p.stage > 1 { (th.on, t(lang::PROVEN).into()) } else if p.stage >= 6 { (th.amber, t(lang::OPEN).into()) } else { (th.dim, step.into()) }
     }
     fn home(&mut self, u: &mut Ui, r: R) {
         let th = u.th;
@@ -473,7 +473,7 @@ impl App {
             Act::Voice(i) => { (self.open, self.voice, self.on_air) = (None, i.checked_sub(1), false); self.said.clear(); self.send(Cmd::Voice(self.voice)) }
             Act::Live => { self.fault.clear(); self.hush(); self.talk ^= true; self.fill = None; self.send(Cmd::Speech(self.talk)) }
             Act::Who(i) => { (self.open, self.reader) = (None, i); self.hush(); self.send(Cmd::Who(i)) }
-            Act::Call if !self.ready() || !self.have => self.act(Act::Gear),
+            Act::Call if !self.ready() => self.act(Act::Gear),
             Act::Call => { self.said.clear(); self.hush(); self.wrote.clear(); self.live = Some(State { step: Step::Open, level: 0, text: String::new() }); self.fresh_one = self.sel.is_none(); self.send(Cmd::Call(self.sel.clone(), lang::now())) }
             Act::HangUp => self.hush(),
             Act::Attach => { self.said.clear(); self.send(Cmd::Attach) }
@@ -498,9 +498,9 @@ impl App {
             Act::Pick(id) => { self.look_at(Some(id)); if !os::WEB { self.speak() } }
             Act::Tab(i) => { self.tab = i; for k in ["log", "chat", "rows"] { self.up.remove(k); } }
             Act::Reply(s) => if let Some(id) = self.sel.clone() { self.send(Cmd::Say(id, s, vec![])); self.up.remove("chat"); }
-            Act::Go(id) => if self.ready() && self.have { self.send(Cmd::Go(id)) } else { self.act(Act::Gear) },
+            Act::Go(id) => if self.ready() { self.send(Cmd::Go(id)) } else { self.act(Act::Gear) },
             Act::Halt(id) => self.send(Cmd::Halt(id)),
-            Act::Step(id, i) => { if self.sel.as_ref() != Some(&id) { self.look_at(Some(id)) } self.act(Act::Tab([4, 3, 2, 2, 4, 1][i.min(5)])) }
+            Act::Step(id, i) => { if self.sel.as_ref() != Some(&id) { self.look_at(Some(id)) } let hinh = self.cur().is_some_and(|p| !p.geo.is_empty()); self.act(Act::Tab(if hinh { [1, 3, 3, 3, 3, 1] } else { [4, 3, 2, 2, 4, 1] }[i.min(5)])) }
             Act::Menu(id) => {
                 // Nút này có ở cả danh sách bên trái lẫn đường tiến độ: mở ngay cạnh nút vừa bấm.
                 let l: Vec<R> = self.zones.iter().filter(|z| matches!(&z.1, Act::Menu(i) if *i == id)).map(|z| z.0).collect();
@@ -563,7 +563,7 @@ impl App {
             // Hội đồng đang nghỉ thì lời đáp nằm ở Chat, nên mở Chat.
             Field::Steer => if let (false, Some(id), false) = (s.is_empty() && self.pins.is_empty(), self.sel.clone(), self.settings) { let l = std::mem::take(&mut self.pins); self.send(Cmd::Say(id, s, l)); self.edit.set(""); self.up.remove("chat"); if self.tab == 3 && !self.cur().is_some_and(|p| p.running) { self.tab = 0 } },
             Field::Problem if s.is_empty() && self.pins.is_empty() => {}
-            Field::Problem if !self.ready() || !self.have => { self.settings = true; self.settle() }
+            Field::Problem if !self.ready() => { self.settings = true; self.settle() }
             Field::Problem => { self.fresh_one = true; self.draft.clear(); self.edit.set(""); let l = std::mem::take(&mut self.pins); self.send(Cmd::New(s, lang::now(), l)) }
         }
     }
@@ -603,7 +603,7 @@ impl App {
     /// Lấy kết quả từ phần xử lý.
     pub fn drain(&mut self) {
         while let Ok(e) = self.rx.try_recv() { match e {
-            Event::Web(on, link) => (self.web, self.link) = (on, link),
+            Event::Web(on, link) => { if !link.is_empty() { self.fault.clear() } (self.web, self.link) = (on, link) }
             Event::Sheet(id, pdf, b) => { self.sheets.insert((id, pdf), b); }
             Event::Updated => self.fresh = true,
             Event::Saved => self.saving = false,
@@ -644,6 +644,7 @@ impl App {
         if let Some(q) = self.list.iter_mut().find(|q| q.id == p.id) {
             // Đồ thị đổi thì số thứ tự cũ không còn đúng.
             if self.sel.as_ref() == Some(&p.id) && q.graph != p.graph { self.pick = self.pick.and_then(|i| p.graph.find(&q.graph.nodes.get(i)?.name)); self.at = None }
+            if self.sel.as_ref() == Some(&p.id) && q.geo.len() != p.geo.len() { self.pick = None }
             // Vừa giải xong mà đang xem diễn biến thì mở luôn lời giải.
             if self.sel.as_ref() == Some(&p.id) && self.tab == 3 && q.stage < STAGES && p.stage >= STAGES { self.tab = 1 }
             let (here, end) = (self.sel.as_ref() == Some(&p.id), p.stage >= STAGES);
