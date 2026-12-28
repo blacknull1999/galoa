@@ -30,8 +30,8 @@ impl App {
         let rich = |me: &mut App, u: &mut Ui, c: &mut Col, s: &str, size: f32, eq: &mut usize| { let l = me.numbered(u, s, 2, size, c.w, eq); u.rich(&l.0, c.x, c.y, th.ink, v, &|_| (th.ink, Act::Nothing, false)); c.y += l.0.h };
         let room = if self.printed(p) { 170.0 } else { 0.0 };
         if room > 0.0 && c.y > v.y && u.live { super::sheet::buttons(u, c.x + c.w, c.y + 6.0); }
-        c.w -= room; c.say(u, if p.text.title.is_empty() { &p.title } else { &p.text.title }, serif(32), th.ink); c.w += room;
-        if !p.text.subtitle.is_empty() { c.y += 4.0; c.say(u, &p.text.subtitle, Font { size: 18, face: 3 }, th.dim) }
+        c.w -= room; c.say(u, &crate::engine::paper::flat(if p.text.title.is_empty() { &p.title } else { &p.text.title }), serif(32), th.ink); c.w += room;
+        if !p.text.subtitle.is_empty() { c.y += 4.0; c.say(u, &crate::engine::paper::flat(&p.text.subtitle), Font { size: 18, face: 3 }, th.dim) }
         c.y += 14.0;
         if !self.said.is_empty() { let l = u.c.lay(&lang::error(&self.said), text(13), c.w, 6); c.put(u, &l, th.red); c.y += 8.0 }
         c.head(u, t(lang::PROBLEM), th.ink);

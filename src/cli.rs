@@ -94,7 +94,7 @@ fn state(p: &Project) -> V {
     let running = engine::busy(&p.id);
     let end = p.stage >= STAGES;
     let proven = p.solved() && p.stage > 1;
-    crate::obj! { "id" => &p.id, "title" => &p.title, "running" => running, "finished" => end && !running, "proven" => proven,
+    crate::obj! { "id" => &p.id, "title" => crate::engine::paper::flat(&p.title), "running" => running, "finished" => end && !running, "proven" => proven,
         "step" => if end { "done" } else if !p.settled { "chat" } else { STEPS[p.stage] }, "steps_done" => p.stage, "error" => if p.error.is_empty() { String::new() } else { words(p.error.clone()) } }
 }
 fn full(p: &Project) -> V {

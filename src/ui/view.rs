@@ -72,7 +72,7 @@ impl App {
         let name = rc(q.x, mid - 12.0, (q.w() * 0.22).min(140.0), 24.0);
         let mine = self.cur().is_some_and(|c| c.id == p.id);
         u.zone(name, Act::Pick(p.id.clone()));
-        u.c.line(&p.title, text(11), name, 0.0, if mine || u.over(name) { th.ink } else { th.dim });
+        u.c.line(&crate::engine::paper::flat(&p.title), text(11), name, 0.0, if mine || u.over(name) { th.ink } else { th.dim });
         let m = rc(q.r - 24.0, mid - 12.0, 24.0, 24.0);
         u.icon("dots", m, th.dim, Act::Menu(p.id.clone()));
         let s = rc(m.x - 28.0, mid - 12.0, 24.0, 24.0);
@@ -211,8 +211,8 @@ impl App {
         let room = if self.printed(p) { 170.0 } else { 0.0 };
         if room > 0.0 && c.y > v.y && u.live { super::sheet::buttons(u, c.x + c.w, c.y + 6.0); }
         let title = if p.text.title.is_empty() { &p.title } else { &p.text.title };
-        c.w -= room; c.say(u, title, serif(32), th.ink); c.w += room;
-        if !p.text.subtitle.is_empty() { c.y += 4.0; c.say(u, &p.text.subtitle, Font { size: 18, face: 3 }, th.dim) }
+        c.w -= room; c.say(u, &crate::engine::paper::flat(title), serif(32), th.ink); c.w += room;
+        if !p.text.subtitle.is_empty() { c.y += 4.0; c.say(u, &crate::engine::paper::flat(&p.text.subtitle), Font { size: 18, face: 3 }, th.dim) }
         c.y += 14.0;
         // Trang này chỉ có lời giải; nhận xét và cảnh báo nằm ở Chat. Riêng lỗi của nút vừa bấm thì báo tại chỗ.
         if !self.said.is_empty() { let l = u.c.lay(&lang::error(&self.said), text(13), c.w, 6); c.put(u, &l, th.red); c.y += 8.0 }
@@ -271,7 +271,7 @@ impl App {
     }
     fn heading(&mut self, u: &mut Ui, c: &mut Col, g: &Graph, i: usize, title: &str) {
         let (th, name) = (u.th, short(&g.nodes[i].name));
-        let l = u.c.lay(if title.is_empty() { name } else { title }, Font { size: 17, face: 3 }, c.w - 20.0, 3);
+        let l = u.c.lay(&if title.is_empty() { name.to_string() } else { crate::engine::paper::flat(title) }, Font { size: 17, face: 3 }, c.w - 20.0, 3);
         if self.hot() == Act::Decl(i) { u.c.fill(rc(c.x - 10.0, c.y - 3.0, c.w + 20.0, l.h + 6.0), 6.0, fade(kind(g, i, &th), 0.12)) }
         u.c.fill(rc(c.x, c.y + l.step / 2.0 - 4.0, 8.0, 8.0), 4.0, if g.nodes[i].state == State::Proven { kind(g, i, &th) } else { state(g, i, &th) });
         u.c.draw(&l, c.x + 16.0, c.y, th.ink);

@@ -49,6 +49,23 @@ pub const SIGNS: &str = "≤ \\le|≥ \\ge|≠ \\ne|≡ \\equiv|≢ \\not\\equiv
 pub const WORDS: [&str; 17] = ["gcd", "sin", "cos", "tan", "log", "ln", "max", "min", "lim", "det", "exp", "sup", "inf", "deg", "dim", "ker", "arg"];
 const UPS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9⁺+⁻-⁼=⁽(⁾)ⁿnⁱi";
 const DOWNS: &str = "₀0₁1₂2₃3₄4₅5₆6₇7₈8₉9₊+₋-₌=₍(₎)ₙnᵢiⱼjₖkₘmₐaₓx";
+/// Chữ một kiểu (tiêu đề, tóm tắt, danh sách): `A_{1}` thành `A₁`, `x^{2}` thành `x²`. Ký tự không có dạng nhỏ thì chỉ bỏ ngoặc.
+pub fn flat(s: &str) -> String {
+    let (mut o, mut s) = (String::new(), s);
+    while let Some(i) = s.find(['_', '^']) {
+        let (sign, rest) = (&s[i..i + 1], &s[i + 1..]);
+        o += &s[..i];
+        match rest.strip_prefix('{').and_then(|r| r.split_once('}')) {
+            Some((x, end)) => {
+                let table: Vec<char> = if sign == "_" { DOWNS } else { UPS }.chars().collect();
+                match x.chars().map(|c| table.chunks(2).find(|p| p[1] == c).map(|p| p[0])).collect::<Option<String>>() { Some(t) => o += &t, None => { o += sign; o += x } }
+                s = end;
+            }
+            None => { o += sign; s = rest }
+        }
+    }
+    o + s
+}
 fn small(t: &str, c: char) -> Option<char> { let v: Vec<char> = t.chars().collect(); v.chunks(2).find(|p| p[0] == c).map(|p| p[1]) }
 /// Ký hiệu có lệnh LaTeX đứng ở đầu `c`, và lệnh đó dài bao nhiêu chữ.
 pub fn sign_at(c: &[char]) -> Option<(char, usize)> { SIGNS.split('|').filter_map(|x| { let y = x.chars().next()?; let s = x[y.len_utf8()..].trim_start(); let n = s.chars().count(); (s.starts_with('\\') && c.iter().copied().take(n).eq(s.chars()) && !(s.ends_with(|c: char| c.is_ascii_alphabetic()) && c.get(n).is_some_and(|c| c.is_ascii_alphabetic()))).then_some((y, n)) }).max_by_key(|x| x.1) }
@@ -418,5 +435,6 @@ mod tests { use super::*;
         assert!(few.contains("\n\\begin{gmfigures}") && !few.contains("\n\\begin{gmside}"), "ít dòng thì hình đứng giữa");
         assert!(many.contains("\n\\begin{gmside}") && many.contains("equation*") && many.contains("\\draw[gmgoal]") && many.contains("circle ("), "{many}");
     }
+    #[test] fn flattens_small_marks() { for (a, b) in [("(AA_{1}A_{2}), x^{10}", "(AA₁A₂), x¹⁰"), ("a_{qr} b_1 ^{", "a_qr b_1 ^{"), ("_", "_"), ("đường _{n+1}", "đường ₙ₊₁")] { assert_eq!(flat(a), b) } }
     #[test] fn odd_text_is_no_crash() { for s in ["", "^{", "√", "√(", "*", "**", "a^{b", "_{", "👨‍👩‍👧 \\ $ {", "((", "*a* (", ") *a*"] { let _ = (math(s), words(s), tex(&[Block::Text(s.into()), Block::Title(s.into())], 3)); } }
 }

@@ -110,7 +110,7 @@ impl App {
         self.sheet(&mut u);
         if !os::WEB { for (i, (n, a)) in [("minus", Act::Small), ("big", Act::Big), ("x", Act::Quit)].into_iter().enumerate() { u.icon(n, rc(self.w - 112.0 + i as f32 * 34.0, 8.0, 32.0, 32.0), th.dim, a) } }
         u.live = self.sure.is_some();
-        let (ask, yes, a) = match self.sure { Some(Sure::Delete) => (lang::with(lang::SURE_DELETE, &self.list.iter().find(|p| self.task.as_ref() == Some(&p.id)).map(|p| p.title.clone()).unwrap_or_default()), t(lang::DELETE), Act::Delete), _ => (lang::with(lang::SURE, NAME), t(lang::UNINSTALL), Act::Uninstall) };
+        let (ask, yes, a) = match self.sure { Some(Sure::Delete) => (lang::with(lang::SURE_DELETE, &self.list.iter().find(|p| self.task.as_ref() == Some(&p.id)).map(|p| crate::engine::paper::flat(&p.title)).unwrap_or_default()), t(lang::DELETE), Act::Delete), _ => (lang::with(lang::SURE, NAME), t(lang::UNINSTALL), Act::Uninstall) };
         u.sheet(all, sheet, &ask, yes, a);
         if let Some(r) = self.focus.as_ref().and_then(|f| u.zones.iter().rev().find(|z| z.1 == *f)).map(|z| z.0) { u.c.at = (0.0, 0.0); u.c.frame(r.pad(1.0), 10.0, 2.0, th.accent) }
         u.c.at = (0.0, 0.0);
@@ -184,7 +184,7 @@ impl App {
             if on || u.over(seen) { u.c.fill(r, 9.0, th.hover) }
             u.zone(seen, Act::Pick(p.id.clone()));
             let more = on || u.over(seen);
-            u.c.line(&p.title, text(14), rc(r.x + 10.0, r.y + 5.0, r.w() - if more { 40.0 } else { 20.0 }, 20.0), 0.0, th.ink);
+            u.c.line(&crate::engine::paper::flat(&p.title), text(14), rc(r.x + 10.0, r.y + 5.0, r.w() - if more { 40.0 } else { 20.0 }, 20.0), 0.0, th.ink);
             let (c, s) = self.status(p, u);
             u.c.fill(rc(r.x + 10.0, r.y + 31.0, 7.0, 7.0), 3.5, c);
             u.c.line(&s, text(12), rc(r.x + 23.0, r.y + 25.0, r.w() - if more { 53.0 } else { 33.0 }, 19.0), 0.0, th.dim);

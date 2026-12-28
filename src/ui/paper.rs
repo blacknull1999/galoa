@@ -81,4 +81,4 @@ pub fn file(f: &mut Fonts, l: &[Block], pages: &[Page], chars: Chars) -> Option<
     pdf(title, pages, &fonts)
 }
 /// Tên tệp gợi ý: bỏ những ký tự hệ điều hành không nhận.
-pub fn name(p: &Project, ext: &str) -> String { let s: String = p.title.chars().map(|c| if c.is_control() || "\\/:*?\"<>|{}^".contains(c) { ' ' } else { c }).take(60).collect(); let s = s.split_whitespace().collect::<Vec<_>>().join(" "); let s = s.trim_matches('.'); format!("{}.{ext}", if s.is_empty() { "galoa-math" } else { s }) }
+pub fn name(p: &Project, ext: &str) -> String { let s: String = crate::engine::paper::flat(&p.title).chars().map(|c| if c.is_control() || "\\/:*?\"<>|{}^".contains(c) { ' ' } else { c }).take(60).collect(); let s = s.split_whitespace().collect::<Vec<_>>().join(" "); let s = s.trim_matches('.'); format!("{}.{ext}", if s.is_empty() { "galoa-math" } else { s }) }

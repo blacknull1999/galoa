@@ -235,6 +235,8 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
     let q = r.press(r.deep(), "Planner", prompts::STEPS, &prompts::steps(input, &g.state, &g.place.join("\n"), &geo::words()), "medium", 3, &|s| geo::plan(s, &g, &stop));
     println!("{:?} token {}", t.elapsed(), r.get().spent);
     for l in &r.get().log { println!("[{} · {}] {}\n", l.who, l.kind, l.text) }
+    // Phòng của bài tự lưu, nên phải xoá để không lẫn vào danh sách của người dùng.
+    r.get().delete();
     println!("KẾT QUẢ {:?}", q.map(|q| q.map(|q| (q.checked, q.extra))));
 }
 /// Bộ giải hình bó tay (ở đây là một điều sai) thì bài về bước đầu, đi luồng Lean.
