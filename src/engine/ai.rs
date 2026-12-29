@@ -13,6 +13,20 @@ impl Stop {
     pub fn nap(&self, ms: u64) { let t = std::time::Instant::now(); while !self.on() && t.elapsed() < Duration::from_millis(ms) { std::thread::sleep(Duration::from_millis(50)) } }
 }
 #[derive(Clone, Debug, PartialEq)] pub struct Turn { pub user: bool, pub text: String }
+const DRAFT: usize = 40_000;
+thread_local! { static NOTES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+pub fn draft() -> String { let s = NOTES.take(); let n = s.chars().count(); s.chars().skip(n.saturating_sub(DRAFT)).collect::<String>().trim().into() }
+fn jot(v: &V) { let d = v.at("event.delta"); let s = match d.s("type") { "text_delta" => d.s("text"), "thinking_delta" => d.s("thinking"), _ => return }; NOTES.with_borrow_mut(|n| n.push_str(s)) }
+fn patience(effort: &str, door: bool) -> Duration { Duration::from_secs(match effort { _ if door => 2400, "high" => 2700, "medium" => 1800, _ => 900 }) }
+const WEB: &str = "web";
+fn claude_tools(door: &str) -> Vec<String> {
+    let l: Vec<String> = match door {
+        "" => vec!["--tools".into(), "".into(), "--safe-mode".into()],
+        WEB => vec!["--tools".into(), "WebSearch,WebFetch".into(), "--allowedTools".into(), "WebSearch,WebFetch".into(), "--safe-mode".into()],
+        _ => vec!["--tools".into(), "".into(), "--mcp-config".into(), crate::obj! { "mcpServers" => crate::obj! { "lean" => crate::obj! { "type" => "http", "url" => door } } }.dump(), "--allowedTools".into(), "mcp__lean".into()],
+    };
+    l
+}
 pub fn user(s: impl Into<String>) -> Turn { Turn { user: true, text: s.into() } }
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Reply { pub text: String, pub model: String, pub tokens: u64 }
 pub const TOOLS: [&str; 3] = ["claude", "codex", "hermes"];
@@ -84,6 +98,7 @@ fn plan() -> Vec<String> {
 }
 fn exact(m: &str) -> &str { match m { "haiku" => "claude-haiku-5-5", "sonnet" => "claude-sonnet-5-6", "opus" => "claude-opus-5-6", "fable" => "claude-fable-5-2", m => m } }
 fn claude(m: &str) -> bool { m.contains("claude") || ["haiku", "sonnet", "opus", "fable"].contains(&m) }
+pub fn online() -> bool { store::load("ai.json").b("online") }
 pub fn lead(l: &[Arc<Ai>]) -> usize { let find = |f: &dyn Fn(&Ai) -> bool| l.iter().position(|a| f(a)); find(&|a| a.tool == CLAUDE && !a.small()).or_else(|| find(&|a| !a.small())).unwrap_or(0) }
 impl Ai {
     pub fn small(&self) -> bool { self.model.contains("haiku") }
@@ -94,6 +109,8 @@ impl Ai {
     pub fn all(cfg: &V) -> Vec<Arc<Ai>> { rows(cfg).iter().map(|(p, k)| Arc::new(Ai::new(p, k))).collect() }
     fn own(&self) -> Result<Option<(&Secret, &str)>, String> { match &self.key { _ if !self.mine => Ok(None), Some(k) if net::safe(&self.base) => Ok(Some((k, &self.base))), _ => Err("NO_KEY".into()) } }
     pub fn title(&self) -> String { if self.model.is_empty() || self.tool == HERMES && !self.mine && brain() == CODEX { TOOL_NAMES[self.tool].into() } else { self.model.clone() } }
+    pub fn looks(&self) -> bool { self.tool != HERMES }
+    pub fn look(&self, system: &str, q: &str, stop: &Stop) -> Result<Reply, String> { if !self.looks() { return Err("NO_WEB".into()) } self.send(system, &[user(q)], &[], "medium", WEB, stop, &mut || ()) }
     pub fn hands(&self) -> bool { self.tool != HERMES }
     pub fn ask(&self, system: &str, turns: &[Turn], effort: &str, stop: &Stop) -> Result<Reply, String> { self.send(system, turns, &[], effort, "", stop, &mut || ()) }
     pub fn work(&self, system: &str, turns: &[Turn], effort: &str, door: &str, stop: &Stop, serve: &mut dyn FnMut()) -> Result<Reply, String> { self.send(system, turns, &[], effort, door, stop, serve) }
@@ -106,7 +123,7 @@ impl Ai {
         let from = std::time::Instant::now();
         let r = self.through(system, turns, files, effort, door, stop, serve);
         let what = system.chars().take(60).collect::<String>();
-        super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {} token · {what}", self.title(), r.tokens), Err(e) => format!("{} · {e} · {what}", self.title()) });
+        super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {} tokens · {what}", self.title(), r.tokens), Err(e) => format!("{} · {e} · {what}", self.title()) });
         r
     }
     #[allow(clippy::too_many_arguments)]
@@ -116,7 +133,7 @@ impl Ai {
         clean(&mut c);
         let flat = || match turns { [t] => t.text.clone(), _ => turns.iter().map(|t| format!("<{0}>\n{1}\n</{0}>\n\n", if t.user { "user" } else { "you" }, t.text)).collect::<String>() + "The conversation so far is above. Write your next message only, without the tags." };
         c.current_dir(std::env::temp_dir());
-        let limit = Duration::from_secs(if door.is_empty() { 900 } else { 2400 });
+        let limit = patience(effort, !door.is_empty());
         let say = |e: String| if e == "STOPPED" || e == "TIMEOUT" { e } else { format!("{title}: {e}") };
         if self.tool == CODEX {
             if files.iter().any(|f| f.pdf()) { return Err("NO_PDF".into()) }
@@ -124,7 +141,7 @@ impl Ai {
             for f in files { c.arg(format!("--image={}", f.path)); }
             c.arg("-");
             let mut talk = proc::Talk::new(c).map_err(say)?;
-            talk.say(&format!("{system}\n\n{}\n\n---\n\n{}", if door.is_empty() { "Answer with text only; do not run commands or edit files." } else { "Use only the tools of the server `lean`; do not run commands or edit files." }, flat()))?;
+            talk.say(&format!("{system}\n\n{}\n\n---\n\n{}", if door.is_empty() { "Answer with text only; do not run commands or edit files." } else if door == WEB { "Use only web search; do not run commands or edit files." } else { "Use only the tools of the server `lean`; do not run commands or edit files." }, flat()))?;
             talk.shut();
             let (text, tokens) = hear(&talk, limit, stop, serve).map_err(say)?;
             return Ok(Reply { text, model: self.title(), tokens })
@@ -142,8 +159,8 @@ impl Ai {
                 static N: AtomicUsize = AtomicUsize::new(0);
                 let tell = store::dir().join("work").join(format!("ai-{}-{}.md", std::process::id(), N.fetch_add(1, SeqCst)));
                 store::put(&tell, system.as_bytes()).map_err(|e| e.to_string())?;
-                c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--effort", effort, "--system-prompt-file"]).arg(&tell);
-                if door.is_empty() { c.arg("--safe-mode"); } else { c.args(["--mcp-config", &crate::obj! { "mcpServers" => crate::obj! { "lean" => crate::obj! { "type" => "http", "url" => door } } }.dump(), "--allowedTools", "mcp__lean"]).env("MCP_TOOL_TIMEOUT", "900000"); }
+                c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--effort", effort, "--system-prompt-file"]).arg(&tell);
+                c.args(claude_tools(door)).env("MCP_TOOL_TIMEOUT", "900000");
                 for k in ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"] { c.env(k, "1"); }
                 c.env("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000");
                 c.args(PLAN);
@@ -164,13 +181,13 @@ impl Ai {
         Ok(Reply { text, model: self.title(), tokens })
     }
     fn codex(&self, c: &mut std::process::Command, effort: &str, door: &str) -> Result<(), String> {
-        c.args(["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "approval_policy=\"never\"", "-c", "web_search=\"disabled\"", "-c", &format!("model_reasoning_effort=\"{effort}\"")]);
+        c.args(["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "approval_policy=\"never\"", "-c", if door == WEB { "web_search=\"live\"" } else { "web_search=\"disabled\"" }, "-c", &format!("model_reasoning_effort=\"{effort}\"")]);
         for k in ["shell_tool", "apps", "multi_agent"] { c.args(["--disable", k]); }
         if !self.model.is_empty() { c.args(["-m", &self.model]); }
         if let Some((key, base)) = self.own()? {
             c.args(["-c", "model_provider=\"galoa\"", "-c", &format!("model_providers.galoa={{name=\"Galoa\",base_url={},env_key=\"GALOA_KEY\",wire_api=\"responses\"}}", V::from(format!("{base}/v1")).dump())]).env("GALOA_KEY", key.open());
         }
-        if !door.is_empty() { c.args(["-c", &format!("mcp_servers.lean={{url={},tool_timeout_sec=900,default_tools_approval_mode=\"approve\"}}", V::from(door).dump())]); }
+        if !door.is_empty() && door != WEB { c.args(["-c", &format!("mcp_servers.lean={{url={},tool_timeout_sec=900,default_tools_approval_mode=\"approve\"}}", V::from(door).dump())]); }
         Ok(())
     }
     fn hermes(&self, mut c: std::process::Command, system: &str, effort: &str) -> Result<std::process::Command, String> {
@@ -201,6 +218,7 @@ impl Line {
 }
 fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, u64), String> {
     let (start, mut text, mut why) = (std::time::Instant::now(), String::new(), String::new());
+    NOTES.take();
     loop {
         serve();
         if stop.on() { return Err("STOPPED".into()) }
@@ -218,6 +236,8 @@ fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()
                 if v.b("is_error") || t.is_empty() { return Err(if t.is_empty() { v.s("subtype") } else { t }.chars().take(300).collect()) }
                 return Ok((t.into(), count(&["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"])))
             }
+            "stream_event" => jot(&v),
+            "item.completed" if v.at("item.type").str() == "reasoning" => NOTES.with_borrow_mut(|n| { n.push_str(v.at("item.text").str()); n.push('\n') }),
             "item.completed" if v.at("item.type").str() == "agent_message" => text = v.at("item.text").str().trim().into(),
             "error" => why = v.s("message").chars().take(300).collect(),
             "turn.failed" => return Err(Some(v.at("error.message").str()).filter(|s| !s.is_empty()).unwrap_or(&why).chars().take(300).collect()),
@@ -273,6 +293,13 @@ pub fn json(s: &str) -> Option<V> {
 
 #[cfg(test)]
 mod tests { use super::*;
+    #[test] fn keeps_a_draft() {
+        for s in [r#"{"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"idea "}}}"#, r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"<lean>"}}}"#, r#"{"type":"stream_event","event":{"type":"message_stop"}}"#] { jot(&parse(s).unwrap()) }
+        assert_eq!((draft(), draft()), ("idea <lean>".into(), String::new()));
+        NOTES.with_borrow_mut(|n| n.push_str(&"é".repeat(DRAFT + 9)));
+        assert_eq!(draft().chars().count(), DRAFT);
+        assert!(patience("high", false) > patience("medium", false) && patience("medium", false) > patience("low", false));
+    }
     #[test] fn exact_names() { assert_eq!((exact("opus"), exact("haiku"), exact("gpt-x")), ("claude-opus-5-6", "claude-haiku-5-5", "gpt-x")) }
     #[test] #[ignore] fn real_cli() {
         std::thread::scope(|s| for tool in 0..3 { s.spawn(move || {
@@ -282,7 +309,7 @@ mod tests { use super::*;
         }); });
     }
     #[test] #[ignore] fn real_gate() {
-        let (p, k) = rows(&store::load("ai.json")).into_iter().find(|r| r.0.key).expect("chưa agent nào có khoá");
+        let (p, k) = rows(&store::load("ai.json")).into_iter().find(|r| r.0.key).expect("no agent has a key");
         std::thread::scope(|s| for cli in 0..3 { let a = Ai::new(&Pick { cli, model: if cli == CODEX { MODEL.into() } else { "haiku".into() }, ..p.clone() }, &k); s.spawn(move || real(&a)); });
     }
     fn real(a: &Ai) {
@@ -300,7 +327,7 @@ mod tests { use super::*;
         if !a.hands() { return }
         let (d, mut seen) = (super::super::tools::Door::open().unwrap(), vec![]);
         let r = a.work("You check Lean code with your tools.", &[user("Compile `theorem a : 1 = 1 := rfl` with the tool lean, then repeat the code word it returns.")], "low", &d.url(), &Stop::default(), &mut || d.serve(&mut |n, x| { seen.push((n.to_string(), x.to_string())); "The code word is MANGO-71.".into() }));
-        println!("{} · công cụ · {seen:?} · {r:?}", TOOL_NAMES[a.tool]);
+        println!("{} · tool · {seen:?} · {r:?}", TOOL_NAMES[a.tool]);
         assert!(r.unwrap().text.contains("MANGO-71") && seen.iter().any(|x| x.0 == "lean" && x.1.contains("theorem a")));
     }
     #[test] fn old_seats_become_agents() {
@@ -317,16 +344,25 @@ mod tests { use super::*;
         for _ in 0..9 { change(&mut c, 0, Tweak::More) } assert_eq!(picks(&c).len(), MOST);
         for _ in 0..9 { change(&mut c, 0, Tweak::Less) } assert_eq!(picks(&c).len(), 1);
     }
+    #[test] fn searches_the_internet_only_when_asked() {
+        let a = Ai::new(&Pick { cli: CODEX, ..Pick::default() }, "");
+        let codex = |door: &str| { let mut c = std::process::Command::new("x"); a.codex(&mut c, "low", door).unwrap(); c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ") };
+        assert!(codex("").contains("web_search=\"disabled\"") && codex("http://h").contains("web_search=\"disabled\""));
+        assert!(codex(WEB).contains("web_search=\"live\"") && !codex(WEB).contains("mcp_servers"));
+        for door in ["", "http://h"] { let l = claude_tools(door); assert!(l[..2] == ["--tools", ""] && !l.join(" ").contains("Web")) }
+        assert!(claude_tools(WEB).contains(&"WebSearch,WebFetch".to_string()));
+        assert!(Ai::new(&Pick { cli: HERMES, ..Pick::default() }, "").look("s", "q", &Stop::default()).is_err());
+    }
     #[test] fn keys_stay_out_of_the_command() {
-        let k = Secret::new("khoa-bi-mat".into()).lock().unwrap();
+        let k = Secret::new("secret-key".into()).lock().unwrap();
         let a = Ai::new(&Pick { cli: CODEX, model: "m".into(), key: true, ..Pick::default() }, &k);
         let mut c = std::process::Command::new("x"); a.codex(&mut c, "low", "").unwrap();
         let s = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
-        assert!(s.contains("https://api.openai.com/v1") && !s.contains("khoa-bi-mat") && c.get_envs().any(|e| e.0 == "GALOA_KEY"));
+        assert!(s.contains("https://api.openai.com/v1") && !s.contains("secret-key") && c.get_envs().any(|e| e.0 == "GALOA_KEY"));
         assert!(Ai::new(&Pick { cli: CODEX, base: "http://a.b".into(), key: true, ..Pick::default() }, &k).own().is_err());
         assert!(Ai::new(&Pick { cli: CLAUDE, ..Pick::default() }, "").own().unwrap().is_none());
     }
     #[test] fn knows_who_is_signed_out() { assert!(signed_out("Not logged in") && signed_out("{\n  \"loggedIn\": false,") && !signed_out("Logged in using ChatGPT") && !signed_out("{\"loggedIn\": true}") && !signed_out("error: unknown command")) }
-    #[test] fn finds_json() { assert_eq!(json("Đây: ```json\n{\"a\":\"}{\",\"b\":[1]}\n``` {x").unwrap().dump(), "{\"a\":\"}{\",\"b\":[1]}"); assert!(json("{không}").is_none()) }
+    #[test] fn finds_json() { assert_eq!(json("Here: ```json\n{\"a\":\"}{\",\"b\":[1]}\n``` {x").unwrap().dump(), "{\"a\":\"}{\",\"b\":[1]}"); assert!(json("{no}").is_none()) }
     #[test] fn stops_children() { let s = Stop::default(); let c = s.child(); s.now(); assert!(c.on() && s.child().on()) }
 }

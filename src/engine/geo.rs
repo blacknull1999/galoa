@@ -112,11 +112,11 @@ pub mod tests { use super::*;
     pub const IMO: &str = "c a b = r_triangle c a b; d = foot d c a b; x = on_line x c d; k = on_line k a x, on_circle k b c; l = on_line l b x, on_circle l a c; m = on_line m a l, on_line m b k ? cong m k m l";
     #[test] fn proves_and_draws() {
         let stop = Stop::default();
-        let mut l = read(&format!("Đây:\n<geo>\na b c = triangle a b c; h = on_tline h b a c, on_tline h c a b ? perp a h b c\n{IMO}\n</geo>\n<where>\norder c x d\norder a k x\norder b l x\n</where>"), &stop).unwrap();
+        let mut l = read(&format!("Here:\n<geo>\na b c = triangle a b c; h = on_tline h b a c, on_tline h c a b ? perp a h b c\n{IMO}\n</geo>\n<where>\norder c x d\norder a k x\norder b l x\n</where>"), &stop).unwrap();
         assert!(l.len() == 2 && l[0].given == ["BH ⟂ AC", "CH ⟂ AB"] && l[0].goal == "AH ⟂ BC" && l[0].checked == 0, "{:?} {}", l[0].given, l[0].goal);
         for p in &mut l {
             assert!(prove(p, STEPS[0], &stop).unwrap() && p.checked > 0 && p.hints.is_empty() && p.rows.last().unwrap().rule == "goal");
-            for w in ["AXK", "CXD"] { let at = |c: char| p.dots.iter().find(|d| d.name == c.to_string()).map(|d| d.at); if p.state.contains("r_triangle") { let v: Vec<_> = w.chars().map(|c| at(c).unwrap()).collect(); let d = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]); let k = if w == "AXK" { [0, 2, 1] } else { [0, 1, 2] }; assert!(d(v[k[0]], v[k[1]]) + d(v[k[1]], v[k[2]]) < d(v[k[0]], v[k[2]]) + 0.5, "{w} sai thứ tự") } }
+            for w in ["AXK", "CXD"] { let at = |c: char| p.dots.iter().find(|d| d.name == c.to_string()).map(|d| d.at); if p.state.contains("r_triangle") { let v: Vec<_> = w.chars().map(|c| at(c).unwrap()).collect(); let d = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]); let k = if w == "AXK" { [0, 2, 1] } else { [0, 1, 2] }; assert!(d(v[k[0]], v[k[1]]) + d(v[k[1]], v[k[2]]) < d(v[k[0]], v[k[2]]) + 0.5, "{w} is in the wrong order") } }
             assert!(p.dots.iter().all(|d| d.at.iter().all(|x| (0.0..SIDE).contains(x))) && p.marks.iter().all(|m| matches!(m.at.len(), 3 | 4 | 6)));
         }
         assert!(l[0].extra.is_empty() && !l[1].extra.is_empty() && l[1].dots.iter().any(|d| d.new));
@@ -125,7 +125,7 @@ pub mod tests { use super::*;
     #[test] fn sends_mistakes_back() {
         let stop = Stop::default();
         let bad = |s: &str| read(&format!("<geo>{s}</geo>"), &stop).unwrap_err();
-        assert!(read("<no>bất đẳng thức</no>", &stop).unwrap().is_empty() && read("xin chào", &stop).is_err() && bad("").contains("empty"));
+        assert!(read("<no>inequality</no>", &stop).unwrap().is_empty() && read("hello", &stop).is_err() && bad("").contains("empty"));
         assert!(bad("a b c = triangle a b c; m = midpoint m b c ? perp a m b c").contains("false on a diagram"));
         assert!(bad("a b = segment a b; c = midpoint c a b; d = circle d a b c ? cong d a d b").contains("No diagram"));
         assert!(bad("a b c = triangle a b c").contains("no goal") && bad("a b c = tamgiac a b c ? coll a b c").contains("unknown construction"));

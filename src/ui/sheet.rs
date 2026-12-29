@@ -220,8 +220,8 @@ pub fn buttons(u: &mut Ui, r: f32, y: f32) -> f32 {
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn travels_to_the_browser() {
-        let mut p = Project { stage: 6, title: "Tổng".into(), input: "Chứng minh x^2 ≥ 0 với mọi x ∈ ℝ.\n:: x^2 ≥ 0".into(), ..Default::default() };
-        p.text.title = "Bình phương không âm".into();
+        let mut p = Project { stage: 6, title: "Sum".into(), input: "Prove x^2 ≥ 0 for all x ∈ ℝ.\n:: x^2 ≥ 0".into(), ..Default::default() };
+        p.text.title = "Squares are not negative".into();
         let mut f = Fonts::default();
         let a = lang::within(3, || Sheet::new(&mut f, &p, true)).unwrap();
         let b = a.pack(&mut f).unwrap();

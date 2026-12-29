@@ -145,7 +145,7 @@ fn on(e: Event) -> bool {
 }
 pub fn run(make: impl FnOnce() -> App) -> Option<V> {
     let pipe = listen();
-    let Some(w) = (unsafe { open() }) else { super::place::say("Không mở được màn hình X11.", false); return None };
+    let Some(w) = (unsafe { open() }) else { super::place::say("Could not open the X11 display.", false); return None };
     WIN.with(|t| *t.borrow_mut() = Some(w));
     stage::start(make());
     let (w, h) = stage::size();

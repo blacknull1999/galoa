@@ -151,13 +151,13 @@ impl P<'_> {
 mod tests {
     use super::*;
     #[test] fn roundtrip() {
-        let s = r#"{"a":[1,-2.5,true,null,"x\n\"\\\u0001"],"b":{"c":"đậm 😀"},"d":1798269198598}"#;
+        let s = r#"{"a":[1,-2.5,true,null,"x\n\"\\\u0001"],"b":{"c":"bôld 😀"},"d":1798269198598}"#;
         assert_eq!(parse(s).unwrap().dump(), s);
         assert_eq!(parse(r#""\ud83d\ude00\ud800x""#).unwrap().str(), "😀\u{fffd}x");
     }
     #[test] fn rejects_bad() { for s in ["", "{", "[1,]", "{\"a\"}", "1 2", "\"abc", "nul"] { assert!(parse(s).is_none(), "{s}") } assert!(parse(&"[".repeat(5000)).is_none()); }
     #[test] fn survives_garbage() {
-        let good = r#"{"a":[1,-2.5e3,true,null,"xin \u00e0 \n 🔑"],"b":{"c":""}}"#.as_bytes();
+        let good = r#"{"a":[1,-2.5e3,true,null,"hi \u00e0 \n 🔑"],"b":{"c":""}}"#.as_bytes();
         let mut n = 9u32;
         for i in 0..5000 {
             let mut b = good.to_vec();

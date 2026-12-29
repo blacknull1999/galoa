@@ -75,7 +75,7 @@ impl Project {
         self.settled = true;
     }
     pub fn restart(&mut self, s: &str) {
-        for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() { if f.path().extension().is_some_and(|e| e == "jsonl" || e == "false") { let _ = std::fs::remove_file(f.path()); } }
+        for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() { if f.path().extension().is_some_and(|e| ["jsonl", "false", "refuted", "doubt", "draft", "facts", "cuts", "web"].iter().any(|k| e == *k)) { let _ = std::fs::remove_file(f.path()); } }
         let mut p = Project::new(s.into(), self.lang);
         (p.id, p.chat, p.talking, p.spent, p.pasted, p.settled) = (self.id.clone(), std::mem::take(&mut self.chat), self.talking, self.spent, false, true);
         p.tell("ai", "go", s);
@@ -86,30 +86,30 @@ impl Project {
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn reads_orders() {
-        assert_eq!(orders("Xin chào!\nEmail a@solve.vn"), Answer { text: "Xin chào!\nEmail a@solve.vn".into(), ..Default::default() });
-        let a = orders("Rõ rồi.\n\n@solve\nCho n.\nChứng minh n = n.\n@end\n@tell dùng quy nạp @end\nChờ nhé.");
-        assert_eq!((&*a.text, a.solve.as_deref(), a.hint.as_deref()), ("Rõ rồi.\n\nChờ nhé.", Some("Cho n.\nChứng minh n = n."), Some("dùng quy nạp")));
-        assert_eq!(orders("@solve\nthiếu kết thúc").solve.unwrap(), "thiếu kết thúc");
-        let a = orders("Còn thiếu một chỗ.\n@ask\nn lấy ở đâu?\n- ℕ\n- ℤ\n@end");
-        assert!(a.text == "Còn thiếu một chỗ." && a.ask.unwrap() == "n lấy ở đâu?\n- ℕ\n- ℤ" && orders("@form\nCho n ∈ ℕ.\n@end").form.unwrap() == "Cho n ∈ ℕ.");
-        let a = orders("Bài hình.\n@geometry\nCho tam giác ABC.\n@end");
-        assert!(a.geometry == Some(true) && a.solve.unwrap() == "Cho tam giác ABC." && orders("@solve\nx\n@end").geometry == Some(false) && orders("chào").geometry.is_none());
+        assert_eq!(orders("Hello!\nEmail a@solve.vn"), Answer { text: "Hello!\nEmail a@solve.vn".into(), ..Default::default() });
+        let a = orders("Clear.\n\n@solve\nLet n be given.\nProve n = n.\n@end\n@tell use induction @end\nPlease wait.");
+        assert_eq!((&*a.text, a.solve.as_deref(), a.hint.as_deref()), ("Clear.\n\nPlease wait.", Some("Let n be given.\nProve n = n."), Some("use induction")));
+        assert_eq!(orders("@solve\nno end mark").solve.unwrap(), "no end mark");
+        let a = orders("One thing is missing.\n@ask\nWhere does n live?\n- ℕ\n- ℤ\n@end");
+        assert!(a.text == "One thing is missing." && a.ask.unwrap() == "Where does n live?\n- ℕ\n- ℤ" && orders("@form\nLet n ∈ ℕ.\n@end").form.unwrap() == "Let n ∈ ℕ.");
+        let a = orders("A geometry problem.\n@geometry\nLet ABC be a triangle.\n@end");
+        assert!(a.geometry == Some(true) && a.solve.unwrap() == "Let ABC be a triangle." && orders("@solve\nx\n@end").geometry == Some(false) && orders("hello").geometry.is_none());
         assert!(orders("@tell @end").hint.is_none() && orders("@solved x").solve.is_none());
     }
     #[test] fn settles_the_problem() {
-        let mut p = Project::with("Chứng minh 1 = 1", 3, &[]).unwrap();
+        let mut p = Project::with("Prove 1 = 1", 3, &[]).unwrap();
         assert!(!p.settled && p.asks() == 1);
         let mut q = p.clone();
-        q.settle("bản viết lại");
-        assert!(q.settled && q.input == "Chứng minh 1 = 1" && q.chat.len() == 1);
-        p.tell("ai", "", "Trên tập nào?"); p.tell("user", "", "Số thực");
-        let mut q = p.clone(); q.tell("ai", "form", "Đề chuẩn"); q.settle(""); assert!(q.input == "Đề chuẩn" && q.settled);
-        p.settle("Chứng minh 1 = 1 trong ℝ");
-        assert!(p.input == "Chứng minh 1 = 1 trong ℝ" && p.title == p.input && p.chat.last().unwrap().kind == "go");
+        q.settle("rewritten");
+        assert!(q.settled && q.input == "Prove 1 = 1" && q.chat.len() == 1);
+        p.tell("ai", "", "Over which set?"); p.tell("user", "", "The reals");
+        let mut q = p.clone(); q.tell("ai", "form", "Final problem"); q.settle(""); assert!(q.input == "Final problem" && q.settled);
+        p.settle("Prove 1 = 1 in ℝ");
+        assert!(p.input == "Prove 1 = 1 in ℝ" && p.title == p.input && p.chat.last().unwrap().kind == "go");
         let t = turns(&p);
         assert!(t.len() == 4 && t[0].user && t[3].text.contains("@solve") && t[3].text.contains("<state>"));
-        p.stage = 3; p.code = "x".into(); p.restart("Đề khác");
-        assert!(p.stage == 0 && p.code.is_empty() && p.settled && p.input == "Đề khác" && p.chat.len() == 5);
+        p.stage = 3; p.code = "x".into(); p.restart("Another problem");
+        assert!(p.stage == 0 && p.code.is_empty() && p.settled && p.input == "Another problem" && p.chat.len() == 5);
         assert!(Project::with("theorem a : 1 = 1 := rfl", 0, &[]).unwrap().settled);
     }
 }

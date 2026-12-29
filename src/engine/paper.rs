@@ -203,7 +203,7 @@ pub fn words(s: &str) -> String {
     o.iter().map(|(m, s)| if *m { let t = s.trim_start(); let e = t.trim_end(); format!("{}${}${}", " ".repeat((s.len() - t.len()).min(1)), math(e), " ".repeat((t.len() - e.len()).min(1))) } else { safe(s).replace('\u{2}', "\\emph{").replace('\u{3}', "}") }).collect()
 }
 fn body(s: &str) -> String { s.lines().map(|l| match l.trim().strip_prefix(":: ") { Some(f) => format!("\\begin{{equation}}\n{}\n\\end{{equation}}", over(f)), None if l.trim().is_empty() => String::new(), None => format!("{}\n", words(l.trim())) }).collect::<Vec<_>>().join("\n").replace("\n\n\\begin{equation}", "\n\\begin{equation}") }
-const FORM: &str = include_str!("../../assets/mau.tex");
+const FORM: &str = include_str!("../../assets/template.tex");
 pub fn tex(l: &[Block], lang: usize) -> String {
     let fonts: &[&str] = if lang == 1 { &["Microsoft YaHei", "Songti SC", "Noto Serif CJK SC", "WenQuanYi Micro Hei"] } else { &["Times New Roman", "Liberation Serif", "Noto Serif", "DejaVu Serif"] };
     let pick = fonts.iter().rev().fold(String::new(), |no, f| format!("\\IfFontExistsTF{{{f}}}{{\\setmainfont{{{f}}}}}{{{no}}}"));

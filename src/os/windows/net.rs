@@ -26,7 +26,7 @@ impl Http {
         WinHttpSetOption(req, 88, &0u32 as *const _ as _, 4);
         let h: String = headers.iter().map(|(k, v)| format!("{k}: {}\r\n", v.replace(['\r', '\n'], ""))).collect();
         let hw = wide(&h);
-        let fail = |r: Http| { let e = GetLastError(); drop(r); Err(match e { 12002 => "Máy chủ không trả lời kịp".into(), 12007 => format!("Không tìm thấy máy chủ {}", p.host), 12029 | 12030 => format!("Không kết nối được tới {}", p.host), 12175 => "Chứng chỉ TLS không hợp lệ".into(), e => format!("NET|{e}") }) };
+        let fail = |r: Http| { let e = GetLastError(); drop(r); Err(match e { 12002 => "The server did not answer in time".into(), 12007 => format!("Server {} not found", p.host), 12029 | 12030 => format!("Could not connect to {}", p.host), 12175 => "Invalid TLS certificate".into(), e => format!("NET|{e}") }) };
         if WinHttpSendRequest(req, if h.is_empty() { null() } else { hw.as_ptr() }, if h.is_empty() { 0 } else { u32::MAX }, body.as_ptr() as _, body.len() as u32, body.len() as u32, 0) == 0 { return fail(r) }
         if WinHttpReceiveResponse(req, null_mut()) == 0 { return fail(r) }
         let mut n = 4u32;

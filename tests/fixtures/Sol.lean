@@ -1,4 +1,4 @@
-/-- Số chẵn. -/
+/-- Even number. -/
 def Even' (n : Nat) : Prop := ∃ k, n = 2 * k
 theorem a1 (n : Nat) : Even' (2 * n) := ⟨n, rfl⟩
 theorem a2 (m : Nat) : Even' (2 * m) := a1 m

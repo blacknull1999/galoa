@@ -10,7 +10,7 @@ fn model() -> PathBuf { home().join("vieneu-v3-turbo-q8_0.gguf") }
 
 pub struct Who { pub name: String, pub kind: String, pub who: Vec<f32>, pub codes: Vec<u16> }
 pub fn voices() -> Vec<Who> {
-    let b = gunzip(include_bytes!("../../assets/giong.gz")).unwrap_or_default();
+    let b = gunzip(include_bytes!("../../assets/voices.gz")).unwrap_or_default();
     let (mut o, mut p) = (vec![], 0);
     while p + 3 <= b.len() {
         let (l, n) = (b[p] as usize, u16::from_le_bytes([b[p + 1], b[p + 2]]) as usize * 32);
@@ -192,7 +192,7 @@ mod tests { use super::*;
             let w = &vs[i % vs.len()];
             let (mut x, mut tail, t0, mut first) = (vec![], 0, std::time::Instant::now(), None);
             for (s, gap) in Cutter::default().feed(&format!("{l}\n")) { read(&p, &t, &t.voice(&w.who, &w.codes), &s, gap, &mut tail, |a| { first.get_or_insert(t0.elapsed()); x.extend_from_slice(a); true }) }
-            println!("{i} {} | tiếng đầu {:?}, {:?} cho {:.2}s", w.name, first.unwrap(), t0.elapsed(), x.len() as f32 / RATE as f32);
+            println!("{i} {} | first sound {:?}, {:?} for {:.2}s", w.name, first.unwrap(), t0.elapsed(), x.len() as f32 / RATE as f32);
             let n = x.len() as u32 * 2;
             let mut b = [&b"RIFF"[..], &(n + 36).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &[1, 0, 1, 0], &(RATE as u32).to_le_bytes(), &(RATE as u32 * 2).to_le_bytes(), &[2, 0, 16, 0], b"data", &n.to_le_bytes()].concat();
             b.extend(x.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));

@@ -1,4 +1,4 @@
-use crate::{engine::{files, json::{parse, V}, log, markdown, paper::tex, proc, project::{Project, STAGES}, store, tools, Cmd, Event}, os, ui::{font::Fonts, lang, paper, sheet::Sheet}};
+use crate::{engine::{files, hash, json::{parse, V}, log, markdown, net, paper::tex, proc, project::{Project, STAGES}, store, tools, Cmd, Event}, os, ui::{font::Fonts, lang, paper, sheet::Sheet}};
 use std::{collections::{HashMap, VecDeque}, io::{BufRead, BufReader, Read, Write}, net::{Shutdown, TcpListener, TcpStream}, process::Stdio, sync::{atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Receiver, RecvTimeoutError, Sender}, Arc, Condvar, Mutex, MutexGuard}, thread::spawn, time::{Duration, Instant}};
 
 const PORT: u16 = 8711;
@@ -43,29 +43,48 @@ fn on(turn: u64) -> bool { HALL.turn.load(SeqCst) == turn }
 
 fn open(tx: Sender<Cmd>, tell: impl Fn(Event) + Send + Clone + 'static) {
     let turn = HALL.turn.fetch_add(1, SeqCst) + 1;
+    let fixed = std::fs::read_to_string(key("galoa.vercel")).ok().and_then(|s| Fixed::read(&s));
     let l = match TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind("127.0.0.1:0")) { Ok(l) => l, Err(e) => { tell(Event::Web(false, String::new())); return tell(Event::Failed(e.to_string())) } };
-    let (port, code) = (l.local_addr().map_or(PORT, |a| a.port()), tools::code());
+    let (port, code) = (l.local_addr().map_or(PORT, |a| a.port()), fixed.as_ref().map_or_else(tools::code, Fixed::code));
     sweep();
     log::add("web", "on");
     listen(l, code.clone(), tx, turn);
     spawn(move || {
-        let from = Instant::now();
+        let from = fixed.is_none().then(Instant::now);
+        let said = |e: Event| match &fixed { Some(f) => f.follow(e).into_iter().for_each(&tell), None => tell(e) };
         let vps = proc::which("ssh").and_then(|_| Vps::read(&std::fs::read_to_string(key("galoa.vps")).ok()?));
         if vps.is_none() && proc::which("cloudflared").is_none() { tell(Event::Web(true, format!("http://127.0.0.1:{port}/{code}/"))); tell(Event::Failed("NO_TUNNEL".into())); while going(turn, from) { nap(300) } }
         let mut bad = 0;
         while going(turn, from) {
             let mut w = Way { vps: vps.clone(), ..Way::default() };
-            ride(&mut w, port, &code, turn, from, &tell);
+            ride(&mut w, port, &code, turn, from, &said);
             if !going(turn, from) { break }
             log::add("web", &w.why);
             if w.up { bad = 0; tell(Event::Web(true, String::new())) } else { bad += 1; if bad == 2 { tell(Event::Failed(format!("TUNNEL|{}", w.why))) } }
             let rest = Instant::now();
             while going(turn, from) && rest.elapsed().as_secs() < 5 { nap(200) }
         }
+        if let Some(f) = fixed.as_ref().filter(|_| HALL.turn.load(SeqCst) == turn + 1) { let _ = f.point(""); }
         if on(turn) { shut(); log::add("web", "off after a day"); tell(Event::Web(false, String::new())) }
     });
 }
-fn going(turn: u64, from: Instant) -> bool { on(turn) && from.elapsed() < DAY }
+fn going(turn: u64, from: Option<Instant>) -> bool { on(turn) && from.is_none_or(|t| t.elapsed() < DAY) }
+#[derive(Clone)] struct Fixed { site: String, secret: String }
+impl Fixed {
+    fn read(s: &str) -> Option<Fixed> { let mut w = s.split_whitespace(); let (u, k) = (w.next()?, w.next()?); (u.starts_with("https://") && k.len() >= 32).then(|| Fixed { site: u.trim_end_matches('/').into(), secret: k.into() }) }
+    fn code(&self) -> String { hash::sha256(format!("galoa link {}", self.secret).as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect() }
+    fn link(&self) -> String { format!("{}/{}", self.site, self.code()) }
+    fn point(&self, link: &str) -> Result<(), String> {
+        let h = [("Authorization", format!("Bearer {}", self.secret)), ("Content-Type", "application/json".into())];
+        match net::send("POST", &format!("{}/api/link", self.site), &h, crate::obj! { "link" => link }.dump().as_bytes(), 20_000)?.status { 204 => Ok(()), n => Err(format!("HTTP {n}")) }
+    }
+    fn follow(&self, e: Event) -> Vec<Event> {
+        match e {
+            Event::Web(true, l) if !l.is_empty() => match self.point(&l) { Ok(()) => vec![Event::Web(true, self.link())], Err(e) => vec![Event::Web(true, l), Event::Failed(format!("VERCEL|{e}"))] },
+            e => vec![e],
+        }
+    }
+}
 fn nap(ms: u64) { std::thread::sleep(Duration::from_millis(ms)) }
 fn key(name: &str) -> std::path::PathBuf { std::path::PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()).join(".ssh").join(name) }
 #[derive(Clone)] struct Vps { login: String, url: String }
@@ -107,7 +126,7 @@ impl Way {
         Some(Event::Web(true, self.link.clone()))
     }
 }
-fn ride(w: &mut Way, port: u16, code: &str, turn: u64, from: Instant, tell: &impl Fn(Event)) {
+fn ride(w: &mut Way, port: u16, code: &str, turn: u64, from: Option<Instant>, tell: &impl Fn(Event)) {
     let job = os::Job::new();
     let mut ch = match w.start(port) { Ok(c) => c, Err(e) => { w.why = e.to_string(); return } };
     job.add(&ch);
@@ -371,8 +390,8 @@ mod tests { use super::*;
     #[test] fn shakes_hands() { assert_eq!(accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") }
     #[test] fn reads_frames() {
         for n in [0, 5, 125, 126, 70_000] { let b = vec![b'x'; n]; assert_eq!(hear(&mut &mask(1, &b, true)[..]), Some((1, b))) }
-        let two = [mask(1, b"xin ", false), mask(9, b"", true), mask(0, "chào".as_bytes(), true)].concat();
-        assert_eq!(hear(&mut &two[..]), Some((1, "xin chào".into())));
+        let two = [mask(1, b"hello ", false), mask(9, b"", true), mask(0, "café".as_bytes(), true)].concat();
+        assert_eq!(hear(&mut &two[..]), Some((1, "hello café".into())));
         for b in [frame(1, b"x"), mask(1, &vec![0; LONG * 8 + 1], true), mask(1, b"abc", true)[..5].to_vec(), mask(0, b"x", true), vec![0x81, 0xff, 255, 255, 255, 255, 255, 255, 255, 255], vec![]] { assert!(hear(&mut &b[..]).is_none()) }
     }
     #[test] fn goes_through_the_vps() {
@@ -401,9 +420,23 @@ mod tests { use super::*;
         assert!(matches!(w.hear(bad, "ma"), Some(Event::Failed(e)) if e == "BLOCKED") && w.hear(bad, "ma").is_none());
         assert!(matches!(w.hear(good, "ma"), Some(Event::Web(true, l)) if l == "https://a-b.trycloudflare.com/ma/") && w.hear(good, "ma").is_none());
     }
+    #[test] fn keeps_one_link_on_vercel() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        assert!(Fixed::read("https://a.vercel.app short").is_none() && Fixed::read(&format!("http://a.vercel.app {secret}")).is_none());
+        let f = Fixed::read(&format!("https://a.vercel.app/ {secret}\n")).unwrap();
+        assert!(f.site == "https://a.vercel.app" && f.code() == "d411c9f9d6a14f02ea25faec0bef1399" && !f.link().contains(secret));
+        let serve = |status: &'static str| { let l = TcpListener::bind("127.0.0.1:0").unwrap(); let site = format!("http://{}", l.local_addr().unwrap()); (site, spawn(move || { let mut s = l.accept().unwrap().0; let mut q = Ask::read(&mut s).unwrap(); let b = q.body(&mut s, 999).unwrap(); reply(&mut s, status, "text/plain", "", b""); (q.path.clone(), q.head("authorization").to_string(), String::from_utf8(b).unwrap()) })) };
+        let (site, got) = serve("204 No Content");
+        let f = Fixed { site, secret: secret.into() };
+        assert!(matches!(&f.follow(Event::Web(true, "https://x/y/".into()))[..], [Event::Web(true, l)] if *l == f.link()));
+        assert_eq!(got.join().unwrap(), ("/api/link".into(), format!("Bearer {secret}"), "{\"link\":\"https://x/y/\"}".into()));
+        let (site, _got) = serve("401 Unauthorized");
+        assert!(matches!(&Fixed { site, secret: secret.into() }.follow(Event::Web(true, "https://x/y/".into()))[..], [Event::Web(true, l), Event::Failed(e)] if l == "https://x/y/" && e == "VERCEL|HTTP 401"));
+        assert!(going(HALL.turn.load(SeqCst), None));
+    }
     #[test] fn sends_only_changes_and_no_paths() {
         let mut p = Project { id: "a1".into(), files: vec!["C:\\bi-mat.png".into()], ..Default::default() };
-        p.say("Lean", "lean", "một");
+        p.say("Lean", "lean", "one");
         let a = view(&p, true);
         assert!(!a.dump().contains("bi-mat"));
         p.say("Lean", "lean", "hai"); p.stage = 2;
@@ -414,43 +447,43 @@ mod tests { use super::*;
         let h = std::env::home_dir().unwrap().join("x").display().to_string();
         assert!(!hide(V::from(&h).dump()).contains(&V::from(&std::env::home_dir().unwrap().display().to_string()).dump().trim_matches('"').to_string()));
     }
-    #[test] fn takes_only_its_own_files() { for s in ["", "x", "../../a.txt", "0123456789abcdef0123456789abcdef/../a.txt", "0123456789abcdef0123456789abcdef/C:a.txt", "0123456789abcdef0123456789abcdef/khong-co.txt", "C:/Windows/win.ini"] { assert!(kept(s).is_err(), "{s}") } }
+    #[test] fn takes_only_its_own_files() { for s in ["", "x", "../../a.txt", "0123456789abcdef0123456789abcdef/../a.txt", "0123456789abcdef0123456789abcdef/C:a.txt", "0123456789abcdef0123456789abcdef/missing.txt", "C:/Windows/win.ini"] { assert!(kept(s).is_err(), "{s}") } }
     #[test] fn guards_the_door() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = l.local_addr().unwrap();
         let (tx, rx) = channel();
-        listen(l, "ma-thu".into(), tx, HALL.turn.load(SeqCst));
+        listen(l, "test-code".into(), tx, HALL.turn.load(SeqCst));
         let go = |s: String| { let mut c = TcpStream::connect(at).unwrap(); c.write_all(s.as_bytes()).unwrap(); let mut o = vec![]; let _ = c.read_to_end(&mut o); String::from_utf8_lossy(&o).into_owned() };
         let get = |p: &str| go(format!("GET {p} HTTP/1.1\r\nHost: a.vn\r\n\r\n"));
-        for p in ["/", "/ma-thu", "/ma-thx/", "/ma-thu/9.ttf", "/ma-thu/../cli.rs", "/ma-thu/ws"] { assert!(get(p).starts_with("HTTP/1.1 404"), "{p}") }
-        let home = get("/ma-thu/");
-        assert!(home.starts_with("HTTP/1.1 200") && home.contains("frame-ancestors 'none'") && get("/ma-thu/page.wasm").contains("application/wasm"));
-        let post = |p: &str, from: &str, b: &str| go(format!("POST /ma-thu/{p} HTTP/1.1\r\nHost: a.vn\r\nOrigin: {from}\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
+        for p in ["/", "/test-code", "/test-codx/", "/test-code/9.ttf", "/test-code/../cli.rs", "/test-code/ws"] { assert!(get(p).starts_with("HTTP/1.1 404"), "{p}") }
+        let home = get("/test-code/");
+        assert!(home.starts_with("HTTP/1.1 200") && home.contains("frame-ancestors 'none'") && get("/test-code/page.wasm").contains("application/wasm"));
+        let post = |p: &str, from: &str, b: &str| go(format!("POST /test-code/{p} HTTP/1.1\r\nHost: a.vn\r\nOrigin: {from}\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
         assert!(post("markdown", "https://a.vn", "<b>x</b>").ends_with("\r\n\r\n**x**") && post("markdown", "https://b.vn", "x").starts_with("HTTP/1.1 404"));
         assert!(post("file?name=a.exe", "https://a.vn", "MZ").contains("BAD_ATTACH"));
-        assert!(go("POST /ma-thu/file?name=a.png HTTP/1.1\r\nHost: a.vn\r\nOrigin: https://a.vn\r\nContent-Length: 99999999\r\n\r\n".into()).contains("BIG_ATTACH"));
+        assert!(go("POST /test-code/file?name=a.png HTTP/1.1\r\nHost: a.vn\r\nOrigin: https://a.vn\r\nContent-Length: 99999999\r\n\r\n".into()).contains("BIG_ATTACH"));
         let (d, tx) = (Mutex::default(), channel().0);
         for s in ["", "[]", r#"{"do":"halt","id":"../x"}"#, r#"{"do":"key","id":"a"}"#] { assert!(order(s, &tx, &d).is_err(), "{s}") }
         assert!(rx.try_recv().is_err());
     }
     #[test] #[ignore] fn stays_open() {
         use crate::engine::fakes::{fake, last, EVEN, GOAL, TOLD};
-        assert!(std::env::var_os("GALOA_DATA").is_some(), "đặt GALOA_DATA vào thư mục tạm để không đụng dữ liệu thật");
+        assert!(std::env::var_os("GALOA_DATA").is_some(), "point GALOA_DATA at a temporary folder to keep real data untouched");
         let at = fake(|v| {
             let (sys, (q, n)) = (v.s("instructions"), last(v));
             std::thread::sleep(Duration::from_secs(1));
             if sys.contains("You translate mathematics") { return format!("<lean>\nimport Mathlib\n{EVEN} := by sorry\n</lean>") }
-            if sys.contains("strict, fast examiner") { return "{\"says\": \"đúng\", \"ok\": true, \"issues\": []}".into() }
+            if sys.contains("strict, fast examiner") { return "{\"says\": \"correct\", \"ok\": true, \"issues\": []}".into() }
             if sys.contains("You solve mathematics") { return format!("{TOLD}<lean>\n{GOAL} := by\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  exact ⟨k + l, by omega⟩\n</lean>") }
-            if q.contains("số tự nhiên") || n > 0 { "Rõ rồi.\n@solve\nChứng minh tổng hai số chẵn là số chẵn.\n@end".into() } else { "Trên tập số nào?".into() }
+            if q.contains("natural numbers") || n > 0 { "Clear.\n@solve\nProve that the sum of two even numbers is even.\n@end".into() } else { "Over which numbers?".into() }
         });
-        let row = || crate::obj! { "cli" => "codex", "model" => "gia", "base" => &at, "key" => store::Secret::new("khoa-thu".into()).lock().unwrap() };
+        let row = || crate::obj! { "cli" => "codex", "model" => "fake", "base" => &at, "key" => store::Secret::new("test-key".into()).lock().unwrap() };
         store::save("ai.json", &crate::obj! { "agents" => vec![row(), row()] }).unwrap();
         let (tx, rx) = join(crate::engine::start(|| ()), || ());
         for c in [Cmd::Load, Cmd::Web(true)] { tx.send(c).unwrap() }
         let end = Instant::now() + Duration::from_secs(std::env::var("GALOA_WEB").ok().and_then(|n| n.parse().ok()).unwrap_or(5));
         let mut found = false;
-        while let Some(t) = end.checked_duration_since(Instant::now()) { match rx.recv_timeout(t) { Ok(Event::Web(on, l)) => { println!("trang web {on}: {l}"); found |= on } Ok(Event::Failed(e)) => println!("lỗi: {e}"), _ => {} } }
+        while let Some(t) = end.checked_duration_since(Instant::now()) { match rx.recv_timeout(t) { Ok(Event::Web(on, l)) => { println!("website {on}: {l}"); found |= on } Ok(Event::Failed(e)) => println!("error: {e}"), _ => {} } }
         let _ = tx.send(Cmd::Web(false));
         assert!(found);
     }

@@ -14,7 +14,7 @@ pub const NAME: &str = env!("CARGO_PKG_DESCRIPTION");
 #[cfg(target_arch = "wasm32")] fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    std::panic::set_hook(Box::new(|e| { let _ = store::put(&store::dir().join("loi.txt"), e.to_string().as_bytes()); }));
+    std::panic::set_hook(Box::new(|e| { let _ = store::put(&store::dir().join("error.txt"), e.to_string().as_bytes()); }));
     let cfg = store::load("config.json");
     let (code, dark) = os::system();
     lang::set(lang::CODES.iter().position(|c| *c == cfg.s("lang")).unwrap_or(code));

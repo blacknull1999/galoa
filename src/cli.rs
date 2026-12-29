@@ -1,4 +1,4 @@
-use crate::{engine::{self, ai::{self, Link, Tweak, TOOL_NAMES}, ear, json::{parse, V}, lean, log, paper::{tex, Block, Kind}, flow, project::{Project, STAGES, STEPS}, say, setup, store::{self, Secret}, tools, Cmd, Event}, ui::{font::Fonts, lang, paper, tex::pages}, ID, NAME};
+use crate::{engine::{self, ai::{self, Link, Tweak, TOOL_NAMES}, ear, json::{parse, V}, lean, mathlib, log, paper::{tex, Block, Kind}, flow, project::{Project, STAGES, STEPS}, say, setup, store::{self, Secret}, tools, Cmd, Event}, ui::{font::Fonts, lang, paper, tex::pages}, ID, NAME};
 use std::{io::{BufRead, Read, Write}, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Sender}, Arc, Mutex}, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq)] enum Is { S, N, B, L }
@@ -31,7 +31,7 @@ const LIST: &[(&str, &str, &[Arg])] = &[
     ("voices", "Languages of voice input and voices of live chat.", &[]),
     ("voice_input", "Choose the language of voice input in the app window; its model (about 35 MB) downloads now. `no` turns it off.", &[("language", S, true, "language tag from `voices`, such as vi or en, or no")]),
     ("live_chat", "Turn spoken conversation in the app window on or off; turning it on downloads the voice (about 225 MB). Vietnamese speech only.", &[("on", B, true, "true or false"), ("voice", S, false, "voice name from `voices`")]),
-    ("config", "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", &[("language", S, false, "en, zh, ru or vi"), ("dark", B, false, "dark appearance")]),
+    ("config", "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", &[("language", S, false, "en, zh, ru or vi"), ("dark", B, false, "dark appearance"), ("online", B, false, "let the AI search the internet for a known solution before it plans; off by default")]),
     ("log", "The last lines of the app's log.", &[("lines", N, false, "how many, default 50")]),
 ];
 const ONLY: &str = "  agent_key <agent>          store an API key; it is read from standard input, empty removes it\n  mcp                        MCP server on standard input and output\n  serve [--port 8710]        HTTP API and MCP on this computer only\n";
@@ -258,7 +258,7 @@ impl Desk {
             }
             "delete" => { let p = id()?; self.free(&p.id)?; self.send(Cmd::Delete(p.id.clone()))?; let t = Instant::now(); while Project::open(&p.id).is_some() { if t.elapsed().as_secs() > 60 { return Err("could not be deleted".into()) } std::thread::sleep(Duration::from_millis(50)) } crate::obj! { "deleted" => &p.id } }
             "lean_check" => { self.able()?; let c = lean::body(a.s("code")); lean::guard(&c).map_err(words)?; let r = lean::check(&c, false, &|| false).map_err(words)?; crate::obj! { "ok" => r.ok, "text" => r.say(6000) } }
-            "lean_search" => { self.able()?; crate::obj! { "text" => lean::search(a.s("words"), 30).join("\n") } }
+            "lean_search" => { self.able()?; crate::obj! { "text" => mathlib::search(a.s("words"), 30).join("\n") } }
             "voices" => crate::obj! { "input" => ear::TONGUES.iter().map(|t| crate::obj! { "tag" => t.1, "name" => t.0 }).collect::<Vec<_>>(), "live" => say::names().iter().map(|n| crate::obj! { "name" => &n.0, "kind" => lang::reader(&n.1) }).collect::<Vec<_>>() },
             "voice_input" => { let s = a.s("language"); let i = if s == "no" { None } else { Some(ear::TONGUES.iter().position(|t| t.1 == s).ok_or("no such language; see `voices`")?) }; self.send(Cmd::Voice(i))?; if i.is_some_and(|i| !ear::ready(i)) { self.seen().voice.get_or_insert(0); } self.status().get("voice_input").clone() }
             "live_chat" => {
@@ -272,7 +272,8 @@ impl Desk {
                 if a.has("language") { v.set("lang", lang::CODES[tongue(a.s("language"))?]); }
                 if a.has("dark") { v.set("dark", a.b("dark")); }
                 if a.has("language") || a.has("dark") { self.send(Cmd::Save(v.clone()))? }
-                crate::obj! { "language" => if v.s("lang").is_empty() { lang::CODES[lang::now()] } else { v.s("lang") }, "dark" => v.get("dark").clone() }
+                if a.has("online") { self.send(Cmd::Online(a.b("online")))? }
+                crate::obj! { "online" => ai::online(), "language" => if v.s("lang").is_empty() { lang::CODES[lang::now()] } else { v.s("lang") }, "dark" => v.get("dark").clone() }
             }
             "log" => { let l = log::past(); let n = match a.i("lines") { n if n > 0 => n as usize, _ => 50 }; crate::obj! { "text" => l[l.len().saturating_sub(n)..].iter().map(|r| format!("{} {} {}", r.clock(), r.who, r.text)).collect::<Vec<_>>().join("\n") } }
             _ => return Err(format!("no such command: {name}")),
@@ -478,12 +479,12 @@ mod tests { use super::*;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = l.local_addr().unwrap();
         let k = d.clone();
-        std::thread::spawn(move || web(l, "ma-thu-mot-hai-ba".into(), k));
+        std::thread::spawn(move || web(l, "test-code-one-two-three".into(), k));
         let get = |way: &str, path: &str, t: &str, b: &str| { let mut s = std::net::TcpStream::connect(at).unwrap(); write!(s, "{way} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {t}\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap(); let mut o = String::new(); s.read_to_string(&mut o).unwrap(); o };
-        let t = "ma-thu-mot-hai-ba";
-        assert!(get("GET", "/v1", "ma-thu-mot-hai-bo", "").starts_with("HTTP/1.1 401"));
+        let t = "test-code-one-two-three";
+        assert!(get("GET", "/v1", "test-code-one-two-threx", "").starts_with("HTTP/1.1 401"));
         assert!(get("GET", "/v1", t, "").contains("install_lean"));
-        assert!(get("POST", "/v1/voices", t, "").contains("vi") && get("POST", "/v1/wait", t, "{}").starts_with("HTTP/1.1 422") && get("POST", "/v1/khong", t, "{}").starts_with("HTTP/1.1 404") && get("POST", "/v1/list", t, "[").starts_with("HTTP/1.1 400"));
+        assert!(get("POST", "/v1/voices", t, "").contains("vi") && get("POST", "/v1/wait", t, "{}").starts_with("HTTP/1.1 422") && get("POST", "/v1/missing", t, "{}").starts_with("HTTP/1.1 404") && get("POST", "/v1/list", t, "[").starts_with("HTTP/1.1 400"));
         assert!(get("POST", "/mcp", t, r#"{"id":1,"method":"ping"}"#).contains("result"));
     }
 }

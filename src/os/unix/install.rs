@@ -19,7 +19,7 @@ fn close() -> bool {
 pub fn swap(to: &Path, b: &[u8], mode: u32) -> Result<(), String> {
     let say = |e: std::io::Error| lang::with(lang::NO_COPY, &format!("{e}\n{}", to.display()));
     if let Some(d) = to.parent() { fs::create_dir_all(d).map_err(say)? }
-    let new = to.with_extension("moi");
+    let new = to.with_extension("new");
     write_mode(&new, b, mode).map_err(say)?;
     fs::set_permissions(&new, fs::Permissions::from_mode(mode)).map_err(say)?;
     fs::rename(&new, to).map_err(say)

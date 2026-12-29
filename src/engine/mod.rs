@@ -9,6 +9,7 @@ pub mod graph;
 pub mod hash;
 pub mod json;
 pub mod lean;
+pub mod mathlib;
 pub mod live;
 pub mod log;
 pub mod markdown;
@@ -37,10 +38,10 @@ pub enum Cmd {
     Update, Install, Uninstall, Save(json::V),
     Load, New(String, usize, Vec<String>),
     Go(String), Put(Box<Project>), Halt(String), Say(String, String, Vec<String>), Tell(String, usize), Delete(String), Export(String, Vec<u8>),
-    Key(usize, store::Secret), Agent(usize, ai::Tweak), Repair(usize), Attach, Mic(bool), Voice(Option<usize>), Speech(bool), Who(usize), Call(Option<String>, usize), Hush, HangUp, Lean(bool), Web(bool),
+    Key(usize, store::Secret), Agent(usize, ai::Tweak), Repair(usize), Attach, Mic(bool), Voice(Option<usize>), Speech(bool), Who(usize), Call(Option<String>, usize), Hush, HangUp, Lean(bool), Web(bool), Online(bool),
 }
 #[derive(Debug)]
-pub enum Event { Web(bool, String), #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] Sheet(String, bool, Vec<u8>), Updated, Log(Vec<log::Row>), Saved, Failed(String), Quit, Project(Arc<Project>), Gone(String), Ai(Vec<ai::Pick>), Cli([ai::Link; 3]), Models(Vec<Vec<String>>), Picked(Vec<String>), Note(String), Heard(String), Mic { tongue: Option<usize>, loading: Option<u32>, on: bool }, Speech { on: bool, loading: Option<u32>, who: usize }, Live(Option<live::State>), Lean { have: bool, loading: Option<u32> } }
+pub enum Event { Web(bool, String), Online(bool), #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] Sheet(String, bool, Vec<u8>), Updated, Log(Vec<log::Row>), Saved, Failed(String), Quit, Project(Arc<Project>), Gone(String), Ai(Vec<ai::Pick>), Cli([ai::Link; 3]), Models(Vec<Vec<String>>), Picked(Vec<String>), Note(String), Heard(String), Mic { tongue: Option<usize>, loading: Option<u32>, on: bool }, Speech { on: bool, loading: Option<u32>, who: usize }, Live(Option<live::State>), Lean { have: bool, loading: Option<u32> } }
 
 pub fn start(wake: fn()) -> (Sender<Cmd>, Receiver<Event>) {
     let ((tx, jobs), (out, rx)) = (channel(), channel());
@@ -139,6 +140,7 @@ impl Desk {
     fn ai(&self) {
         let v = store::load("ai.json");
         self.tell(Event::Ai(ai::picks(&v)));
+        self.tell(Event::Online(v.b("online")));
         self.probe(None);
         let (out, wake) = (self.hub.out.clone(), self.hub.wake);
         std::thread::spawn(move || { let _ = out.send(Event::Models(ai::models(&v))); wake() });
@@ -232,6 +234,7 @@ impl Desk {
                 });
             }
             Cmd::Agent(i, e) => self.settings(|v| ai::change(v, i, e)),
+            Cmd::Online(on) => self.settings(|v| { if !matches!(v, json::V::Obj(_)) { *v = crate::obj! {} } v.set("online", on); }),
             Cmd::Repair(n) => self.probe(Some(n)),
             Cmd::Mic(false) => if let Some(s) = self.mic.take() { s.now() },
             Cmd::Speech(on) => { if let Some(s) = self.speech.take() { s.now() } if !on { self.hub.hang() } if let Err(e) = ear::keep("live", on.into()) { self.tell(Event::Failed(e)) } self.speech() }

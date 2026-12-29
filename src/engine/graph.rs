@@ -205,8 +205,8 @@ impl Graph {
 
 #[cfg(test)]
 pub mod tests { use super::*;
-    pub const SRC: &str = include_str!("../../tests/mau/Sol.lean");
-    pub const OUT: &str = include_str!("../../tests/mau/Sol.txt");
+    pub const SRC: &str = include_str!("../../tests/fixtures/Sol.lean");
+    pub const OUT: &str = include_str!("../../tests/fixtures/Sol.txt");
     pub fn sample() -> Graph { Graph::new(&Raw::read(OUT).unwrap(), SRC, "goal") }
     #[test] fn finds_dead_and_twins() {
         let g = sample();

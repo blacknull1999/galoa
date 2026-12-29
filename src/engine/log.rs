@@ -26,9 +26,9 @@ fn hide(s: &str) -> String { s.split_inclusive(|c: char| c.is_whitespace() || "\
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn one_line_and_no_keys() {
-        assert_eq!(line("một\n\n hai\tba", 99), "một / hai ba");
+        assert_eq!(line("one\n\n two\tthree", 99), "one / two three");
         assert_eq!(hide("key: \"sk-abcdefghijkl123\", bad"), "key: \"sk-…\", bad");
-        assert_eq!(row("12\tai\t3.0 s · xong"), Some(Row { at: 12, who: "ai".into(), text: "3.0 s · xong".into() }));
-        assert!(row("hỏng").is_none());
+        assert_eq!(row("12\tai\t3.0 s · done"), Some(Row { at: 12, who: "ai".into(), text: "3.0 s · done".into() }));
+        assert!(row("broken").is_none());
     }
 }

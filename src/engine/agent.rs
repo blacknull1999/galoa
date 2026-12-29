@@ -85,7 +85,7 @@ impl Job<'_> {
         Ok(match m {
             Move::Lean(c) if (self.whole)(&c) && accept(&c).is_ok() => { (self.note)("pass", ""); return Err(End::Done(c)) }
             Move::Lean(c) => { let m = tryit(&c); best.0 = c; (self.note)("lean", &m); format!("[lean]\n{m}") }
-            Move::Search(q) => { let l = lean::search(&q, 14); best.1 = if l.is_empty() { best.1 + 1 } else { 0 }; (self.note)("search", &format!("{q}: {}", l.len())); format!("[search {q}]\n{}", if l.is_empty() { if best.1 > 2 { prompts::DRY.into() } else { "nothing found; try fewer or other words".into() } } else { l.join("\n") }) }
+            Move::Search(q) => { let l = super::mathlib::search(&q, 14); best.1 = if l.is_empty() { best.1 + 1 } else { 0 }; (self.note)("search", &format!("{q}: {}", l.len())); format!("[search {q}]\n{}", if l.is_empty() { if best.1 > 2 { prompts::DRY.into() } else { "nothing found; try fewer or other words".into() } } else { l.join("\n") }) }
             Move::Read(n) => { let c = format!("#check @{n}\n#print {n}"); let m = if n.chars().all(|c| c.is_alphanumeric() || "_.'«»".contains(c)) { tryit(&c) } else { "not a name".into() }; (self.note)("read", &n); format!("[read {n}]\n{m}") }
             Move::Done(c) => match accept(&c) { Ok(()) => { (self.note)("pass", ""); return Err(End::Done(c)) } Err(e) => { best.0 = c; (self.note)("lean", &e); format!("[done: rejected]\n{e}") } },
             Move::Wrong(w) => return Err(End::Wrong(w)),
@@ -165,11 +165,11 @@ pub fn typed(ai: &Ai, system: &str, q: &str, effort: &str, stop: &Stop, good: &d
 mod tests { use super::*;
     #[test] fn splits_glued_moves() { assert_eq!(moves("@lean\na\n@endby\nx @end@done\nb @end").len(), 2) }
     #[test] fn reads_a_proof_written_as_text() {
-        assert_eq!(written("```lean\ntheorem a : b := c\n```\nrồi\n```lean\ntheorem x : a := b\n```\nxong"), [Move::Lean("theorem x : a := b".into())]);
-        assert!(written("Bí. ```lean\n#check a\n```").is_empty() && written("@done\nabc\n@end").len() == 1);
+        assert_eq!(written("```lean\ntheorem a : b := c\n```\nthen\n```lean\ntheorem x : a := b\n```\ndone"), [Move::Lean("theorem x : a := b".into())]);
+        assert!(written("Stuck. ```lean\n#check a\n```").is_empty() && written("@done\nabc\n@end").len() == 1);
     }
     #[test] fn reads_moves() {
-        let m = moves("Nghĩ…\n@search add comm\n@lean\n```lean\nimport Mathlib\ntheorem x : a := b\n```\n@end\n@read Nat.add_comm\n@done\nabc\n");
+        let m = moves("Thinking…\n@search add comm\n@lean\n```lean\nimport Mathlib\ntheorem x : a := b\n```\n@end\n@read Nat.add_comm\n@done\nabc\n");
         assert_eq!(m, [Move::Search("add comm".into()), Move::Lean("theorem x : a := b".into()), Move::Read("Nat.add_comm".into()), Move::Done("abc".into())]);
         assert!(moves("@[simp] theorem\nemail@x").is_empty());
     }
@@ -177,11 +177,11 @@ mod tests { use super::*;
         let p = std::env::temp_dir().join(format!("{}-cay-{}.jsonl", crate::ID, std::process::id()));
         let _ = fs::remove_file(&p);
         let mut s = Session::open(p.clone());
-        let a = s.add("user", "đề"); s.add("assistant", "hướng 1"); s.leaf = Some(a); s.add("steer", "thử khác"); s.add("assistant", "hướng 2");
-        assert_eq!(s.turns().iter().map(|t| &*t.text).collect::<Vec<_>>(), ["đề\n\nthử khác", "hướng 2"]);
+        let a = s.add("user", "problem"); s.add("assistant", "idea 1"); s.leaf = Some(a); s.add("steer", "try another"); s.add("assistant", "idea 2");
+        assert_eq!(s.turns().iter().map(|t| &*t.text).collect::<Vec<_>>(), ["problem\n\ntry another", "idea 2"]);
         let s = Session::open(p.clone());
         assert!(s.list.len() == 4 && s.turns().len() == 2);
-        let mut s = s; s.add("summary", "tóm"); assert_eq!(s.turns().len(), 1);
+        let mut s = s; s.add("summary", "short"); assert_eq!(s.turns().len(), 1);
         fs::remove_file(p).unwrap();
     }
 }

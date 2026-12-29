@@ -110,3 +110,162 @@ def serve : CoreM Unit := do
   let t ← IO.asTask (prio := .dedicated) (loop env)
   discard <| IO.wait t
 end GaloaExport
+
+namespace GaloaExport
+open Elab Tactic
+
+inductive Line where
+  | leaf (step : String)
+  | node (step : String) (rest : Array Line)
+partial def Line.write (pad : String) : Line → String
+  | .leaf s => pad ++ s
+  | .node s r => pad ++ s ++ String.join (r.toList.map fun l => "\n" ++ if r.size == 1 then l.write pad else pad ++ "· " ++ ((l.write (pad ++ "  ")).drop (pad.length + 2)).toString)
+
+structure Hunt where
+  steps : Std.HashMap String Syntax := {}
+  lost : Std.HashMap (Expr × Nat) Nat := {}
+  tried : Nat := 0
+structure Move where
+  cost : Nat
+  step : String
+  goals : List MVarId
+abbrev HuntM := ReaderT (Nat × Std.HashSet Name) (StateRefT Hunt TacticM)
+
+def late : HuntM Bool := do return (← IO.monoMsNow) > (← read).1
+def play (step : String) (g : MVarId) (beats : Nat) : HuntM (Option (List MVarId)) := do
+  let stx ← match (← get).steps[step]? with
+    | some s => pure s
+    | none => match Parser.runParserCategory (← getEnv) `tactic step with
+      | .ok s => modify (fun h => { h with steps := h.steps.insert step s }); pure s
+      | .error _ => return none
+  modify fun h => { h with tried := h.tried + 1 }
+  let start ← IO.getNumHeartbeats
+  let go : TacticM (Option (List MVarId)) := do
+    let kept ← saveState
+    try
+      let l ← withTheReader Core.Context (fun c => { c with maxHeartbeats := beats * 1000, initHeartbeats := start }) <|
+        Term.withoutErrToSorry <| withoutRecover do
+          let l ← Tactic.run g (evalTactic stx)
+          if (← instantiateMVars (.mvar g)).hasSyntheticSorry then throwError "sorry"
+          pure l
+      Core.resetMessageLog
+      return some l
+    catch _ => kept.restore; return none
+  let kept ← (saveState : TacticM _)
+  tryCatchRuntimeEx (go : TacticM _) fun _ => do kept.restore; return none
+
+def leaves : List String := ["assumption", "rfl", "omega", "positivity", "linarith", "(simp; done)", "(simp_all; done)", "grind"]
+def close (g : MVarId) : HuntM (Option Line) := do
+  for s in leaves do if let some [] ← play s g 4000 then return some (.leaf s)
+  return none
+def size (e : Expr) : Nat := e.getUsedConstants.size
+def goalOf (g : MVarId) : MetaM Expr := g.withContext do instantiateMVars (← g.getType)
+
+def isFact (g : MVarId) : MetaM Bool := g.withContext do Meta.isProp (← goalOf g)
+def easy (l : List MVarId) : HuntM (List MVarId) := do
+  let mut left := #[]
+  for k in l do
+    if ← k.isAssigned then continue
+    if ← (isFact k : TacticM _) then if (← play "assumption" k 1000) == some [] then continue
+    left := left.push k
+  left.toList.filterM fun k => return !(← k.isAssigned)
+def around (g : MVarId) : MetaM NameSet := g.withContext do
+  let mut o : NameSet := (← goalOf g).getUsedConstantsAsSet
+  for h in ← getLCtx do unless h.isImplementationDetail do o := o ++ (← instantiateMVars h.type).getUsedConstantsAsSet
+  return o
+
+def moves (g : MVarId) (above : List Expr) (most : Nat) : HuntM (Array Move) := do
+  let type ← goalOf g
+  let found ← try (g.withContext (LibrarySearch.libSearchFindDecls type) : TacticM _) catch _ => pure #[]
+  let hints := (← read).2
+  let known ← around g
+  let mut o : Array Move := #[]
+  let mut seen : Std.HashSet String := {}
+  let mut place := 0
+  for (n, how) in found do
+    if (← late) || place ≥ 160 then break
+    if n.isInternalDetail || isPrivateName n || (Linter.isDeprecated (← getEnv) n) then continue
+    let step := match how with | .none => s!"apply {n}" | .mp => s!"apply ({n} ..).mp" | .mpr => s!"apply ({n} ..).mpr"
+    if seen.contains step then continue
+    seen := seen.insert step
+    place := place + 1
+    let kept ← (saveState : TacticM _)
+    if let some l ← play step g 2000 then
+      let goals ← easy l
+      let mut cost := place / 8 + if hints.contains n then 0 else 10
+      let mut fair := true
+      for k in goals do
+        let t ← goalOf k
+        unless ← (isFact k : TacticM _) do fair := false
+        if t.hasExprMVar || above.contains t || t == type then fair := false
+        cost := cost + 12 + size t + 5 * (t.getUsedConstantsAsSet.toList.filter (!known.contains ·)).length
+      if fair then o := o.push { cost, step, goals }
+      if fair && goals.isEmpty then kept.restore; return #[{ cost := 0, step, goals }]
+    kept.restore
+  return (o.qsort fun a b => a.cost < b.cost).take most
+
+partial def solve (g : MVarId) (depth : Nat) (above : List Expr) : HuntM (Option Line) := g.withContext do
+  if ← late then return none
+  let type ← goalOf g
+  if type.isForall || type.isLet then
+    if let some [k] ← play "intros" g 1000 then return (← solve k depth above).map fun l => .node "intros" #[l]
+  let key := (type, (← getLCtx).decls.size)
+  if (← get).lost[key]?.any (· ≥ depth) then return none
+  if let some l ← close g then return some l
+  if type.isAppOf ``And || type.isAppOf ``Iff then
+    if let some l ← play "constructor" g 1000 then return ← all "constructor" l depth above
+  if depth > 0 then
+    for m in ← moves g above (if depth > 2 then 12 else 8) do
+      if ← late then return none
+      let kept ← (saveState : TacticM _)
+      if let some l ← play m.step g 2000 then
+        if let some t ← all m.step l (depth - 1) (type :: above) then return some t
+      kept.restore
+  unless ← late do modify fun h => { h with lost := h.lost.insert key depth }
+  return none
+where all (step : String) (goals : List MVarId) (depth : Nat) (above : List Expr) : HuntM (Option Line) := do
+  let mut done : Std.HashMap MVarId Line := {}
+  let mut rest : Array (Nat × MVarId) := #[]
+  let left ← easy goals
+  for k in goals do
+    if left.contains k then
+      unless ← (isFact k : TacticM _) do return none
+      rest := rest.push (size (← goalOf k), k)
+    else if ← (isFact k : TacticM _) then done := done.insert k (.leaf "assumption")
+  for (_, k) in rest.qsort fun a b => a.1 > b.1 do
+    let some l ← solve k depth above | return none
+    done := done.insert k l
+  return some (.node step (goals.toArray.filterMap (done[·]?)))
+
+def starts (g : MVarId) : HuntM (Array String) := do
+  let mut o := #[]
+  for m in ← moves g [] 10 do
+    let kept ← (saveState : TacticM _)
+    if let some l ← play m.step g 2000 then
+      let mut left := #[]
+      for k in ← easy l do unless (← close k).isSome do left := left.push s!"`{((← k.withContext (ppExpr (← goalOf k))).pretty 1000)}`"
+      if left.size ≤ 4 then o := o.push s!"- `{m.step}` leaves: {"; ".intercalate left.toList}"
+    kept.restore
+  return o.take 6
+
+syntax (name := chain) "galoa_chain " num " [" ident,* "]" : tactic
+@[tactic chain] def runChain : Tactic := fun stx => do
+  let ms := stx[1].isNatLit?.getD 10000
+  let hints := Std.HashSet.ofArray (stx[3].getSepArgs.map (·.getId))
+  let g ← getMainGoal
+  let _ ← LibrarySearch.libSearchFindDecls (mkConst ``True)
+  let now ← IO.monoMsNow
+  let hunt : HuntM (Option Line) := do
+    for depth in [1, 2, 3, 4, 5] do
+      if ← late then break
+      if let some l ← solve g depth [] then return some l
+    return none
+  let kept ← saveState
+  let (r, h) ← (hunt.run (now + ms, hints)).run {}
+  match r with
+  | some l => logInfo s!"Try this: {l.write ""}"
+  | none =>
+    kept.restore
+    let (l, _) ← ((starts g).run ((← IO.monoMsNow) + 3000, hints)).run {}
+    throwError "no chain after {h.tried} moves\n{"\n".intercalate l.toList}"
+end GaloaExport

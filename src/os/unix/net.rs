@@ -36,7 +36,7 @@ impl Http {
             else if let Some((k, v)) = l.split_once(':') { r.heads.push((k.trim().into(), v.trim().into())) }
         }
         let code = r.end();
-        Err(match code { 6 => format!("Không tìm thấy máy chủ {}", p.host), 7 => format!("Không kết nối được tới {}", p.host), 28 => "Máy chủ không trả lời kịp".into(), 35 | 51 | 58 | 60 | 77 => "Chứng chỉ TLS không hợp lệ".into(), e => format!("NET|{e}") })
+        Err(match code { 6 => format!("Server {} not found", p.host), 7 => format!("Could not connect to {}", p.host), 28 => "The server did not answer in time".into(), 35 | 51 | 58 | 60 | 77 => "Invalid TLS certificate".into(), e => format!("NET|{e}") })
     }
     fn end(&mut self) -> i32 { self.curl.wait().ok().and_then(|s| s.code()).unwrap_or(-1) }
     pub fn header(&self, k: &str) -> String { self.heads.iter().find(|h| h.0.eq_ignore_ascii_case(k)).map(|h| h.1.clone()).unwrap_or_default() }
@@ -52,13 +52,13 @@ mod tests { use super::*;
         let t = std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
             let (mut got, mut b) = (vec![], [0; 4096]);
-            while !got.ends_with("cuối\t\"\\".as_bytes()) { let n = s.read(&mut b).unwrap(); if n == 0 { break } got.extend(&b[..n]) }
-            s.write_all(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 OK\r\nX-Thu: mot\r\nConnection: close\r\n\r\ndong 1\ndong 2").unwrap();
+            while !got.ends_with("end — é\t\"\\".as_bytes()) { let n = s.read(&mut b).unwrap(); if n == 0 { break } got.extend(&b[..n]) }
+            s.write_all(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 OK\r\nX-Test: one\r\nConnection: close\r\n\r\nline 1\nline 2").unwrap();
             String::from_utf8(got).unwrap()
         });
-        let mut r = crate::engine::net::send("POST", &format!("http://127.0.0.1:{port}/a?b=1"), &[("X-Khoa", "bi\r\nmat".into())], "đầu\ncuối\t\"\\".as_bytes(), 5000).unwrap();
-        assert_eq!((r.status, &*r.header("x-thu"), &*r.text(99)), (201, "mot", "dong 1\ndong 2"));
+        let mut r = crate::engine::net::send("POST", &format!("http://127.0.0.1:{port}/a?b=1"), &[("X-Key", "se\r\ncret".into())], "start\nend — é\t\"\\".as_bytes(), 5000).unwrap();
+        assert_eq!((r.status, &*r.header("x-test"), &*r.text(99)), (201, "one", "line 1\nline 2"));
         let got = t.join().unwrap();
-        assert!(got.starts_with("POST /a?b=1 HTTP/1.1\r\n") && got.contains("X-Khoa: bimat\r\n") && got.ends_with("đầu\ncuối\t\"\\") && !got.contains("Expect") && !got.contains("Content-Type"), "{got}");
+        assert!(got.starts_with("POST /a?b=1 HTTP/1.1\r\n") && got.contains("X-Key: secret\r\n") && got.ends_with("start\nend — é\t\"\\") && !got.contains("Expect") && !got.contains("Content-Type"), "{got}");
     }
 }

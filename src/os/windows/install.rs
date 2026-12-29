@@ -11,7 +11,7 @@ const LOCAL: GUID = GUID(0xF1B32785, 0x6FBA, 0x4FCF, [0x9D, 0x55, 0x7B, 0x8E, 0x
 
 fn folder(id: GUID) -> Option<PathBuf> { unsafe { let mut p = null_mut(); let ok = SHGetKnownFolderPath(&id, 0, null_mut(), &mut p) == 0; let s = unwide(p); CoTaskMemFree(p as H); ok.then(|| s.into()) } }
 pub fn remove() { if let Ok(d) = dir() { let e = d.join(EXE); if env::current_exe().is_ok_and(|m| matches!((m.canonicalize(), e.canonicalize()), (Ok(a), Ok(b)) if a == b)) { let _ = Command::new(e).args(["--uninstall", "--yes"]).spawn(); } } }
-fn dir() -> Result<PathBuf, String> { Ok(folder(LOCAL).ok_or("Không tìm thấy thư mục AppData")?.join("Programs").join(NAME)) }
+fn dir() -> Result<PathBuf, String> { Ok(folder(LOCAL).ok_or("AppData folder not found")?.join("Programs").join(NAME)) }
 fn links() -> Vec<PathBuf> { [PROGRAMS, DESKTOP].into_iter().filter_map(folder).map(|d| d.join(format!("{NAME}.lnk"))).collect() }
 unsafe fn shortcut(exe: &Path, lnk: &Path) {
     const T: [u8; 8] = [0xC0, 0, 0, 0, 0, 0, 0, 0x46];
@@ -121,7 +121,7 @@ pub fn handle() -> bool {
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn stops_a_stuck_one() {
-        let n = format!("{ID}-thu-{}.exe", std::process::id());
+        let n = format!("{ID}-test-{}.exe", std::process::id());
         let p = env::temp_dir().join(&n);
         fs::copy(r"C:\Windows\System32\ping.exe", &p).unwrap();
         let mut two: Vec<_> = (0..2).map(|_| Command::new(&p).args(["-n", "60", "127.0.0.1"]).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).spawn().unwrap()).collect();

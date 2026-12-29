@@ -55,7 +55,7 @@ fn console_text(b: &[u8]) -> String { std::str::from_utf8(b).map_or_else(|_| os:
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn runs_and_stops() {
-        let (sh, args, say, end, long) = if cfg!(windows) { ("cmd", vec!["/d", "/c"], "echo xin& exit 3", "xin\r\n", "ping -n 30 127.0.0.1") } else { ("sh", vec!["-c"], "echo xin; exit 3", "xin\n", "sleep 30 & sleep 30") };
+        let (sh, args, say, end, long) = if cfg!(windows) { ("cmd", vec!["/d", "/c"], "echo hello& exit 3", "hello\r\n", "ping -n 30 127.0.0.1") } else { ("sh", vec!["-c"], "echo hello; exit 3", "hello\n", "sleep 30 & sleep 30") };
         let cmd = |a: &str| { let mut c = quiet(&which(sh).unwrap()); c.args(&args).arg(a); c };
         assert_eq!(ask(cmd(say), "", Duration::from_secs(9), &|| false).unwrap(), (3, end.into(), String::new()));
         let t = Instant::now();

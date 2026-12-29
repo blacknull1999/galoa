@@ -6,6 +6,7 @@ pub const NAMES: T = ["English", "中文", "Русский", "Tiếng Việt"];
 pub const SETTINGS: T = ["Settings", "设置", "Настройки", "Cài đặt"];
 pub const DARK: T = ["Dark mode", "深色模式", "Тёмная тема", "Giao diện tối"];
 pub const LANGUAGE: T = ["Language", "语言", "Язык", "Ngôn ngữ"];
+pub const ONLINE: T = ["AI searches the internet", "AI 上网搜索", "ИИ ищет в интернете", "AI tìm trên internet"];
 pub const WEB: T = ["Website", "网站", "Веб-сайт", "Trang web"];
 pub const LINK: T = ["Copy link", "复制链接", "Копировать ссылку", "Chép liên kết"];
 pub const UPDATE: T = ["Update", "更新", "Обновить", "Cập nhật"];
@@ -120,8 +121,12 @@ pub const EMPTY: T = ["Nothing here yet", "暂无内容", "Пока пусто",
 
 const WHO: [(&str, T); 10] = [("Geometry", ["Geometry prover", "几何求解器", "Решатель геометрии", "Bộ giải hình"]), ("Reader", ["Reader", "读取", "Чтец", "Đọc tệp"]), ("Statement", ["Statement", "陈述", "Формулировка", "Phát biểu"]), ("Planner", ["Solver", "求解", "Решатель", "Người giải"]), ("Prover", ["Prover", "证明", "Доказывающий", "Chứng minh bổ đề"]), ("Splitter", ["Splitter", "拆分", "Разбиение", "Chia nhỏ"]), ("Grader", ["Reviewer", "核对", "Проверяющий", "Người đối chiếu đề"]), ("Shortener", ["Shortener", "精简", "Редактор", "Rút gọn"]), ("Writer", ["Writer", "转述", "Автор", "Người viết"]), ("Lean", ["Lean", "Lean", "Lean", "Lean"])];
 const KINDS: [(&str, T); 13] = [("draw", ["checked the figure", "检查图形", "проверил чертёж", "vẽ thử hình"]), ("say", ["thinks", "思考", "думает", "nghĩ"]), ("lean", ["Lean answers", "Lean 回复", "ответ Lean", "Lean trả lời"]), ("search", ["searches", "搜索", "ищет", "tìm"]), ("read", ["reads", "阅读", "читает", "đọc"]), ("pass", ["accepted", "通过", "принято", "được nhận"]), ("steer", ["message", "留言", "сообщение", "lời dặn"]), ("shrink", ["summarised", "已总结", "сводка", "tóm tắt"]), ("wrong", ["says it is false", "认为为假", "считает ложным", "cho là sai"]), ("grade", ["remarks", "意见", "замечания", "nhận xét"]), ("tidy", ["result", "结果", "итог", "kết quả"]), ("write", ["wrote", "撰写", "написал", "đã viết"]), ("marks", ["marks", "评分", "оценка", "chấm"])];
-const ERRORS: [(&str, T); 38] = [
+const ERRORS: [(&str, T); 43] = [
     ("DOUBT", ["An AI claims that the statement is false, but Lean could not confirm it. This is not counted; the problem is just not solved yet.", "AI 声称该命题为假，但 Lean 未能证实。此说法不予采信，该题只是尚未解出。", "ИИ утверждает, что условие ложно, но Lean этого не подтвердил. Это не засчитано: задача просто ещё не решена.", "AI nói đề sai nhưng Lean không xác nhận được, nên không tính; bài chỉ là chưa giải ra."]),
+    ("REUSED", ["This problem was solved before, so the earlier result is used:", "此题已解过，直接使用之前的结果：", "Эта задача уже решена, взят прежний результат:", "Bài này đã giải rồi, dùng lại kết quả cũ:"]),
+    ("STALLED", ["The same failure keeps coming back, so this attempt stops here to save tokens.", "同样的失败反复出现，为节省 token，停止此次尝试。", "Одна и та же ошибка повторяется, попытка остановлена, чтобы не тратить токены.", "Cùng một lỗi cứ lặp lại, nên dừng lần thử này để đỡ tốn token."]),
+    ("LATE", ["Time ran out. The unfinished work is kept and the agent continues from it.", "时间已到。未完成的内容已保留，智能体将从中继续。", "Время вышло. Черновик сохранён, агент продолжит с него.", "Hết giờ. Phần đang làm dở được giữ lại và agent làm tiếp từ đó."]),
+    ("VERCEL", ["The fixed Vercel link could not be updated, so a temporary link is used:", "无法更新 Vercel 固定链接，改用临时链接：", "Не удалось обновить постоянную ссылку Vercel, используется временная:", "Không cập nhật được liên kết cố định trên Vercel, nên dùng liên kết tạm:"]),
     ("NO_POINTS", ["The geometry prover found no proof by itself, so the AI suggests auxiliary points:", "几何求解器自行未找到证明，由 AI 提示辅助点：", "Решатель геометрии сам не нашёл доказательства, ИИ подсказывает вспомогательные точки:", "Bộ giải hình tự tìm chưa ra, nhờ AI gợi ý điểm phụ:"]),
     ("NO_PROOF", ["The geometry prover found no proof, so the problem goes on to Lean:", "几何求解器未找到证明，转由 Lean 处理：", "Решатель геометрии не нашёл доказательства, задачу берёт Lean:", "Bộ giải hình chưa tìm ra chứng minh, bài chuyển sang Lean:"]),
     ("OPEN", ["Some lemmas are still unproven. Continue to try again, or give a hint in the chat.", "仍有引理未证明。可继续重试，或在对话中给出提示。", "Некоторые леммы ещё не доказаны. Продолжите или дайте подсказку в чате.", "Còn bổ đề chưa chứng minh được. Bấm chạy tiếp để thử lại, hoặc gợi ý trong chat."]),
@@ -140,6 +145,7 @@ const ERRORS: [(&str, T); 38] = [
     ("NO_PICK", ["The file chooser could not be opened.", "无法打开文件选择框。", "Не удалось открыть выбор файла.", "Không mở được hộp chọn tệp."]),
     ("NO_MIC", ["The microphone could not be opened.", "无法打开麦克风。", "Не удалось открыть микрофон.", "Không mở được micro."]),
     ("DEAD_MIC", ["The microphone is silent. Check that it is on and allowed for apps.", "麦克风没有声音。请检查是否开启并允许应用使用。", "Микрофон молчит. Проверьте, что он включён и разрешён.", "Micro không có tiếng. Xem micro có bật và được phép dùng không."]),
+    ("NO_WEB", ["Internet search needs Claude Code or Codex; going on without it.", "联网搜索需要 Claude Code 或 Codex，现不搜索继续。", "Для поиска в интернете нужен Claude Code или Codex; продолжаем без него.", "Tìm trên internet cần Claude Code hoặc Codex; tiếp tục mà không tìm."]),
     ("NO_KEY", ["Add an API key in Settings first.", "请先在设置中添加 API 密钥。", "Сначала добавьте ключ API в настройках.", "Hãy thêm khoá API trong Cài đặt trước."]),
     ("NO_LEAN", ["This problem needs Lean, which is not installed yet. Turn it on in Settings, then continue.", "此题需要 Lean，但尚未安装。请在设置中开启，然后继续。", "Для этой задачи нужен Lean, он ещё не установлен. Включите его в настройках и продолжите.", "Bài này cần Lean mà máy chưa có. Hãy bật trong Cài đặt rồi bấm làm tiếp."]),
     ("NO_GIT", ["Git is needed to download Mathlib.", "下载 Mathlib 需要 Git。", "Для загрузки Mathlib нужен Git.", "Cần có Git để tải Mathlib."]),

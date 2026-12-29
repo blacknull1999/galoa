@@ -510,16 +510,16 @@ mod tests { use super::*;
     #[test] fn reads_every_sign() {
         for x in crate::engine::paper::SIGNS.split('|') { let c = x.chars().next().unwrap(); let m = crate::engine::paper::math(&format!("a{c}b")); assert!(math(&m.chars().collect::<Vec<_>>()).is_some_and(|v| !v.is_empty()), "{c} {m}") }
         for w in WORDS { assert!(math(&format!("\\{w} x").chars().collect::<Vec<_>>()).is_some(), "{w}") }
-        assert!(pages(&mut Fonts::default(), &doc("Lệnh \\la lùng")).is_none());
+        assert!(pages(&mut Fonts::default(), &doc("Command \\strange")).is_none());
     }
     #[test] fn places_the_formula() {
         let mut f = Fonts::default();
         let mut go = |s: &str| { let (p, _) = pages(&mut f, &doc(s)).unwrap(); p };
         let p = go("$x^{2}_{1}$");
         let m = &p[0].marks;
-        assert!(m[1].y < m[0].y && m[2].y > m[0].y && m[1].size < m[0].size && m[1].x > m[0].x, "mũ ở trên, chỉ số ở dưới");
+        assert!(m[1].y < m[0].y && m[2].y > m[0].y && m[1].size < m[0].size && m[1].x > m[0].x, "superscript above, subscript below");
         let p = go("\\begin{equation}\n\\frac{a}{b}=\\sqrt{c}\n\\end{equation}");
-        assert_eq!(p[0].boxes.len(), 2, "gạch phân số và gạch căn");
+        assert_eq!(p[0].boxes.len(), 2, "fraction bar and radical bar");
         assert!(p[0].marks[0].y < p[0].boxes[0][1] && p[0].marks[1].y > p[0].boxes[0][1]);
         let p = go(&format!("\\begin{{gmproof}}{{Proof.}}\n{}\n\\end{{gmproof}}", "Every even number $2k+1\\ge x^{2}$ is a sum of two others. ".repeat(160)));
         assert!(p.len() > 2);
