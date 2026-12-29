@@ -27,6 +27,16 @@ const DRAFT: usize = 40_000;
 thread_local! { static NOTES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
 pub fn draft() -> String { let s = NOTES.take(); let n = s.chars().count(); s.chars().skip(n.saturating_sub(DRAFT)).collect::<String>().trim().into() }
 fn jot(v: &V) { let d = v.at("event.delta"); let s = match d.s("type") { "text_delta" => d.s("text"), "thinking_delta" => d.s("thinking"), _ => return }; NOTES.with_borrow_mut(|n| n.push_str(s)) }
+thread_local! { static USED: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) }; }
+fn usage(u: &V) -> u64 { ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().map(|k| u.n(k).unwrap_or(0.0).max(0.0) as u64).sum() }
+fn meter(v: &V) {
+    let (all, now) = USED.get();
+    match v.at("event.type").str() {
+        "message_start" => USED.set((all + now, usage(v.at("event.message.usage")))),
+        "message_delta" => { let u = v.at("event.usage"); USED.set((all + if u.has("input_tokens") { usage(u) } else { now + usage(u) }, 0)) }
+        _ => {}
+    }
+}
 #[derive(Default)] struct Parts { kept: String, now: String }
 impl Parts {
     fn hear(&mut self, v: &V) {
@@ -76,7 +86,7 @@ fn rows(cfg: &V) -> Vec<(Pick, String)> {
     let old = |cli, model: String| if cli == CODEX && !model.is_empty() && !plan().contains(&model) { let b = cfg.s("base").trim(); row(cli, model, if b.is_empty() { BASE } else { b }, cfg.s("key")) } else { row(cli, model, "", "") };
     let l: Vec<_> = cfg.get("agents").list().iter().filter_map(|a| { let (t, m) = (at(a.s("cli"))?, a.s("model").trim().to_string()); Some(if a.has("key") { row(t, m, a.s("base"), a.s("key")) } else { old(t, m) }) }).take(MOST).collect();
     if !l.is_empty() { return l }
-    if !["key", "base", "tool", "seats"].iter().any(|k| cfg.has(k)) { return vec![row(CODEX, String::new(), "", ""), row(CLAUDE, "opus".into(), "", "")] }
+    if !["key", "base", "tool", "seats"].iter().any(|k| cfg.has(k)) { return vec![row(CLAUDE, "opus".into(), "", "")] }
     let or = |k: &str, d: &str| { let s = cfg.s(k).trim(); if s.is_empty() { d.to_string() } else { s.to_string() } };
     let seat = |s: &str| match at(s) { Some(CODEX) => (CODEX, or("codex", "")), Some(t) => (t, or("own", "opus")), None => (CODEX, or("model", MODEL)) };
     let two = [seat(cfg.s("tool")), seat(cfg.s(if cfg.has("tool2") { "tool2" } else { "tool" }))];
@@ -154,13 +164,20 @@ impl Ai {
     #[allow(clippy::too_many_arguments)]
     fn send(&self, system: &str, turns: &[Turn], files: &[Media], effort: &str, door: &str, stop: &Stop, serve: &mut dyn FnMut()) -> Result<Reply, String> {
         let from = std::time::Instant::now();
-        let mut r = self.through(system, turns, files, effort, door, stop, serve);
+        let mut go = || {
+            USED.take();
+            let r = self.through(system, turns, files, effort, door, stop, serve);
+            let lost = USED.take();
+            let b = match &r { Ok(r) => Bill { tokens: r.tokens, cost: r.cost.unwrap_or(0.0), unpriced: if r.cost.is_some() { 0 } else { r.tokens } }, Err(_) => Bill { tokens: lost.0 + lost.1, cost: 0.0, unpriced: lost.0 + lost.1 } };
+            self.bill.lock().unwrap_or_else(|e| e.into_inner()).add(b);
+            r
+        };
+        let mut r = go();
         for n in 0..WAITS.len() {
             let Err(e) = &r else { break };
             if !door.is_empty() || !pause(e, n, stop) { break }
-            r = self.through(system, turns, files, effort, door, stop, serve);
+            r = go();
         }
-        if let Ok(r) = &r { self.bill.lock().unwrap_or_else(|e| e.into_inner()).add(Bill { tokens: r.tokens, cost: r.cost.unwrap_or(0.0), unpriced: if r.cost.is_some() { 0 } else { r.tokens } }) }
         let what = system.chars().take(60).collect::<String>();
         super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {} tokens{} · {what}", self.title(), r.tokens, r.cost.map_or(String::new(), |c| format!(" · ${c:.4}"))), Err(e) => format!("{} · {e} · {what}", self.title()) });
         r
@@ -259,6 +276,7 @@ impl Line {
 fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, u64, Option<f64>), String> {
     let (start, mut text, mut why) = (std::time::Instant::now(), String::new(), String::new());
     NOTES.take();
+    USED.take();
     let mut parts = Parts::default();
     loop {
         serve();
@@ -278,7 +296,7 @@ fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()
                 if v.b("is_error") || t.is_empty() { return Err(if !t.is_empty() { t } else if v.s("subtype") == "success" { "no answer" } else { v.s("subtype") }.chars().take(300).collect()) }
                 return Ok((t.into(), count(&["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]), v.n("total_cost_usd")))
             }
-            "stream_event" => { jot(&v); parts.hear(&v) }
+            "stream_event" => { jot(&v); meter(&v); parts.hear(&v) }
             "item.completed" if v.at("item.type").str() == "reasoning" => NOTES.with_borrow_mut(|n| { n.push_str(v.at("item.text").str()); n.push('\n') }),
             "item.completed" if v.at("item.type").str() == "agent_message" => text = v.at("item.text").str().trim().into(),
             "error" => why = v.s("message").chars().take(300).collect(),
@@ -376,7 +394,8 @@ mod tests { use super::*;
         let mut c = crate::obj! { "tool" => "", "tool2" => "claude", "seats" => 2, "key" => "KHOA" };
         let (one, two) = (Pick { cli: CODEX, model: MODEL.into(), base: BASE.into(), key: true }, Pick { cli: CLAUDE, model: "opus".into(), ..Pick::default() });
         assert_eq!(picks(&c), [one.clone(), two.clone()]);
-        assert_eq!(picks(&V::Null).iter().map(|p| (p.cli, p.key)).collect::<Vec<_>>(), [(CODEX, false), (CLAUDE, false)]);
+        assert_eq!(picks(&V::Null).iter().map(|p| (p.cli, p.key)).collect::<Vec<_>>(), [(CLAUDE, false)]);
+        assert_eq!(picks(&V::Null)[0].model, "opus");
         change(&mut c, 1, Tweak::Key("KHAC".into())); change(&mut c, 1, Tweak::Base(" https://a.b/v1 ".into())); change(&mut c, 0, Tweak::More);
         assert_eq!(rows(&c).iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["KHOA", "KHAC", ""]);
         assert!(c.s("key").is_empty() && picks(&c)[0] == one && picks(&c)[1].base == "https://a.b/v1");
@@ -393,6 +412,17 @@ mod tests { use super::*;
         assert!(!pause("NO_KEY", 0, &s) && !pause("overloaded", WAITS.len(), &s));
         s.now();
         assert!(!pause("overloaded", 5, &s));
+    }
+    #[test] fn counts_the_tokens_of_a_call_that_was_stopped() {
+        USED.take();
+        let hear = |s: &str| meter(&parse(s).unwrap());
+        hear(r#"{"event":{"type":"message_start","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":100,"output_tokens":1}}}}"#);
+        assert_eq!(USED.get(), (0, 103));
+        hear(r#"{"event":{"type":"message_delta","usage":{"input_tokens":2,"cache_read_input_tokens":100,"output_tokens":40}}}"#);
+        assert_eq!(USED.get(), (142, 0));
+        hear(r#"{"event":{"type":"message_start","message":{"usage":{"input_tokens":5}}}}"#);
+        hear(r#"{"event":{"type":"message_delta","usage":{"output_tokens":7}}}"#);
+        assert_eq!(USED.take(), (154, 0));
     }
     #[test] fn joins_an_answer_sent_in_parts() {
         let start = r#"{"event":{"type":"message_start"}}"#;

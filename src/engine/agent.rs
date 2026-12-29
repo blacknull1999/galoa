@@ -1,6 +1,7 @@
 use super::{ai::{Ai, Stop, Turn}, json::{parse, V}, lean, prompts, tools::Door};
 use std::{fs, io::Write, path::PathBuf, sync::{Arc, Mutex}};
 
+const GRACE: std::time::Duration = std::time::Duration::from_secs(20);
 const FULL: usize = 400_000;
 const KEEP: usize = 40_000;
 const CLIP: usize = 1_500;
@@ -153,7 +154,8 @@ impl Job<'_> {
             if let Err(e) = self.fit(s) { return End::Failed(e) }
             let turns: Vec<Turn> = s.turns().into_iter().map(|t| Turn { user: t.user, text: hands(&t.text) }).collect();
             let leg = self.stop.child();
-            let r = self.ai.work(&system, &turns, self.effort, &door.url(), &leg, &mut || door.serve(&mut |name, x| {
+            let mut won = None;
+            let r = self.ai.work(&system, &turns, self.effort, &door.url(), &leg, &mut || { if won.is_some_and(|t: std::time::Instant| t.elapsed() > GRACE) { leg.now() } door.serve(&mut |name, x| {
                 if end.is_some() || leg.on() { return "Stop now.".into() }
                 if left == 0 { return "No tool calls are left. Stop, and say in two sentences where you are stuck.".into() }
                 left -= 1;
@@ -169,11 +171,11 @@ impl Job<'_> {
                 if matches!(name, "lean" | "done") { (self.note)("say", &said) }
                 let out = match self.step(m, &mut best, tryit, accept) {
                     Ok(mut t) => { for m in self.mail.take() { (self.note)("steer", &m); t += &format!("\n\n[Message from the user]\n{m}") } t }
-                    Err(e) => { end = Some(e); leg.now(); "accepted".into() }
+                    Err(e) => { end = Some(e); won = Some(std::time::Instant::now()); "Accepted. The work is finished: reply with the single word done and call no more tools.".into() }
                 };
                 s.add("result", &out);
                 out
-            }));
+            }) });
             if let Some(e) = end { return e }
             let r = match r { Ok(r) => r, Err(e) if over(&e) && !full => { full = true; if let Err(e) = self.shrink(s) { return End::Failed(e) } continue } Err(e) if super::ai::pause(&e, faults, &self.stop) => { faults += 1; continue } Err(e) => return End::Failed(e) };
             (full, faults) = (false, 0);

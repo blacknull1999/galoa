@@ -4,7 +4,6 @@ use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicUsize, Ordering
 pub struct Run { pub ais: Vec<Arc<Ai>>, pub down: AtomicUsize, pub room: Arc<Room>, pub stop: Stop, pub mail: Mail }
 type Res<T> = Result<T, String>;
 const GROUP: usize = 3;
-const LANES: usize = 3;
 fn born(block: &str, name: &str) -> Vec<String> { let code = lean::plain(block); let mut w = code.split_whitespace().peekable(); let mut o = vec![]; while let Some(x) = w.next() { if matches!(x, "theorem" | "lemma") { if let Some(n) = w.peek() { let n = n.trim_end_matches(':').to_string(); if n != short(name) && !o.contains(&n) { o.push(n) } } } } o }
 fn led(s: &str, todo: &[String]) -> Vec<(String, bool, String)> { tags(s, "order").into_iter().filter_map(|(a, b)| { let n = attr(a, "name"); let by = match attr(a, "do") { "prove" => true, "split" => false, _ => return None }; todo.iter().find(|t| *t == n).map(|t| (t.clone(), by, b.trim().into())) }).collect() }
 struct Slot { before: String, decl: String, after: String }
@@ -167,7 +166,6 @@ impl Run {
     fn brain(&self) -> usize { ai::lead(&self.ais) }
     fn deep(&self) -> usize { self.ais.iter().position(|a| a.tool == ai::CLAUDE && a.model.contains("opus")).unwrap_or(self.brain()) }
     fn team(&self) -> Vec<usize> { let b = self.brain(); std::iter::once(b).chain((0..self.ais.len()).filter(|&i| i != b && !self.ais[i].small())).collect() }
-    fn seats(&self) -> Vec<usize> { let t = self.team(); t.iter().copied().cycle().take(t.len() * LANES).collect() }
     fn memory(&self) -> Memory { Memory::of(&self.get().dir()) }
     fn recall(&self, names: &[String]) -> String {
         let p = self.get();
@@ -545,7 +543,7 @@ impl Run {
             let hard = Mutex::new(vec![]);
             let got: Vec<(String, String)> = std::thread::scope(|s| {
                 let queue = Arc::new(Mutex::new(work.iter_mut().filter(|w| !w.2.is_empty())));
-                let l: Vec<_> = self.seats().into_iter().map(|_| { let (fail, queue) = (&fail, queue.clone()); s.spawn(move || { let mut said = vec![]; loop {
+                let l: Vec<_> = self.team().into_iter().map(|_| { let (fail, queue) = (&fail, queue.clone()); s.spawn(move || { let mut said = vec![]; loop {
                     if self.halt() { return said }
                     let Some(w) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else { return said };
                     if w.1.owed().is_none() { for m in self.mail.take() { self.note("Prover", "steer", &m); w.1.add("steer", &format!("[Message from the user]\n{m}")); } }
@@ -615,7 +613,7 @@ impl Run {
             let m = self.memory();
             let hand = |n: &str| orders.get(n).copied().unwrap_or_else(|| matches!(m.last(n).as_deref(), Some("failed" | "unsplit")));
             let (next, got, fail) = (AtomicUsize::new(0), Mutex::new(vec![]), Mutex::new(None));
-            std::thread::scope(|s| for who in self.seats().into_iter().take(todo.len()) { let (next, got, fail, todo, hand, m) = (&next, &got, &fail, &todo, &hand, &m); s.spawn(move || while let Some(n) = todo.get(next.fetch_add(1, SeqCst)) {
+            std::thread::scope(|s| for who in self.team().into_iter().take(todo.len()) { let (next, got, fail, todo, hand, m) = (&next, &got, &fail, &todo, &hand, &m); s.spawn(move || while let Some(n) = todo.get(next.fetch_add(1, SeqCst)) {
                 if self.halt() { return }
                 let by = hand(n);
                 match if by { self.craft(who, n) } else { self.plan(who, n, "", 4) } { Ok(Some(x)) => got.lock().unwrap_or_else(|e| e.into_inner()).push((n.clone(), x)), Ok(None) => if !by { m.add("unsplit", n, "", &[]) } Err(e) => *fail.lock().unwrap_or_else(|e| e.into_inner()) = Some(e) }
