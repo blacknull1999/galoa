@@ -56,7 +56,7 @@ fn drive(mut p: Project, answer: impl Fn(&V) -> String + Send + Sync + 'static) 
     static N: AtomicUsize = AtomicUsize::new(1);
     p.id = format!("fee{:x}{:x}", std::process::id(), N.fetch_add(1, SeqCst));
     p.delete();
-    let r = Run { ais: vec![gpt(&cfg), gpt(&cfg)], down: Default::default(), room: Arc::new(Room::new(p, out, || {})), stop: Stop::default(), mail: Mail::default() };
+    let r = Run { ais: vec![gpt(&cfg), gpt(&cfg)], down: Default::default(), room: Arc::new(Room::new(p, out, || {})), stop: Stop::default(), mail: Mail::default(), next: Default::default() };
     let t = std::time::Instant::now();
     r.go();
     let p = r.get();
@@ -85,6 +85,10 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let l = led("<order name=\"a\" do=\"prove\"> by induction </order>\n<order name=\"b\" do=\"split\">two parts</order><order name=\"x\" do=\"split\">unknown</order><order name=\"a_1\" do=\"dance\">no</order>", &["a".into(), "b".into(), "a_1".into()]);
     assert_eq!(l, [("a".to_string(), true, "by induction".to_string()), ("b".into(), false, "two parts".into())]);
     assert_eq!(born("/-- theorem of old -/\ntheorem a_1 : 1 = 1 := by sorry\nlemma a_2 (n : ℕ) : n = n := rfl\ntheorem a : True := trivial", "a"), ["a_1", "a_2"]);
+}
+#[test] fn tells_the_lead_only_what_is_new() {
+    assert_eq!(unsaid("theorem a : p\n\ntheorem b : q := by sorry\n\ntheorem c : r", "\n\n", "theorem a : p := by sorry\n\ntheorem c : r"), "theorem b : q := by sorry");
+    assert!(prompts::report("", "", "a, b").contains("Open lemmas: a, b") && !prompts::report("", "", "a").contains("```"));
 }
 #[test] fn notices_a_stall() {
     let mut s = Stall::default();
@@ -116,8 +120,8 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
             1 => format!("theorem h9 (k : Nat) : k = k := by sorry\n{GOAL} := by sorry"),
             2 => format!("axiom cheat : False\n{GOAL} := cheat.elim"),
             _ => format!("theorem h1 (k l : Nat) : 2 * k + 2 * l = 2 * (k + l) := by sorry\ntheorem h2 (x y : Nat) : 2 * x + 2 * y = 2 * (x + y) := by sorry\ntheorem triple (n : Nat) (h : Evenly n) : Evenly (n + n + n) := by sorry\ntheorem extra : 1 = 1 := rfl\n{GOAL} := by\n  have _ := triple a ha\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  have h0 := h1 0 0\n  exact ⟨k + l, h2 k l⟩") }) }
-        assert!(sys.contains("You prove small"), "must not be asked: {sys}");
-        assert!(q.contains("triple") && !q.contains("Prove these: h1"));
+        assert!(sys.contains("You lead the work"), "must not be asked: {sys}");
+        assert!(q.contains("triple") && !q.contains("Open lemmas: h1"));
         if n == 0 { "<proof name=\"triple\">\nexact foo\n</proof>".into() } else { assert!(q.contains("foo")); "<proof name=\"triple\">\nobtain ⟨k, rfl⟩ := h\nexact ⟨3 * k, by omega⟩\n</proof>".into() }
     });
     assert!(p.stage == STAGES && p.error.is_empty() && p.graph.solved() && p.issues == ["a, b are natural numbers"] && p.checked, "{}", p.error);
@@ -131,7 +135,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let p = drive(p, |v| {
         let (sys, (q, _)) = (v.s("instructions"), last(v));
         let first = v.get("input").list()[0].s("content").to_string();
-        if sys.contains("You lead a team") { assert!(q.contains("lemma_1") || q.contains("helper") || q.contains("lemma_wrong")); return "<order name=\"lemma_1\" do=\"split\">one identity</order><note>Almost done.</note>".into() }
+        if sys.contains("You lead the work") { assert!(q.contains("lemma_1") || q.contains("helper") || q.contains("lemma_wrong")); return "<order name=\"lemma_1\" do=\"split\">one identity</order><note>Almost done.</note>".into() }
         if sys.contains("You solve mathematics") {
             let sorry = |s: &str| format!("<lean>\n{s} := by sorry\n\n");
             let end = "  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n";
@@ -183,7 +187,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     p.settled = true;
     let ais = Ai::all(&crate::engine::store::load("ai.json"));
     println!("problem {}, {} agents", p.id, ais.len());
-    let r = Run { ais, down: Default::default(), room: Arc::new(Room::new(p, out, || {})), stop: Stop::default(), mail: Mail::default() };
+    let r = Run { ais, down: Default::default(), room: Arc::new(Room::new(p, out, || {})), stop: Stop::default(), mail: Mail::default(), next: Default::default() };
     let t = std::time::Instant::now();
     r.go();
     let p = r.get();
@@ -208,7 +212,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
         println!("#{n} chat: {:?}", a.as_ref().map(|a| (a.geometry, a.text.clone())));
         room.edit(|p| { p.settled = true; p.until = usize::from(kind == 0) });
         let t = std::time::Instant::now();
-        let r = Run { ais: ai, down: Default::default(), room, stop: Stop::default(), mail: Mail::default() };
+        let r = Run { ais: ai, down: Default::default(), room, stop: Stop::default(), mail: Mail::default(), next: Default::default() };
         r.go();
         let p = r.get();
         println!("#{n} {:?}, step {}, error {:?}, token {}\n{}", t.elapsed(), p.stage, p.error, p.spent.say(), p.log.iter().map(|l| format!("  [{} · {}] {}\n", l.who, l.kind, cut(&l.text.replace('\n', " / "), 900))).collect::<String>());
@@ -234,7 +238,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let g = geo::read(&format!("<geo>{state}</geo><where>\ninside a1 a b c\ninside b1 a b c\ninside c1 a b c\nangle b a1 c + c b1 a + a c1 b = 480\ndiffer a1 b1 b1 c1\ndiffer b1 c1 c1 a1\ndiffer c1 a1 a1 b1\n</where>"), &stop).unwrap().remove(0);
     let ai = Ai::all(&crate::obj! {});
     let room = Arc::new(Room::new(Project::new(input.into(), 3), channel().0, || {}));
-    let r = Run { ais: ai, down: Default::default(), room, stop: stop.clone(), mail: Mail::default() };
+    let r = Run { ais: ai, down: Default::default(), room, stop: stop.clone(), mail: Mail::default(), next: Default::default() };
     let t = std::time::Instant::now();
     let q = r.press(r.deep(), "Planner", prompts::STEPS, &prompts::steps(input, &g.state, &g.place.join("\n"), &geo::words()), "medium", 3, &|s| geo::plan(s, &g, &stop));
     println!("{:?} token {}", t.elapsed(), r.get().spent.say());
@@ -247,7 +251,7 @@ fn stuck(ais: Vec<Arc<Ai>>, n: usize) -> Run {
     let state = "a b c = triangle a b c ? cong a b a c";
     p.geo = vec![crate::engine::project::Part { state: state.into(), goal: "AB = AC".into(), ..Default::default() }];
     (p.id, p.settled, p.geometry, p.stage) = (format!("fa{:x}{n}", std::process::id()), true, Some(true), 1);
-    let r = Run { ais, down: Default::default(), room: Arc::new(Room::new(p, channel().0, || {})), stop: Stop::default(), mail: Mail::default() };
+    let r = Run { ais, down: Default::default(), room: Arc::new(Room::new(p, channel().0, || {})), stop: Stop::default(), mail: Mail::default(), next: Default::default() };
     r.prove().unwrap();
     let p = r.get();
     assert!(p.geo.is_empty() && p.geometry == Some(false) && p.stage == 0 && p.log.iter().any(|l| l.text.starts_with("NO_PROOF|")), "{:?}", p.log);
@@ -267,7 +271,7 @@ fn stuck(ais: Vec<Arc<Ai>>, n: usize) -> Run {
     let mut p = Project::new("chain".into(), 3);
     (p.id, p.pasted, p.code) = (format!("fc{:x}", std::process::id()), true, code.trim().into());
     p.goal = code.split_whitespace().nth(1).unwrap().into();
-    let r = Run { ais: vec![], down: Default::default(), room: Arc::new(Room::new(p, channel().0, || {})), stop: Stop::default(), mail: Mail::default() };
+    let r = Run { ais: vec![], down: Default::default(), room: Arc::new(Room::new(p, channel().0, || {})), stop: Stop::default(), mail: Mail::default(), next: Default::default() };
     let t = std::time::Instant::now();
     r.auto(true).unwrap();
     let p = r.get();

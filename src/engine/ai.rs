@@ -27,13 +27,26 @@ const DRAFT: usize = 40_000;
 thread_local! { static NOTES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
 pub fn draft() -> String { let s = NOTES.take(); let n = s.chars().count(); s.chars().skip(n.saturating_sub(DRAFT)).collect::<String>().trim().into() }
 fn jot(v: &V) { let d = v.at("event.delta"); let s = match d.s("type") { "text_delta" => d.s("text"), "thinking_delta" => d.s("thinking"), _ => return }; NOTES.with_borrow_mut(|n| n.push_str(s)) }
-thread_local! { static USED: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) }; }
-fn usage(u: &V) -> u64 { ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().map(|k| u.n(k).unwrap_or(0.0).max(0.0) as u64).sum() }
+thread_local! { static USED: std::cell::Cell<(Used, Used)> = const { std::cell::Cell::new((Used::NONE, Used::NONE)) }; }
+#[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Used { pub fresh: u64, pub wrote: u64, pub cached: u64, pub out: u64 }
+impl Used {
+    const NONE: Used = Used { fresh: 0, wrote: 0, cached: 0, out: 0 };
+    pub fn all(&self) -> u64 { self.fresh + self.wrote + self.cached + self.out }
+    pub fn plus(self, b: Used) -> Used { Used { fresh: self.fresh + b.fresh, wrote: self.wrote + b.wrote, cached: self.cached + b.cached, out: self.out + b.out } }
+    pub fn say(&self) -> String { if self.all() == 0 { "0 tokens".into() } else { format!("{} tokens ({} input, {} cache write, {} cache read, {} output)", self.all(), self.fresh, self.wrote, self.cached, self.out) } }
+    pub fn dump(&self) -> V { crate::obj! { "input" => self.fresh as f64, "cache_write" => self.wrote as f64, "cache_read" => self.cached as f64, "output" => self.out as f64 } }
+    pub fn load(v: &V) -> Used { let n = |k: &str| v.n(k).unwrap_or(0.0).max(0.0) as u64; Used { fresh: n("input"), wrote: n("cache_write"), cached: n("cache_read"), out: n("output") } }
+}
+fn usage(u: &V) -> Used {
+    let n = |k: &str| u.n(k).unwrap_or(0.0).max(0.0) as u64;
+    let part = n("cached_input_tokens").min(n("input_tokens"));
+    Used { fresh: n("input_tokens") - part, wrote: n("cache_creation_input_tokens"), cached: n("cache_read_input_tokens") + part, out: n("output_tokens") }
+}
 fn meter(v: &V) {
     let (all, now) = USED.get();
     match v.at("event.type").str() {
-        "message_start" => USED.set((all + now, usage(v.at("event.message.usage")))),
-        "message_delta" => { let u = v.at("event.usage"); USED.set((all + if u.has("input_tokens") { usage(u) } else { now + usage(u) }, 0)) }
+        "message_start" => USED.set((all.plus(now), usage(v.at("event.message.usage")))),
+        "message_delta" => { let u = v.at("event.usage"); USED.set((all.plus(if u.has("input_tokens") { usage(u) } else { now.plus(usage(u)) }), Used::NONE)) }
         _ => {}
     }
 }
@@ -61,14 +74,15 @@ fn claude_tools(door: &str) -> Vec<String> {
     l
 }
 pub fn user(s: impl Into<String>) -> Turn { Turn { user: true, text: s.into() } }
-#[derive(Clone, Debug, Default, PartialEq)] pub struct Reply { pub text: String, pub model: String, pub tokens: u64, pub cost: Option<f64> }
-#[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Bill { pub tokens: u64, pub cost: f64, pub unpriced: u64 }
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Reply { pub text: String, pub model: String, pub used: Used, pub cost: Option<f64> }
+#[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Bill { pub tokens: u64, pub used: Used, pub cost: f64, pub unpriced: u64 }
 impl Bill {
-    pub fn add(&mut self, b: Bill) { self.tokens += b.tokens; self.cost += b.cost; self.unpriced += b.unpriced }
+    fn of(used: Used, cost: Option<f64>) -> Bill { let n = used.all(); Bill { tokens: n, used, cost: cost.unwrap_or(0.0), unpriced: if cost.is_some() { 0 } else { n } } }
+    pub fn add(&mut self, b: Bill) { self.tokens += b.tokens; self.used = self.used.plus(b.used); self.cost += b.cost; self.unpriced += b.unpriced }
     pub fn say(&self) -> String {
         if self.tokens == 0 { return "0 tokens".into() }
         let part = if self.unpriced > 0 && self.cost > 0.0 { format!(" · no price for {} of them", self.unpriced) } else { String::new() };
-        format!("{} tokens · {}{part}", self.tokens, if self.cost > 0.0 { format!("about ${:.4}", self.cost) } else { "price unknown".into() })
+        format!("{} · {}{part}", if self.used.all() == self.tokens { self.used.say() } else { format!("{} tokens", self.tokens) }, if self.cost > 0.0 { format!("about ${:.4}", self.cost) } else { "price unknown".into() })
     }
 }
 pub const TOOLS: [&str; 3] = ["claude", "codex", "hermes"];
@@ -168,7 +182,7 @@ impl Ai {
             USED.take();
             let r = self.through(system, turns, files, effort, door, stop, serve);
             let lost = USED.take();
-            let b = match &r { Ok(r) => Bill { tokens: r.tokens, cost: r.cost.unwrap_or(0.0), unpriced: if r.cost.is_some() { 0 } else { r.tokens } }, Err(_) => Bill { tokens: lost.0 + lost.1, cost: 0.0, unpriced: lost.0 + lost.1 } };
+            let b = match &r { Ok(r) => Bill::of(r.used, r.cost), Err(_) => Bill::of(lost.0.plus(lost.1), None) };
             self.bill.lock().unwrap_or_else(|e| e.into_inner()).add(b);
             r
         };
@@ -179,7 +193,7 @@ impl Ai {
             r = go();
         }
         let what = system.chars().take(60).collect::<String>();
-        super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {} tokens{} · {what}", self.title(), r.tokens, r.cost.map_or(String::new(), |c| format!(" · ${c:.4}"))), Err(e) => format!("{} · {e} · {what}", self.title()) });
+        super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {}{} · {what}", self.title(), r.used.say(), r.cost.map_or(String::new(), |c| format!(" · ${c:.4}"))), Err(e) => format!("{} · {e} · {what}", self.title()) });
         r
     }
     #[allow(clippy::too_many_arguments)]
@@ -199,8 +213,8 @@ impl Ai {
             let mut talk = proc::Talk::new(c).map_err(say)?;
             talk.say(&format!("{system}\n\n{}\n\n---\n\n{}", if door.is_empty() { "Answer with text only; do not run commands or edit files." } else if door == WEB { "Use only web search; do not run commands or edit files." } else { "Use only the tools of the server `lean`; do not run commands or edit files." }, flat()))?;
             talk.shut();
-            let (text, tokens, _) = hear(&talk, limit, stop, serve).map_err(say)?;
-            return Ok(Reply { text, model: self.title(), tokens, cost: None })
+            let (text, used, _) = hear(&talk, limit, stop, serve).map_err(say)?;
+            return Ok(Reply { text, model: self.title(), used, cost: None })
         }
         let who = format!("{effort}\0{door}\0{system}");
         let old = turns.len().checked_sub(1).filter(|n| *n > 0).and_then(|n| {
@@ -227,7 +241,7 @@ impl Ai {
         };
         let r = line.ask(self.tool == HERMES, &text, files, limit, stop, serve).map_err(say);
         if let Some(t) = tell { let _ = std::fs::remove_file(t); }
-        let (text, tokens, total) = r?;
+        let (text, used, total) = r?;
         let cost = total.map(|t| (t - std::mem::replace(&mut line.paid, t)).max(0.0));
         if files.is_empty() && door.is_empty() {
             line.seen = turns.iter().map(|t| t.text.trim().to_string()).chain([text.clone()]).collect();
@@ -235,7 +249,7 @@ impl Ai {
             l.push(line);
             if l.len() > LINES { l.remove(0); }
         }
-        Ok(Reply { text, model: self.title(), tokens, cost })
+        Ok(Reply { text, model: self.title(), used, cost })
     }
     fn codex(&self, c: &mut std::process::Command, effort: &str, door: &str) -> Result<(), String> {
         c.args(["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "approval_policy=\"never\"", "-c", if door == WEB { "web_search=\"live\"" } else { "web_search=\"disabled\"" }, "-c", &format!("model_reasoning_effort=\"{effort}\"")]);
@@ -265,7 +279,7 @@ impl Ai {
     }
 }
 impl Line {
-    fn ask(&mut self, soft: bool, text: &str, files: &[Media], limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, u64, Option<f64>), String> {
+    fn ask(&mut self, soft: bool, text: &str, files: &[Media], limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, Used, Option<f64>), String> {
         let msg = if soft {
             crate::obj! { "type" => "user", "files" => files.iter().map(|f| V::from(&f.path)).collect::<Vec<_>>(), "message" => crate::obj! { "role" => "user", "content" => if text.trim_start().starts_with('/') { format!("Message:\n{text}") } else { text.into() } } }
         } else { crate::obj! { "type" => "user", "message" => crate::obj! { "role" => "user", "content" => content(text, files) } } };
@@ -273,7 +287,7 @@ impl Line {
         hear(&self.talk, limit, stop, serve)
     }
 }
-fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, u64, Option<f64>), String> {
+fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, Used, Option<f64>), String> {
     let (start, mut text, mut why) = (std::time::Instant::now(), String::new(), String::new());
     NOTES.take();
     USED.take();
@@ -288,20 +302,19 @@ fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()
             Err(()) => { std::thread::sleep(Duration::from_millis(50)); return Err(if why.is_empty() { last(&talk.why.lock().unwrap_or_else(|e| e.into_inner())) } else { why }) }
         };
         let Some(v) = parse(&l) else { continue };
-        let count = |k: &[&str]| k.iter().map(|k| v.get("usage").n(k).unwrap_or(0.0).max(0.0) as u64).sum::<u64>();
         match v.s("type") {
             "result" => {
                 let whole = parts.whole(v.s("result"));
                 let t = whole.as_str();
                 if v.b("is_error") || t.is_empty() { return Err(if !t.is_empty() { t } else if v.s("subtype") == "success" { "no answer" } else { v.s("subtype") }.chars().take(300).collect()) }
-                return Ok((t.into(), count(&["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]), v.n("total_cost_usd")))
+                return Ok((t.into(), usage(v.get("usage")), v.n("total_cost_usd")))
             }
             "stream_event" => { jot(&v); meter(&v); parts.hear(&v) }
             "item.completed" if v.at("item.type").str() == "reasoning" => NOTES.with_borrow_mut(|n| { n.push_str(v.at("item.text").str()); n.push('\n') }),
             "item.completed" if v.at("item.type").str() == "agent_message" => text = v.at("item.text").str().trim().into(),
             "error" => why = v.s("message").chars().take(300).collect(),
             "turn.failed" => return Err(Some(v.at("error.message").str()).filter(|s| !s.is_empty()).unwrap_or(&why).chars().take(300).collect()),
-            "turn.completed" => return if text.is_empty() { Err("no answer".into()) } else { Ok((text, count(&["input_tokens", "output_tokens"]), None)) },
+            "turn.completed" => return if text.is_empty() { Err("no answer".into()) } else { Ok((text, usage(v.get("usage")), None)) },
             _ => {}
         }
     }
@@ -417,12 +430,13 @@ mod tests { use super::*;
         USED.take();
         let hear = |s: &str| meter(&parse(s).unwrap());
         hear(r#"{"event":{"type":"message_start","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":100,"output_tokens":1}}}}"#);
-        assert_eq!(USED.get(), (0, 103));
+        assert_eq!(USED.get().1, Used { fresh: 2, wrote: 0, cached: 100, out: 1 });
         hear(r#"{"event":{"type":"message_delta","usage":{"input_tokens":2,"cache_read_input_tokens":100,"output_tokens":40}}}"#);
-        assert_eq!(USED.get(), (142, 0));
+        assert_eq!(USED.get(), (Used { fresh: 2, wrote: 0, cached: 100, out: 40 }, Used::NONE));
         hear(r#"{"event":{"type":"message_start","message":{"usage":{"input_tokens":5}}}}"#);
         hear(r#"{"event":{"type":"message_delta","usage":{"output_tokens":7}}}"#);
-        assert_eq!(USED.take(), (154, 0));
+        assert_eq!(USED.take(), (Used { fresh: 7, wrote: 0, cached: 100, out: 47 }, Used::NONE));
+        assert_eq!(usage(&parse(r#"{"input_tokens":90,"cached_input_tokens":60,"output_tokens":5}"#).unwrap()), Used { fresh: 30, wrote: 0, cached: 60, out: 5 });
     }
     #[test] fn joins_an_answer_sent_in_parts() {
         let start = r#"{"event":{"type":"message_start"}}"#;
@@ -437,10 +451,11 @@ mod tests { use super::*;
     #[test] fn adds_up_what_a_problem_costs() {
         let mut b = Bill::default();
         assert_eq!(b.say(), "0 tokens");
-        b.add(Bill { tokens: 1200, cost: 0.03, unpriced: 0 });
-        assert_eq!(b.say(), "1200 tokens · about $0.0300");
-        b.add(Bill { tokens: 300, cost: 0.0, unpriced: 300 });
-        assert_eq!(b.say(), "1500 tokens · about $0.0300 · no price for 300 of them");
+        b.add(Bill::of(Used { fresh: 100, wrote: 200, cached: 800, out: 100 }, Some(0.03)));
+        assert_eq!(b.say(), "1200 tokens (100 input, 200 cache write, 800 cache read, 100 output) · about $0.0300");
+        b.add(Bill::of(Used { fresh: 300, ..Used::NONE }, None));
+        assert_eq!(b.say(), "1500 tokens (400 input, 200 cache write, 800 cache read, 100 output) · about $0.0300 · no price for 300 of them");
+        assert_eq!(Bill { tokens: 7, unpriced: 7, ..Bill::default() }.say(), "7 tokens · price unknown");
         let mut p = super::super::project::Project::default();
         p.spent = b;
         assert_eq!(super::super::project::Project::load(&p.dump()).spent, b);

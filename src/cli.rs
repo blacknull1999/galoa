@@ -54,8 +54,8 @@ SOLVING
 Steps, and who does them:
 1. state: one agent writes the statement in Lean. A condition it had to add, because the problem is false or unclear without it, is listed in `issues`: show it to the user. A Lean statement you `feed` together with a problem is compared with it by a second agent.
 2. solve: Lean's own automation first; otherwise one agent writes the whole solution and cuts it into small lemmas.
-3. lemmas: Lean proves what it can by itself, the agents share the rest.
-4. split: the lead agent (Claude Code when there is one) reads a report after every round and orders each open lemma to be proved alone with Lean at hand or cut into smaller ones, until nothing is left. All agents share the notes of the problem, which survive a restart.
+3. lemmas: Lean proves what it can by itself; the lead agent (Claude Code when there is one) proves the easy ones of the rest, in one session that remembers the whole problem.
+4. split: the lead hands over only what is hard, to be proved by another agent with Lean at hand or cut into smaller lemmas, and reads a report after every round, until nothing is left. All agents share the notes of the problem, which survive a restart.
 5. shorten: by program only, no AI.
 6. explain: a fresh Lean process and the kernel check everything again; the words come from step 2.
 Plane geometry (points, lines, circles) skips Lean: an agent translates the problem for a geometry prover, whose proof an independent checker verifies step by step; then `explain`. `show` part lean gives those steps. If the prover finds nothing, the problem goes through the steps above.
@@ -94,7 +94,7 @@ fn full(p: &Project) -> V {
     let mut v = state(p);
     let last = p.chat.last().filter(|l| l.who == "ai").map_or("", |l| &l.text);
     v.set("problem", &p.input).set("statement", &p.claim).set("reply", last).set("issues", p.issues.iter().chain(std::iter::once(&p.note.replace(crate::engine::flow::SURE, "Lean: ")).filter(|n| !n.is_empty())).map(V::from).collect::<Vec<_>>())
-        .set("open_lemmas", p.graph.open().iter().map(|&i| V::from(&p.graph.nodes[i].name)).collect::<Vec<_>>()).set("agents", &p.model).set("ai_tokens", p.spent.tokens as f64).set("ai_cost_usd", p.spent.cost).set("ai_tokens_without_price", p.spent.unpriced as f64)
+        .set("open_lemmas", p.graph.open().iter().map(|&i| V::from(&p.graph.nodes[i].name)).collect::<Vec<_>>()).set("agents", &p.model).set("ai_tokens", p.spent.tokens as f64).set("ai_tokens_by_kind", p.spent.used.dump()).set("ai_cost_usd", p.spent.cost).set("ai_tokens_without_price", p.spent.unpriced as f64)
         .set("proof_tokens", crate::obj! { "before" => p.before, "after" => p.after });
     let next = if engine::busy(&p.id) { "call `wait` again" } else if !p.settled { "answer with `chat`, or `resume` to solve it as it is" } else if p.stage < STAGES { "`resume` to continue" } else { "`show` part text or lean, or `export`" };
     v.set("next", next);

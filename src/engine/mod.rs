@@ -86,7 +86,7 @@ impl Hub {
         let (stop, mail) = (ai::Stop::default(), agent::Mail::default());
         { let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner()); if l.contains_key(&id) || room.gone() || elsewhere(&id) { return } beat(&id); l.insert(id.clone(), (stop.clone(), mail.clone())); }
         let live = self.live.clone();
-        let r = flow::Run { ais: ai::Ai::all(&v), down: Default::default(), room, stop, mail };
+        let r = flow::Run { ais: ai::Ai::all(&v), down: Default::default(), room, stop, mail, next: Default::default() };
         std::thread::spawn(move || {
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.go())).is_err() { r.edit(|p| { p.running = false; p.error = "CRASH".into() }) }
             live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);

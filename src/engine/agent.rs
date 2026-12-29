@@ -122,7 +122,7 @@ impl Job<'_> {
             let r = match self.ai.ask(&self.system, &s.turns(), self.effort, &self.stop) { Ok(r) => r, Err(e) if over(&e) && !full => { full = true; if let Err(e) = self.shrink(s) { return End::Failed(e) } continue } Err(e) => return End::Failed(e) };
             full = false;
             s.add("assistant", &r.text);
-            (self.note)("say", &format!("{}\u{1f}{}", r.tokens, r.text));
+            (self.note)("say", &format!("{}\u{1f}{}", r.used.all(), r.text));
             let mut out = String::new();
             let todo = moves(&r.text);
             if todo.is_empty() { out = prompts::NO_MOVE.into() }
@@ -180,7 +180,7 @@ impl Job<'_> {
             let r = match r { Ok(r) => r, Err(e) if over(&e) && !full => { full = true; if let Err(e) = self.shrink(s) { return End::Failed(e) } continue } Err(e) if super::ai::pause(&e, faults, &self.stop) => { faults += 1; continue } Err(e) => return End::Failed(e) };
             (full, faults) = (false, 0);
             s.add("assistant", &r.text);
-            (self.note)("say", &format!("{}\u{1f}{}", r.tokens, r.text));
+            (self.note)("say", &format!("{}\u{1f}{}", r.used.all(), r.text));
             let mut out = String::new();
             for m in written(&r.text) {
                 if left == 0 { break }
@@ -201,7 +201,7 @@ pub fn typed(ai: &Ai, system: &str, q: &str, effort: &str, stop: &Stop, good: &d
     let (mut t, mut spent, mut last) = (vec![super::ai::user(q)], 0, String::new());
     for _ in 0..3 {
         let r = ai.ask(system, &t, effort, stop)?;
-        spent += r.tokens;
+        spent += r.used.all();
         match super::ai::json(&r.text).ok_or("no JSON object found".to_string()).and_then(|v| good(&v).map(|_| v)) {
             Ok(v) => return Ok((v, spent)),
             Err(e) => { last = e.clone(); t.push(Turn { user: false, text: r.text }); t.push(super::ai::user(format!("Your answer was not usable: {e}. Reply with the full corrected JSON object only."))) }
