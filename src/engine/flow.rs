@@ -143,8 +143,9 @@ impl Run {
     pub fn edit<T>(&self, f: impl FnOnce(&mut Project) -> T) -> T { self.room.edit(f) }
     fn get(&self) -> Project { self.room.get() }
     fn note(&self, who: &str, kind: &str, text: &str) {
-        let (n, text) = text.split_once('\u{1f}').map_or((0, text), |(n, t)| (n.parse().unwrap_or(0), t));
-        let id = self.edit(|p| { p.spent += n; p.say(who, kind, text); p.id.clone() });
+        let text = text.split_once('\u{1f}').map_or(text, |(_, t)| t);
+        let bill = Ai::settle(&self.ais);
+        let id = self.edit(|p| { p.spent.add(bill); p.say(who, kind, text); p.id.clone() });
         super::log::add(&format!("{id} · {who}"), &format!("{kind} {text}"))
     }
     fn halt(&self) -> bool { self.stop.on() }
@@ -216,7 +217,9 @@ impl Run {
         })();
         lean::rest();
         let stopped = self.halt();
-        self.edit(|p| { p.running = false; if let Err(e) = r { if !stopped { p.error = e } } });
+        let bill = Ai::settle(&self.ais);
+        let (id, title, spent) = self.edit(|p| { p.spent.add(bill); p.running = false; if let Err(e) = r { if !stopped { p.error = e } } (p.id.clone(), p.title.clone(), p.spent) });
+        super::log::add(&format!("{id} · total"), &format!("{} · {title}", spent.say()));
     }
 
     fn sound(&self, base: &Raw, c: lean::Check, keep: &[&str]) -> Res<Raw> {

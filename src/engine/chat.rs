@@ -51,15 +51,20 @@ fn turns(p: &Project) -> Vec<Turn> {
     o
 }
 pub fn reply(ais: &[Arc<Ai>], room: &Room, stop: &Stop, aloud: bool) -> Result<Answer, String> {
+    let r = talk(ais, room, stop, aloud);
+    let b = Ai::settle(ais);
+    if b.tokens > 0 { let (id, spent) = room.edit(|p| { p.spent.add(b); (p.id.clone(), p.spent) }); super::log::add(&format!("{id} · total"), &spent.say()) }
+    r
+}
+fn talk(ais: &[Arc<Ai>], room: &Room, stop: &Stop, aloud: bool) -> Result<Answer, String> {
     let first = |go: &dyn Fn(&Ai) -> Result<Reply, String>| { let mut why = None; let k = super::ai::lead(ais); for a in ais.iter().skip(k).chain(ais.iter().take(k)) { match go(a) { Err(e) if !stop.on() => { why.get_or_insert(e); } r => return r } } Err(why.unwrap_or_else(|| "NO_KEY".into())) };
     let p = room.get();
     if !p.files.is_empty() {
         let r = first(&|ai| ai.read(&p.files, stop))?;
-        room.edit(|p| { p.files.clear(); p.spent += r.tokens; if let Some(l) = p.chat.iter_mut().rev().find(|l| l.who == "user") { l.text = format!("{}\n\n{}", l.text, r.text.trim()) } });
+        room.edit(|p| { p.files.clear(); if let Some(l) = p.chat.iter_mut().rev().find(|l| l.who == "user") { l.text = format!("{}\n\n{}", l.text, r.text.trim()) } });
     }
     let p = room.get();
-    let Reply { text, tokens, .. } = first(&|ai| ai.ask(&(prompts::chat(prompts::LANGS[p.lang.min(3)]) + if aloud { prompts::ALOUD } else { "" }), &turns(&p), "low", stop))?;
-    room.edit(|p| p.spent += tokens);
+    let Reply { text, .. } = first(&|ai| ai.ask(&(prompts::chat(prompts::LANGS[p.lang.min(3)]) + if aloud { prompts::ALOUD } else { "" }), &turns(&p), "low", stop))?;
     Ok(orders(&text))
 }
 impl Project {

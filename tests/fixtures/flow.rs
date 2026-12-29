@@ -169,7 +169,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     room.edit(|p| p.settle(&a.solve.unwrap()));
     let p = room.get();
     room.delete();
-    assert!(p.settled && p.input == "Prove x = x for all real x." && a.text == "Clear." && p.spent > 0);
+    assert!(p.settled && p.input == "Prove x = x for all real x." && a.text == "Clear." && p.spent.tokens > 0);
 }
 #[test] #[ignore] fn real_problem() {
     let (out, _rx) = channel();
@@ -205,7 +205,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
         let r = Run { ais: ai, down: Default::default(), room, stop: Stop::default(), mail: Mail::default() };
         r.go();
         let p = r.get();
-        println!("#{n} {:?}, step {}, error {:?}, token {}\n{}", t.elapsed(), p.stage, p.error, p.spent, p.log.iter().map(|l| format!("  [{} · {}] {}\n", l.who, l.kind, cut(&l.text.replace('\n', " / "), 900))).collect::<String>());
+        println!("#{n} {:?}, step {}, error {:?}, token {}\n{}", t.elapsed(), p.stage, p.error, p.spent.say(), p.log.iter().map(|l| format!("  [{} · {}] {}\n", l.who, l.kind, cut(&l.text.replace('\n', " / "), 900))).collect::<String>());
         println!("{}\n{:?}\n{:?}\n{:?}\n", p.geo.iter().map(|g| format!("{} ⊢ {} [{} steps]\n", g.state, g.goal, g.rows.len())).collect::<String>(), p.text.subtitle, p.text.cards, p.text.proof);
         p.delete();
         assert!(a.unwrap().geometry == Some(kind > 0) && p.error.is_empty() && p.geo.len() >= kind.min(1) && (kind == 0 || p.solved()), "#{n}");
@@ -231,7 +231,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let r = Run { ais: ai, down: Default::default(), room, stop: stop.clone(), mail: Mail::default() };
     let t = std::time::Instant::now();
     let q = r.press(r.deep(), "Planner", prompts::STEPS, &prompts::steps(input, &g.state, &g.place.join("\n"), &geo::words()), "medium", 3, &|s| geo::plan(s, &g, &stop));
-    println!("{:?} token {}", t.elapsed(), r.get().spent);
+    println!("{:?} token {}", t.elapsed(), r.get().spent.say());
     for l in &r.get().log { println!("[{} · {}] {}\n", l.who, l.kind, l.text) }
     r.get().delete();
     println!("KẾT QUẢ {:?}", q.map(|q| q.map(|q| (q.checked, q.extra))));
