@@ -31,7 +31,7 @@ const LIST: &[(&str, &str, &[Arg])] = &[
     ("voices", "Languages of voice input and voices of live chat.", &[]),
     ("voice_input", "Choose the language of voice input in the app window; its model (about 35 MB) downloads now. `no` turns it off.", &[("language", S, true, "language tag from `voices`, such as vi or en, or no")]),
     ("live_chat", "Turn spoken conversation in the app window on or off; turning it on downloads the voice (about 225 MB). Vietnamese speech only.", &[("on", B, true, "true or false"), ("voice", S, false, "voice name from `voices`")]),
-    ("config", "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", &[("language", S, false, "en, zh, ru or vi"), ("dark", B, false, "dark appearance")]),
+    ("config", "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", &[("language", S, false, "en, zh, ru or vi"), ("dark", B, false, "dark appearance"), ("online", B, false, "let the AI search the internet for a known solution before it plans; off by default")]),
     ("log", "The last lines of the app's log.", &[("lines", N, false, "how many, default 50")]),
 ];
 const ONLY: &str = "  agent_key <agent>          store an API key; it is read from standard input, empty removes it\n  mcp                        MCP server on standard input and output\n  serve [--port 8710]        HTTP API and MCP on this computer only\n";
@@ -272,7 +272,8 @@ impl Desk {
                 if a.has("language") { v.set("lang", lang::CODES[tongue(a.s("language"))?]); }
                 if a.has("dark") { v.set("dark", a.b("dark")); }
                 if a.has("language") || a.has("dark") { self.send(Cmd::Save(v.clone()))? }
-                crate::obj! { "language" => if v.s("lang").is_empty() { lang::CODES[lang::now()] } else { v.s("lang") }, "dark" => v.get("dark").clone() }
+                if a.has("online") { self.send(Cmd::Online(a.b("online")))? }
+                crate::obj! { "online" => ai::online(), "language" => if v.s("lang").is_empty() { lang::CODES[lang::now()] } else { v.s("lang") }, "dark" => v.get("dark").clone() }
             }
             "log" => { let l = log::past(); let n = match a.i("lines") { n if n > 0 => n as usize, _ => 50 }; crate::obj! { "text" => l[l.len().saturating_sub(n)..].iter().map(|r| format!("{} {} {}", r.clock(), r.who, r.text)).collect::<Vec<_>>().join("\n") } }
             _ => return Err(format!("no such command: {name}")),

@@ -74,8 +74,12 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
 #[test] fn looks_things_up_before_planning() {
     assert_eq!(few(vec!["theorem A".into(), "theorem B".into()]), ["theorem A", "theorem B"]);
     assert!(few((0..999).map(|i| format!("{i} {}", "a".repeat(300))).collect()).iter().map(String::len).sum::<usize>() <= FACTS);
-    let ask = |f: &str| prompts::outline("P", "theorem goal : True := by sorry", f, "goal", None, "");
+    let ask = |f: &str| prompts::outline("P", "theorem goal : True := by sorry", f, if f.is_empty() { "" } else { "- `A` leaves: `x`" }, if f.is_empty() { "" } else { "solved by A" }, "goal", None, "");
     assert!(ask("theorem A").contains("<mathlib>\ntheorem A\n</mathlib>") && !ask("").contains("<mathlib>"));
+    assert!(ask("theorem A").contains("applied Mathlib theorems to `goal`") && !ask("").contains("<splits>"));
+    assert!(ask("theorem A").contains("<web>\nsolved by A\n</web>") && !ask("").contains("<web>"));
+    assert_eq!(cited("theorem A.b (x : N) : p [F]\nlemma c : q [F]\ndef d : r [F]\ntheorem Lean.x : p [F]"), ["A.b", "c"]);
+    assert_eq!(starts("no chain after 9 moves\n- `apply A` leaves: `x`\nother"), "- `apply A` leaves: `x`");
 }
 #[test] fn notices_a_stall() {
     let mut s = Stall::default();
@@ -251,4 +255,20 @@ fn stuck(ais: Vec<Arc<Ai>>, n: usize) -> Run {
     let p = r.get();
     p.delete();
     assert!(p.stage == 1 && p.error.is_empty() && p.claim.contains("theorem goal"), "{} {}", p.error, p.claim);
+}
+#[test] #[ignore] fn real_chain() {
+    let code = std::env::var("CHAIN").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or("theorem goal {X Y : Type*} [TopologicalSpace X] [TopologicalSpace Y] (f : X → Y) (s t u : Set X) (hs : IsClosed s) (ht : IsClosed t) (hu : IsClosed u) (h1 : ContinuousOn f s) (h2 : ContinuousOn f t) (h3 : ContinuousOn f u) : ContinuousOn f (s ∪ t ∪ u) := by sorry".into());
+    let mut p = Project::new("chain".into(), 3);
+    (p.id, p.pasted, p.code) = (format!("fc{:x}", std::process::id()), true, code.trim().into());
+    p.goal = code.split_whitespace().nth(1).unwrap().into();
+    let r = Run { ais: vec![], down: Default::default(), room: Arc::new(Room::new(p, channel().0, || {})), stop: Stop::default(), mail: Mail::default() };
+    let t = std::time::Instant::now();
+    r.auto(true).unwrap();
+    let p = r.get();
+    println!("{:?}\n{}", t.elapsed(), p.code);
+    for l in &p.log { println!("[{} · {}] {}", l.who, l.kind, cut(&l.text, 400)) }
+    let left = r.holes().unwrap();
+    for n in &left { println!("## {n}\n{}", std::fs::read_to_string(r.cuts(n)).unwrap_or_default()) }
+    p.delete();
+    assert!(std::env::var("CHAIN").is_ok() || left.is_empty(), "{left:?}");
 }

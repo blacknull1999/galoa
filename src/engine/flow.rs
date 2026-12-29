@@ -16,6 +16,7 @@ impl Slot {
 }
 pub const SURE: &str = "LEAN|";
 const FACTS: usize = 4_000;
+const CHAIN: usize = 5_000;
 fn denial(code: &str, name: &str, body: &str) -> String { format!("{}\n\ntheorem goal_is_false : ¬ (type_of% @{name}) := by\n{}\n", code.trim_end(), body.lines().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n")) }
 fn denied(r: &Raw) -> Res<()> {
     let d = r.find("goal_is_false").ok_or("the theorem goal_is_false is missing")?;
@@ -36,6 +37,10 @@ fn few(found: Vec<String>) -> Vec<String> {
     let mut size = 0;
     found.iter().map(|x| cut(x, 240)).take_while(|x| { size += x.len(); size <= FACTS }).collect()
 }
+fn cited(facts: &str) -> Vec<String> {
+    facts.lines().filter_map(|l| l.strip_prefix("theorem ").or(l.strip_prefix("lemma "))?.split_whitespace().next()).filter(|n| lean::guard(n).is_ok()).map(String::from).collect()
+}
+fn starts(error: &str) -> String { error.lines().filter(|l| l.starts_with("- `")).map(|l| cut(l, 300)).collect::<Vec<_>>().join("\n") }
 fn open(r: &Raw) -> Vec<String> { Graph::new(r, "", "goal").nodes.into_iter().filter(|n| n.state == State::Open).map(|n| n.name).collect() }
 struct Head { pre: String, says: String, end: usize }
 fn head(decl: &str) -> Option<Head> {
@@ -131,6 +136,7 @@ fn tactics(says: &str) -> Vec<String> {
     o
 }
 enum Plan { Cut(String, String), False(String) }
+#[derive(Clone, Copy, PartialEq)] enum Pass { Quick, Search, Chain }
 
 fn need(lean: bool) -> Res<()> { if lean { Ok(()) } else { Err("NO_LEAN".into()) } }
 impl Run {
@@ -335,10 +341,31 @@ impl Run {
         if !self.holes()?.contains(&goal) { return Ok(()) }
         self.auto(false)?;
         if self.halt() || !self.get().note.is_empty() || !self.holes()?.contains(&goal) { return Ok(()) }
+        self.survey(&goal)?;
         for who in self.team().into_iter().take(2) { if let Some(x) = self.plan(who, &goal, "", 6)? { return self.apply(vec![(goal, x)]) } }
         Ok(())
     }
-    fn facts(&self, problem: &str, name: &str, decl: &str) -> String {
+    fn report(&self) -> std::path::PathBuf { self.get().dir().join("report.web") }
+    fn survey(&self, goal: &str) -> Res<()> {
+        if !ai::online() || self.report().is_file() { return Ok(()) }
+        let Some(first) = self.team().into_iter().chain(0..self.ais.len()).find(|&i| self.ais[i].looks()) else { self.note("Scout", "", "NO_WEB"); return Ok(()) };
+        let (p, ai) = (self.get(), &self.ais[first]);
+        let claim = Slot::new(&p.code, &self.raw(&p.code)?, goal)?.decl;
+        match ai.look(prompts::SCOUT, &prompts::scout(&p.input, &claim, prompts::LANGS[p.lang.min(3)]), &self.stop) {
+            Ok(r) => {
+                let said = one(&r.text, "report");
+                let said = cut(if said.is_empty() { &r.text } else { said }, 9_000);
+                if ai::online() { let _ = std::fs::write(self.report(), &said); self.note(&format!("Scout · {}", ai.title()), "say", &format!("{}\u{1f}{said}", r.tokens)) }
+                Ok(())
+            }
+            Err(e) if e == "STOPPED" => Err(e),
+            Err(e) => { self.note(&format!("Scout · {}", ai.title()), "", &e); Ok(()) }
+        }
+    }
+    fn cuts(&self, name: &str) -> std::path::PathBuf { self.get().dir().join(format!("{}.cuts", tag(name))) }
+    fn facts(&self, name: &str, decl: &str) -> String {
+        let p = self.get();
+        let problem = if name == p.goal && !p.pasted { &*p.input } else { "" };
         let at = self.get().dir().join(format!("{}.facts", hash::sha256(format!("{name}\0{decl}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()));
         if let Ok(s) = std::fs::read_to_string(&at) { return s }
         let got = few(mathlib::related(problem, &lean::plain(&head(decl).map_or(String::new(), |h| h.says))));
@@ -367,9 +394,11 @@ impl Run {
             Ok(Plan::Cut(b, s.into()))
         };
         let (problem, file) = (if top && !p.pasted { &*p.input } else { "" }, brief(&p.code, &base, name));
-        let facts = self.facts(problem, name, &slot.decl);
+        let facts = self.facts(name, &slot.decl);
+        let cuts = std::fs::read_to_string(self.cuts(name)).unwrap_or_default();
+        let web = if top && ai::online() { std::fs::read_to_string(self.report()).unwrap_or_default() } else { String::new() };
         if self.halt() { return Err("STOPPED".into()) }
-        let ask = prompts::outline(problem, &file, &facts, name, top.then(|| prompts::LANGS[p.lang.min(3)]), more);
+        let ask = prompts::outline(problem, &file, &facts, &cuts, &web, name, top.then(|| prompts::LANGS[p.lang.min(3)]), more);
         self.press(who, &format!("{} · {}", if top { "Planner" } else { "Splitter" }, short(name)), prompts::PLAN, &ask, if top { "high" } else { "medium" }, tries, &good)
     }
     fn apply(&self, l: Vec<(String, Plan)>) -> Res<()> {
@@ -433,26 +462,29 @@ impl Run {
         Ok(o)
     }
     fn auto(&self, deep: bool) -> Res<()> {
-        for last in [false, true] {
-            if last && !deep || self.halt() { break }
+        for pass in [Pass::Quick, Pass::Search, Pass::Chain] {
+            if self.halt() { break }
+            if pass == Pass::Search && !deep { continue }
+            let last = pass == Pass::Search;
             let code = self.get().code;
             let r = self.raw(&code)?;
             let l: Vec<&str> = code.lines().collect();
-            let todo: Vec<(String, Vec<String>)> = open(&r).into_iter().filter(|n| self.left(n).is_none()).filter_map(|n| { let d = r.find(&n)?; let h = head(&l.get(d.from.max(1) - 1..d.to)?.join("\n"))?; Some((n, if last { vec!["exact?".into()] } else { tactics(&h.says) })) }).collect();
+            let todo: Vec<(String, Vec<String>)> = open(&r).into_iter().filter(|n| self.left(n).is_none()).filter_map(|n| { let d = r.find(&n)?; let decl = l.get(d.from.max(1) - 1..d.to)?.join("\n"); let h = head(&decl)?; Some((n.clone(), match pass { Pass::Quick => tactics(&h.says), Pass::Search => vec!["exact?".into()], Pass::Chain => vec![format!("galoa_chain {CHAIN} [{}]", cited(&self.facts(&n, &decl)).join(", "))] })) }).collect();
             if todo.is_empty() { break }
-            let (next, got) = (Mutex::new(todo.chunks(if last { 4 } else { 5 })), Mutex::new(vec![]));
+            let (next, got) = (Mutex::new(todo.chunks(match pass { Pass::Quick => 5, Pass::Search => 4, Pass::Chain => 1 })), Mutex::new(vec![]));
             std::thread::scope(|s| for side in [true, false].into_iter().take(if last { 1 } else { 2 }) { let (next, got, code, r) = (&next, &got, &code, &r); s.spawn(move || while let Some(g) = { let x = next.lock().unwrap_or_else(|e| e.into_inner()).next(); x } {
-                match self.probe(code, r, g, if last { 200_000 } else { 20_000 }, side) { Ok(o) => got.lock().unwrap_or_else(|e| e.into_inner()).extend(g.iter().map(|x| x.0.clone()).zip(o)), Err(e) => { if self.halt() { return } self.note("Lean", "lean", &e) } }
+                match self.probe(code, r, g, match pass { Pass::Quick => 20_000, Pass::Search => 200_000, Pass::Chain => 0 }, side) { Ok(o) => got.lock().unwrap_or_else(|e| e.into_inner()).extend(g.iter().map(|x| x.0.clone()).zip(o)), Err(e) => { if self.halt() { return } self.note("Lean", "lean", &e) } }
             }); });
             let mut put = vec![];
             for (n, o) in got.into_inner().unwrap_or_default() {
                 let slot = Slot::new(&code, &r, &n)?;
+                if pass == Pass::Chain { if let Some(Err(e)) = o.first() { let _ = std::fs::write(self.cuts(&n), starts(e)); } }
                 if let Some(e) = o.iter().filter_map(|x| x.as_ref().err()).find(|e| e.contains("counter-example")) { self.refute(&n, e, true) }
                 else if let Some(b) = o.iter().filter_map(|x| x.as_ref().ok()).find(|t| *t != "plausible").and_then(|t| fit(&slot.decl, t)) { put.push((n, b)) }
             }
             let (n, all) = (put.len(), todo.len());
             let bad = self.fill(put)?;
-            self.note("Lean", "tidy", &format!("{} / {all}", n - bad.len()));
+            self.note("Lean", "tidy", &format!("{} / {all}{}", n - bad.len(), if pass == Pass::Chain { " (Mathlib)" } else { "" }));
         }
         lean::rest();
         Ok(())

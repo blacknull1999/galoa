@@ -14,7 +14,7 @@ pub const TOP: f32 = 48.0;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Act {
     Web, Link,
-    Nothing, Grip, Small, Big, Quit, Gear, Back, Dark, Open(&'static str), Lang(usize), Update, Ask, Uninstall, Cancel, Send,
+    Nothing, Grip, Small, Big, Quit, Gear, Back, Dark, Online, Open(&'static str), Lang(usize), Update, Ask, Uninstall, Cancel, Send,
     Type(Field), Agent(usize), Tool(usize), More, Less, Voice(usize), Live, Who(usize), Call, HangUp, Repair, Slim, Model(usize), Attach, Unpin(usize), Mic, Lean, New, Pick(String), Tab(usize), Reply(String), Go(String), Halt(String), Step(String, usize), Menu(String), Task(usize), Delete, View(bool), Export, Wide, Shut, Text, Copy, Clear,
     Decl(usize), Jump(usize), Hyp(String), Pan, Shade(usize), Dead, Show(Show),
 }
@@ -31,7 +31,7 @@ pub struct App {
     slim: bool, links: [Link; 3], models: Vec<Vec<String>>, pins: Vec<String>, pub said: String, pub saving: bool,
     voice: Option<usize>, pull: Option<u32>, on_air: bool, before: String, wrote: String,
     talk: bool, fill: Option<u32>, reader: usize, pub live: Option<State>,
-    web: bool, link: String,
+    web: bool, online: bool, link: String,
     sheets: HashMap<(String, bool), Vec<u8>>,
     pub view: Option<Sheet>,
     asked: Option<(String, usize)>,
@@ -49,7 +49,7 @@ impl App {
         let (big, slim) = (cfg.b("big"), cfg.b("slim"));
         let order = cfg.get("order").list().iter().map(|x| x.str().to_string()).collect();
         App { s: 0.0, edit: Edit::new(), place: None, mouse: (-1.0, -1.0), quit: false, fonts: Fonts::default(), moves: Moves::default(), zones: vec![], w: W, h: H, big, last: None, focus: None, dark, settings: false, sure: None, fresh: false, open: None, roll: 0.0, tx, rx, cfg,
-            field: Field::Problem, draft: String::new(), agents: vec![Pick::default()], who: usize::MAX, rows: vec![], have: true, loading: None, fault: String::new(), slim, links: [Link::Ready; 3], models: vec![], pins: vec![], said: String::new(), saving: false, voice: None, pull: None, on_air: false, before: String::new(), wrote: String::new(), talk: false, fill: None, reader: 0, live: None, web: false, link: String::new(), sheets: HashMap::new(), view: None, asked: None, list: vec![], sel: None, fresh_one: false, gone: vec![], task: None, from: R::default(), ended: HashMap::new(), order, halves: HashMap::new(), tab: 0, pick: None, shade: 0, dead: false, show: Show::Near, at: None, areas: vec![], up: HashMap::new(), long: HashMap::new(), marks: vec![], laid: HashMap::new(), plans: HashMap::new() }
+            field: Field::Problem, draft: String::new(), agents: vec![Pick::default()], who: usize::MAX, rows: vec![], have: true, loading: None, fault: String::new(), slim, links: [Link::Ready; 3], models: vec![], pins: vec![], said: String::new(), saving: false, voice: None, pull: None, on_air: false, before: String::new(), wrote: String::new(), talk: false, fill: None, reader: 0, live: None, web: false, online: false, link: String::new(), sheets: HashMap::new(), view: None, asked: None, list: vec![], sel: None, fresh_one: false, gone: vec![], task: None, from: R::default(), ended: HashMap::new(), order, halves: HashMap::new(), tab: 0, pick: None, shade: 0, dead: false, show: Show::Near, at: None, areas: vec![], up: HashMap::new(), long: HashMap::new(), marks: vec![], laid: HashMap::new(), plans: HashMap::new() }
     }
     pub fn size(&mut self, s: f32, room: (f32, f32)) -> (f32, f32) {
         if self.s != s { self.s = s; self.edit.font(s) }
@@ -281,7 +281,7 @@ impl App {
         let more = if who < n { 4 + fix.is_some() as usize + (n > 1) as usize } else { 0 };
         let rows = n + more + (n < MOST) as usize;
         let more_voice = self.talk as usize;
-        let long = 16.0 + 50.0 * (rows + more_voice) as f32 + 14.0 + 164.0 + 114.0 + 64.0 + if self.web { 50.0 } else { 0.0 } + if self.fresh { 64.0 } else { 0.0 } + 64.0 + if self.fault.is_empty() { 0.0 } else { 70.0 };
+        let long = 16.0 + 50.0 * (rows + more_voice) as f32 + 14.0 + 164.0 + 114.0 + 64.0 + 64.0 + if self.web { 50.0 } else { 0.0 } + if self.fresh { 64.0 } else { 0.0 } + 64.0 + if self.fault.is_empty() { 0.0 } else { 70.0 };
         let up = self.roll(view, "options", long);
         let old = u.c.clip(view);
         let top = TOP + 16.0 - up;
@@ -341,7 +341,10 @@ impl App {
         u.rule(row(k));
         let tongue = row(k + 1);
         u.choice(tongue, t(lang::LANGUAGE), lang::NAMES[lang::now()], Act::Open("lang"));
-        let mut y = tongue.b + 14.0;
+        let q = rc(x, tongue.b + 14.0, w, 50.0);
+        u.card(q);
+        u.toggle(q, t(lang::ONLINE), "online", self.online, Act::Online);
+        let mut y = q.b + 14.0;
         let q = rc(x, y, w, 50.0);
         u.card(R { b: q.b + if self.web { 50.0 } else { 0.0 }, ..q });
         u.toggle(q, t(lang::WEB), "web", self.web, Act::Web);
@@ -432,6 +435,7 @@ impl App {
             Act::Mic if self.live.is_some() => self.send(Cmd::Hush),
             Act::Mic if self.voice.is_none() => { self.act(Act::Gear); self.act(Act::Open("voice")) }
             Act::Mic => { self.said.clear(); if self.on_air || self.pull.is_some() { self.hush() } else { self.before = self.edit.text(); self.wrote = self.before.clone(); self.send(Cmd::Mic(true)) } }
+            Act::Online => { self.online ^= true; self.send(Cmd::Online(self.online)) }
             Act::Web => { self.fault.clear(); self.web ^= true; self.link.clear(); self.send(Cmd::Web(self.web)) }
             Act::Link => os::copy(&self.link),
             Act::Lean => { self.fault.clear(); let on = self.loading.is_none(); self.loading = on.then_some(0); self.send(Cmd::Lean(on)) }
@@ -544,6 +548,7 @@ impl App {
             Event::Saved => self.saving = false,
             Event::Quit => self.quit = true,
             Event::Failed(e) => self.fault = e,
+            Event::Online(on) => self.online = on,
             Event::Ai(l) => { if !l.is_empty() { self.agents = l } self.fault.clear() }
             Event::Models(l) => self.models = l,
             Event::Log(l) => { self.rows.extend(l); let n = self.rows.len().saturating_sub(log::KEEP); self.rows.drain(..n); }
