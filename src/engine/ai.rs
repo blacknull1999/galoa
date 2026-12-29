@@ -173,7 +173,8 @@ impl Ai {
     pub fn title(&self) -> String { if self.model.is_empty() || self.tool == HERMES && !self.mine && brain() == CODEX { TOOL_NAMES[self.tool].into() } else { self.model.clone() } }
     pub fn looks(&self) -> bool { self.tool != HERMES }
     pub fn look(&self, system: &str, q: &str, stop: &Stop) -> Result<Reply, String> { if !self.looks() { return Err("NO_WEB".into()) } self.send(system, &[user(q)], &[], "medium", WEB, stop, &mut || ()) }
-    pub fn settle(l: &[Arc<Ai>]) -> Bill { let mut b = Bill::default(); for a in l { b.add(std::mem::take(&mut *a.bill.lock().unwrap_or_else(|e| e.into_inner()))) } b }
+    pub fn settled(&self) -> Bill { std::mem::take(&mut *self.bill.lock().unwrap_or_else(|e| e.into_inner())) }
+    pub fn settle(l: &[Arc<Ai>]) -> Bill { let mut b = Bill::default(); for a in l { b.add(a.settled()) } b }
     pub fn hands(&self) -> bool { self.tool != HERMES }
     pub fn ask(&self, system: &str, turns: &[Turn], effort: &str, stop: &Stop) -> Result<Reply, String> { self.send(system, turns, &[], effort, "", stop, &mut || ()) }
     pub fn work(&self, system: &str, turns: &[Turn], effort: &str, door: &str, stop: &Stop, serve: &mut dyn FnMut()) -> Result<Reply, String> { self.send(system, turns, &[], effort, door, stop, serve) }

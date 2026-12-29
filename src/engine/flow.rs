@@ -8,7 +8,6 @@ const TURNS: usize = 3;
 const PACK: usize = 32;
 const BEATS: usize = 200_000;
 const QUICK: usize = 60_000;
-const LONG: usize = 60;
 const TELLS: usize = 4;
 const OWN: &str = "own";
 fn route(g: &Graph) -> String {
@@ -19,9 +18,9 @@ fn route(g: &Graph) -> String {
 fn unsaid(new: &str, by: &str, old: &str) -> String { new.trim().split(by).filter(|b| !b.trim().is_empty() && !old.contains(b.trim())).collect::<Vec<_>>().join(by) }
 fn born(block: &str, name: &str) -> Vec<String> { let code = lean::plain(block); let mut w = code.split_whitespace().peekable(); let mut o = vec![]; while let Some(x) = w.next() { if matches!(x, "theorem" | "lemma") { if let Some(n) = w.peek() { let n = n.trim_end_matches(':').to_string(); if n != short(name) && !o.contains(&n) { o.push(n) } } } } o }
 fn led(s: &str, todo: &[String]) -> Vec<(String, bool, String)> { tags(s, "order").into_iter().filter_map(|(a, b)| { let n = attr(a, "name"); let by = match attr(a, "do") { "prove" => true, "split" => false, _ => return None }; todo.iter().find(|t| *t == n).map(|t| (t.clone(), by, b.trim().into())) }).collect() }
-struct Slot { before: String, decl: String, after: String }
+pub(super) struct Slot { before: String, pub(super) decl: String, after: String }
 impl Slot {
-    fn new(code: &str, raw: &Raw, name: &str) -> Res<Slot> {
+    pub(super) fn new(code: &str, raw: &Raw, name: &str) -> Res<Slot> {
         let d = raw.find(name).ok_or_else(|| format!("`{name}` not found"))?;
         let l: Vec<&str> = code.lines().collect();
         let (a, b) = (d.from.max(1) - 1, d.to.min(l.len()));
@@ -70,8 +69,8 @@ fn head(decl: &str) -> Option<Head> {
     let pre = pre.rfind(" in").map_or(String::new(), |i| pre[..i + 3].to_string() + "\n");
     Some(Head { pre, says: decl[name..end].trim_end().into(), end })
 }
-fn steps(decl: &str) -> Option<String> { let r = decl[head(decl)?.end..].trim_start().strip_prefix(":=")?.trim_start(); r.strip_prefix("by").filter(|r| r.starts_with(char::is_whitespace))?; Some(indent(r)) }
-fn stub(code: &str, r: &Raw) -> String {
+pub(super) fn steps(decl: &str) -> Option<String> { let r = decl[head(decl)?.end..].trim_start().strip_prefix(":=")?.trim_start(); r.strip_prefix("by").filter(|r| r.starts_with(char::is_whitespace))?; Some(indent(r)) }
+pub(super) fn stub(code: &str, r: &Raw) -> String {
     let mut l: Vec<String> = code.lines().map(String::from).collect();
     for d in r.decls.iter().filter(|d| d.kind == "theorem" && d.from > 0 && d.from <= d.to) {
         if d.to > l.len() { continue }
@@ -84,7 +83,7 @@ fn stub(code: &str, r: &Raw) -> String {
     }
     l.join("\n")
 }
-fn view(bare: &str, r: &Raw, g: &Graph, at: usize) -> String {
+pub(super) fn view(bare: &str, r: &Raw, g: &Graph, at: usize) -> String {
     let mut l: Vec<&str> = bare.lines().collect();
     let (me, uses) = (&g.nodes[at], g.next(at));
     let Some((start, end)) = r.find(&me.name).map(|d| (d.from, d.to)) else { return bare.into() };
@@ -111,7 +110,7 @@ pub fn follows(t: &Text, g: &Graph, goal: &str) -> Res<()> {
     for j in g.next(top).into_iter().filter(|&j| g.nodes[j].kind == "theorem") { let n = &g.nodes[j].name; if !cited.contains(&(top, j)) { return Err(format!("the proof of `{goal}` uses `{n}` in Lean, but the main proof does not cite it: say what it gives and cite it as [[{n}|phrase]]")) } }
     Ok(())
 }
-fn fit(decl: &str, t: &str) -> Option<String> { Some(format!("{} := by\n{}", decl[..head(decl)?.end].trim_end(), indent(t))) }
+pub(super) fn fit(decl: &str, t: &str) -> Option<String> { Some(format!("{} := by\n{}", decl[..head(decl)?.end].trim_end(), indent(t))) }
 fn indent(t: &str) -> String {
     let t = t.trim_matches('\n').trim_end();
     let s = t.trim_start();
@@ -123,7 +122,7 @@ fn indent(t: &str) -> String {
     let gap = if gap == 0 && l.len() > 1 && s.starts_with("by") { rest } else { gap };
     l.iter().enumerate().map(|(i, s)| if s.trim().is_empty() { String::new() } else { format!("  {}", if i == 0 { s.trim_start() } else { &s[gap.min(far(s))..] }) }).collect::<Vec<_>>().join("\n")
 }
-fn tags<'a>(s: &'a str, k: &str) -> Vec<(&'a str, &'a str)> {
+pub(super) fn tags<'a>(s: &'a str, k: &str) -> Vec<(&'a str, &'a str)> {
     let (a, b, mut o, mut r) = (format!("<{k}"), format!("</{k}>"), vec![], s);
     while let Some(i) = r.find(&a) {
         r = &r[i + a.len()..];
@@ -135,7 +134,7 @@ fn tags<'a>(s: &'a str, k: &str) -> Vec<(&'a str, &'a str)> {
     o
 }
 fn one<'a>(s: &'a str, k: &str) -> &'a str { tags(s, k).first().map_or("", |x| x.1.trim()) }
-fn attr<'a>(s: &'a str, k: &str) -> &'a str { s.split_once(&format!("{k}=\"")).and_then(|x| x.1.split_once('"')).map_or("", |x| x.0) }
+pub(super) fn attr<'a>(s: &'a str, k: &str) -> &'a str { s.split_once(&format!("{k}=\"")).and_then(|x| x.1.split_once('"')).map_or("", |x| x.0) }
 fn code_in(s: &str) -> Res<String> { let c = lean::body(tags(s, "lean").last().map_or("", |x| x.1)); if c.trim().is_empty() { Err("your answer has no <lean> part".into()) } else { Ok(c) } }
 pub(super) fn write(t: &Text, goal: &str) -> String {
     let mut o = format!("<title>{}</title>\n<abstract>{}</abstract>\n<problem>{}</problem>\n", t.title, t.subtitle, t.intro);
@@ -199,13 +198,13 @@ fn need(lean: bool) -> Res<()> { if lean { Ok(()) } else { Err("NO_LEAN".into())
 impl Run {
     pub fn edit<T>(&self, f: impl FnOnce(&mut Project) -> T) -> T { self.room.edit(f) }
     pub(super) fn get(&self) -> Project { self.room.get() }
-    fn note(&self, who: &str, kind: &str, text: &str) {
+    pub(super) fn note(&self, who: &str, kind: &str, text: &str) {
         let text = text.split_once('\u{1f}').map_or(text, |(_, t)| t);
         let bill = Ai::settle(&self.ais);
         let id = self.edit(|p| { p.spent.add(bill); p.say(who, kind, text); p.id.clone() });
         super::log::add(&format!("{id} · {who}"), &format!("{kind} {text}"))
     }
-    fn halt(&self) -> bool { self.stop.on() }
+    pub(super) fn halt(&self) -> bool { self.stop.on() }
     fn with<'a, T>(&'a self, first: usize, go: &mut dyn FnMut(&'a Ai) -> Res<T>) -> Res<T> {
         let n = self.ais.len();
         let mut l: Vec<usize> = (0..n).map(|i| (first + i) % n).collect();
@@ -346,7 +345,7 @@ impl Run {
         if let Some(a) = r.decls.iter().flat_map(|d| &d.axioms).find(|a| !SOUND.contains(&&***a) && *a != "sorryAx") { return Err(format!("the axiom `{a}` is not allowed")) }
         Ok(r)
     }
-    fn raw(&self, code: &str) -> Res<Raw> { let c = self.check(code, true)?; match (c.ok, c.raw.clone()) { (true, Some(r)) => Ok(r), _ => Err(c.say(1500)) } }
+    pub(super) fn raw(&self, code: &str) -> Res<Raw> { let c = self.check(code, true)?; match (c.ok, c.raw.clone()) { (true, Some(r)) => Ok(r), _ => Err(c.say(1500)) } }
     fn holes(&self) -> Res<Vec<String>> { Ok(open(&self.raw(&self.get().code)?)) }
     fn keep(&self, code: &str) -> Res<()> { let r = self.raw(code)?; self.edit(|p| { p.graph = Graph::new(&r, code, &p.goal); p.code = code.into() }); Ok(()) }
     fn left(&self, name: &str) -> Option<String> { std::fs::read_to_string(self.get().dir().join(format!("{}.refuted", tag(name)))).ok() }
@@ -533,7 +532,7 @@ impl Run {
     }
     fn tell(&self, t: Text) { self.edit(|p| { if !t.title.is_empty() { p.title = t.title.clone() } (p.text, p.tongue) = (t, 0) }) }
 
-    fn fill(&self, mut put: Vec<(String, String)>) -> Res<Vec<(String, String)>> {
+    pub(super) fn fill(&self, mut put: Vec<(String, String)>) -> Res<Vec<(String, String)>> {
         let mut bad = vec![];
         let p = self.get();
         let base = self.raw(&p.code)?;
@@ -562,7 +561,7 @@ impl Run {
         }
         Ok(bad)
     }
-    fn probe(&self, code: &str, base: &Raw, list: &[(String, Vec<String>)], beats: usize, side: bool, part: bool) -> Res<Vec<Vec<Res<String>>>> {
+    pub(super) fn probe(&self, code: &str, base: &Raw, list: &[(String, Vec<String>)], beats: usize, side: bool, part: bool) -> Res<Vec<Vec<Res<String>>>> {
         let l: Vec<&str> = code.lines().collect();
         let mut put: Vec<(usize, usize, String)> = vec![];
         for (i, (n, ts)) in list.iter().enumerate() {
@@ -715,8 +714,9 @@ impl Run {
         if !self.holes()?.is_empty() { return Ok(()) }
         self.edit(|q| { let n = lean::tokens(&p.code); (q.before, q.after) = (if q.before == 0 { n } else { q.before }, n) });
         self.sweep()?;
-        self.squeeze(true)?;
-        if ai::polish() { self.polish()?; self.squeeze(false)? }
+        let mut still = HashSet::new();
+        if ai::polish() { self.squeeze(true, 1, &mut still)?; self.polish()?; }
+        self.squeeze(!ai::polish(), usize::MAX, &mut still)?;
         let q = self.get();
         self.note("Lean", "tidy", &format!("{} → {}", q.before, lean::tokens(&q.code)));
         self.edit(|p| p.after = lean::tokens(&p.code));
@@ -795,10 +795,11 @@ impl Run {
         self.fill(put)?;
         self.sweep()
     }
-    fn squeeze(&self, first: bool) -> Res<()> {
-        let (mut still, mut lost): (HashSet<String>, HashSet<String>) = Default::default();
+    fn squeeze(&self, first: bool, turns: usize, still: &mut HashSet<String>) -> Res<()> {
+        let mut lost: HashSet<String> = Default::default();
         let mut fresh = first;
-        while !self.halt() {
+        for _ in 0..turns {
+            if self.halt() { break }
             self.share(&mut lost)?;
             let p = self.get();
             let r = self.raw(&p.code)?;
@@ -880,39 +881,7 @@ impl Run {
         }
         l
     }
-    fn polish(&self) -> Res<()> {
-        let mut s: Option<Session> = None;
-        while !self.halt() {
-            let p = self.get();
-            let r = self.raw(&p.code)?;
-            let was = lean::tokens(&p.code);
-            let long: Vec<(String, usize)> = p.graph.live().filter_map(|i| { let n = &p.graph.nodes[i].name; let d = Slot::new(&p.code, &r, n).ok()?.decl; Some((n.clone(), lean::tokens(&steps(&d)?))) }).filter(|x| x.1 >= LONG).collect();
-            if long.is_empty() { break }
-            let names = long.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
-            let q = prompts::polish(&p.code, &names.join(", "));
-            let s = s.get_or_insert_with(|| self.session("polish", &q, &q));
-            if s.owed().is_none() && s.turns().len() > 1 { s.add("user", &q); }
-            let mut who = String::new();
-            let a = match self.with(self.brain(), &mut |ai| { who = format!("Lead · {}", ai.title()); agent::talk(ai, prompts::POLISH, s, "medium", &self.stop) }) { Ok(a) => a, Err(_) if self.halt() => break, Err(e) => { self.note("Lead", "", &e); break } };
-            self.note(&who, "say", &format!("{}\u{1f}{}", a.used.all(), a.text));
-            let mut put = vec![];
-            for (h, t) in tags(&a.text, "proof") {
-                let n = attr(h, "name");
-                let Some((_, size)) = long.iter().find(|x| x.0 == n) else { continue };
-                if lean::guard(t).is_err() || lean::plain(t).contains("sorry") || lean::tokens(t) >= *size || put.iter().any(|x: &(String, String)| x.0 == n) { continue }
-                if let Some(b) = fit(&Slot::new(&p.code, &r, n)?.decl, t) { put.push((n.to_string(), b)) }
-            }
-            let bad = if put.is_empty() { vec![] } else { self.fill(put)? };
-            self.sweep()?;
-            let now = lean::tokens(&self.get().code);
-            self.note("Lean", "tidy", &format!("{was} → {now}"));
-            s.add("result", &prompts::polished(&bad.iter().map(|(n, e)| format!("`{n}`:\n{e}\n\n")).collect::<String>()));
-            if now * 100 > was * 97 { break }
-        }
-        if let Some(s) = s { if !self.halt() { s.close() } }
-        Ok(())
-    }
-    fn sweep(&self) -> Res<()> {
+    pub(super) fn sweep(&self) -> Res<()> {
         for _ in 0..4 {
             let p = self.get();
             let base = self.raw(&p.code)?;

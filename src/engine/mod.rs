@@ -19,6 +19,7 @@ pub mod net;
 pub mod paper;
 pub mod phone;
 pub mod place;
+pub mod polish;
 pub mod proc;
 pub mod project;
 pub mod prompts;

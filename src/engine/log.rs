@@ -9,7 +9,7 @@ static EAR: Mutex<Option<(Sender<Event>, fn())>> = Mutex::new(None);
 
 pub fn listen(out: Sender<Event>, wake: fn()) { *EAR.lock().unwrap_or_else(|e| e.into_inner()) = Some((out, wake)) }
 pub fn add(who: &str, text: &str) {
-    if cfg!(test) { return }
+    if cfg!(test) && std::env::var_os("GALOA_LOG").is_none() { return }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let r = Row { at: now.saturating_add_signed(crate::os::zone()), who: line(who, 80), text: line(&hide(text), 600) };
     let ear = EAR.lock().unwrap_or_else(|e| e.into_inner());
