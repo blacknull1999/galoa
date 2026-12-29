@@ -81,10 +81,10 @@ def recheck (olean path : String) : MetaM Unit := do
   let env ← (← getEnv).replay m
   withEnv env <| save env none d.constNames path
 
-def answer (base : Environment) (q : Json) : IO Json := do
+def answer (base : Environment) (old : Option Elab.IncrementalState) (q : Json) : IO (Json × Elab.IncrementalState) := do
   let get (k : String) := (q.getObjValAs? String k).toOption.getD ""
   let opts := ({} : Options).setBool `autoImplicit false
-  let st ← Elab.IO.processCommands (Parser.mkInputContext (get "code") "Sol") {} (Elab.Command.mkState base {} opts)
+  let st ← Elab.IO.processCommandsIncrementally (Parser.mkInputContext (get "code") "Sol") {} (Elab.Command.mkState base {} opts) old
   let cs := st.commandState
   let msgs ← cs.messages.toList.mapM fun m => do
     pure <| Json.mkObj [("line", toJson m.pos.line), ("level", toJson (match m.severity with | .error => "error" | .warning => "warning" | .information => "info")), ("text", toJson (← m.data.toString))]
@@ -93,17 +93,17 @@ def answer (base : Environment) (q : Json) : IO Json := do
     let names := cs.env.constants.map₂.foldl (fun a n _ => a.push n) #[]
     let r ← ((save cs.env none names (get "out")).run'.toIO { fileName := "Sol", fileMap := default, options := opts } { env := cs.env }).toBaseIO
     if let .error e := r then err := toString e
-  return Json.mkObj [("msgs", toJson msgs), ("error", toJson err)]
+  return (Json.mkObj [("msgs", toJson msgs), ("error", toJson err)], st)
 
-partial def loop (base : Environment) : IO Unit := do
+partial def loop (base : Environment) (old : Option Elab.IncrementalState := none) : IO Unit := do
   let l ← (← IO.getStdin).getLine
   if l.isEmpty then return
   let q := (Json.parse l).toOption.getD .null
-  let a ← try answer base q catch e => pure (Json.mkObj [("error", toJson (toString e))])
+  let (a, st) ← try let (a, st) ← answer base old q; pure (a, some st) catch e => pure (Json.mkObj [("error", toJson (toString e))], none)
   let o ← IO.getStdout
   o.putStrLn ((a.setObjVal! "id" (q.getObjValD "id")).compress)
   o.flush
-  loop base
+  loop base st
 
 def serve : CoreM Unit := do
   let env ← getEnv

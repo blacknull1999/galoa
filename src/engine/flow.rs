@@ -571,7 +571,6 @@ impl Run {
         put.sort_by_key(|x| (x.0, x.1));
         let (mut out, mut at, mut from) = (vec![], vec![], 0);
         for (line, key, s) in &put { out.extend(&l[from..line - 1]); from = line - 1; let a = out.len() + 1; out.extend(s.lines()); at.push((a, out.len(), *key)); out.push(""); }
-        out.extend(&l[from..]);
         let new = out.join("\n");
         let c = if side { lean::check_aside(&new, false, &|| self.halt()) } else { self.check(&new, false) }?;
         let mut o: Vec<Vec<Res<String>>> = list.iter().map(|x| x.1.iter().map(|_| Err(String::new())).collect()).collect();

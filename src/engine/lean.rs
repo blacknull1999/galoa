@@ -2,7 +2,7 @@ use super::{graph::Raw, json::{parse, V}, proc::{self, Talk}, store};
 use std::{fs, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Mutex}, time::{Duration, Instant}};
 
 const EXPORT: &str = include_str!("../../assets/Export.lean");
-const LIMIT: Duration = Duration::from_secs(300);
+const LIMIT: Duration = Duration::from_secs(1200);
 
 pub fn home() -> PathBuf { std::env::home_dir().unwrap_or_default().join(".galoa-app") }
 pub fn wipe() { let _ = fs::remove_dir_all(home()); }
@@ -280,5 +280,15 @@ mod tests { use super::*;
             println!("search {:?}\n{}", t.elapsed(), r.join("\n"));
             assert!(!r.is_empty());
         }
+    }
+    #[test] #[ignore] fn reuses_the_start_of_a_file() {
+        let see = |code: &str| { let c = check(code, true, &|| false).unwrap(); (c.msgs.iter().filter(|m| m.level == "error").map(|m| m.line).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>(), c.raw.map(|r| r.decls.iter().map(|d| d.name.clone()).filter(|n| !n.contains('.')).collect::<std::collections::BTreeSet<_>>())) };
+        let slow = "theorem slow : (List.range 4000).foldl (fun a b => (a * 3 + b) % 1009) 0 < 1009 := by decide +kernel\n";
+        let names = |l: &[&str]| Some(l.iter().map(|x| x.to_string()).collect());
+        assert_eq!(see(&format!("{slow}theorem b : 2 = 3 := rfl\ntheorem c : 1 = 1 := rfl")), (vec![2], None));
+        assert_eq!(see(&format!("{slow}theorem b : 2 = 2 := rfl\ntheorem c : 1 = 1 := rfl")), (vec![], names(&["slow", "b", "c"])));
+        assert_eq!(see("theorem b : 2 = 2 := rfl\ntheorem c : 1 = 1 := slow").0, vec![2]);
+        assert_eq!(see(&format!("theorem z : 3 = 4 := rfl\n{slow}theorem c : 1 = 1 := rfl")).0, vec![1]);
+        assert_eq!(see(&format!("{slow}theorem c : 1 = 1 := rfl")), (vec![], names(&["slow", "c"])));
     }
 }
