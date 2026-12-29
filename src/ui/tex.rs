@@ -314,6 +314,7 @@ impl Set<'_> {
         fn flush(w: &mut Tile, o: &mut Vec<Item>) { if !w.marks.is_empty() { o.push(Item::Tile(std::mem::take(w))) } }
         for (i, b) in l.iter().enumerate() {
             match b {
+                Bit::Char(' ', _) if matches!(o.last(), Some(Item::Gap(w, ..)) if *w == 0.0) && word.marks.is_empty() => { let near = |i: Option<usize>| matches!(i.and_then(|i| l.get(i)), Some(Bit::Char(c, _)) if chinese(*c) || "“”‘’ ".contains(*c)); let mark = matches!(i.checked_sub(1).map(|i| &l[i]), Some(Bit::Char(c, _)) if "，。、；：！？（）《》「」『』“”‘’".contains(*c)); if !near(Some(i + 1)) && !mark { o.pop(); o.push(Item::Gap(size * 0.25, size * 0.125, size * 0.083)) } }
                 Bit::Char(' ', _) => { flush(&mut word, o); if matches!(o.last(), Some(Item::Tile(_))) { let more = if let Some(Bit::Char('.' | '?' | '!' | ':', _)) = i.checked_sub(1).map(|i| &l[i]) { 1.5 } else { 1.0 }; o.push(Item::Gap(size * 0.25, size * 0.125 * more, size * 0.083)) } }
                 Bit::Char(c, lean) if !c.is_control() => {
                     let g = self.char(*c, if *lean && style == UP { LEAN } else { style }, size);
@@ -506,6 +507,12 @@ pub fn pages(f: &mut Fonts, tex: &str) -> Option<(Vec<Page>, Chars)> {
 
 #[cfg(test)]
 mod tests { use super::*;
+    #[test] fn leaves_room_between_chinese_words_and_formulas() {
+        let mut f = Fonts::default();
+        let mut wide = |s: &str| { let doc = crate::engine::paper::tex(&[crate::engine::paper::Block::Text(s.into())], 1); let (p, _) = pages(&mut f, &doc).unwrap(); let l: Vec<f32> = p[0].marks.iter().filter(|m| m.y < p[0].marks[0].y + 5.0).map(|m| m.x).collect(); l[l.len() - 1] - l[0] };
+        let (near, far, mark) = (wide("设AB为"), wide("设 AB 为"), wide("设， 为"));
+        assert!(far - near > 4.0 && (mark - wide("设，为")).abs() < 0.1, "{near} {far} {mark}");
+    }
     fn doc(s: &str) -> String { format!("x\\begin{{document}}\n{s}\n\\end{{document}}") }
     #[test] fn reads_every_sign() {
         for x in crate::engine::paper::SIGNS.split('|') { let c = x.chars().next().unwrap(); let m = crate::engine::paper::math(&format!("a{c}b")); assert!(math(&m.chars().collect::<Vec<_>>()).is_some_and(|v| !v.is_empty()), "{c} {m}") }
