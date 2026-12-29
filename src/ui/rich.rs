@@ -123,7 +123,7 @@ pub fn code(f: &mut Fonts, s: &str, size: f32, w: f32, known: &dyn Fn(&str) -> b
 mod tests { use super::*;
     #[test] fn lays_prose() {
         let mut f = Fonts::default();
-        let r = text(&mut f, "Tổng của [[Even'|hai số chẵn]] *x*^{2} + y_{n} và [[h:ha|giả thiết]] là một số chẵn, với câu đủ dài để xuống dòng.\n:: x^{2} ≤ 1", 2, 16.0, 200.0, 0);
+        let r = text(&mut f, "The sum of [[Even'|two even numbers]] *x*^{2} + y_{n} and [[h:ha|the hypothesis]] is an even number, in a sentence long enough to wrap.\n:: x^{2} ≤ 1", 2, 16.0, 200.0, 0);
         assert_eq!(r.links, ["Even'", "h:ha"]);
         assert!(r.w <= 201.0 && r.h > 90.0 && r.spots.len() >= 2 && r.bits.iter().any(|b| b.size < 12.0));
         for s in ["[[", "[[a", "]]", "*", "^{", "a}b", "**", "[[|]]", ":: ", "\\", "👨‍👩‍👧"] { text(&mut f, s, 2, 16.0, 50.0, 0); }

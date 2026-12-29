@@ -180,7 +180,7 @@ mod tests { use super::*;
     #[test] fn unpacks() {
         assert_eq!(inflate(&[75, 76, 132, 129, 164, 100, 0], 12).unwrap(), b"aaaaaaaaaabc");
         assert_eq!(inflate(&[1, 2, 0, 253, 255, 104, 105], 2).unwrap(), b"hi");
-        assert!(gunzip(b"khong phai gzip").is_none());
+        assert!(gunzip(b"not a gzip").is_none());
     }
     #[test] #[ignore] fn hears() {
         let m = load(chosen().unwrap_or(3)).unwrap();
@@ -189,7 +189,7 @@ mod tests { use super::*;
         let (t, mut k) = (Instant::now(), Talk::new(&m));
         for c in x.chunks(BUF) { k.push(c, false); }
         k.push(&[], true);
-        println!("{:.1} giây tiếng, nghe mất {:?}: {}", x.len() as f32 / RATE as f32, t.elapsed(), k.text());
+        println!("{:.1} s of sound, heard in {:?}: {}", x.len() as f32 / RATE as f32, t.elapsed(), k.text());
         assert!(!k.text().is_empty());
     }
 }

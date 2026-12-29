@@ -15,7 +15,7 @@ extern "C" {
     fn read(fd: c_int, b: *mut c_void, n: usize) -> isize;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
 }
-pub const SETUP: &str = "goi-moi";
+pub const SETUP: &str = "new-package";
 pub fn home() -> PathBuf { PathBuf::from(std::env::var_os("HOME").unwrap_or_default()) }
 pub fn write_mode(p: &Path, b: &[u8], mode: u32) -> io::Result<()> { let _ = fs::remove_file(p); fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(p)?.write_all(b) }
 pub fn write_private(p: &Path, b: &[u8]) -> io::Result<()> { write_mode(p, b, 0o600) }

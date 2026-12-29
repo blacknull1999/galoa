@@ -165,11 +165,11 @@ pub fn typed(ai: &Ai, system: &str, q: &str, effort: &str, stop: &Stop, good: &d
 mod tests { use super::*;
     #[test] fn splits_glued_moves() { assert_eq!(moves("@lean\na\n@endby\nx @end@done\nb @end").len(), 2) }
     #[test] fn reads_a_proof_written_as_text() {
-        assert_eq!(written("```lean\ntheorem a : b := c\n```\nrồi\n```lean\ntheorem x : a := b\n```\nxong"), [Move::Lean("theorem x : a := b".into())]);
-        assert!(written("Bí. ```lean\n#check a\n```").is_empty() && written("@done\nabc\n@end").len() == 1);
+        assert_eq!(written("```lean\ntheorem a : b := c\n```\nthen\n```lean\ntheorem x : a := b\n```\ndone"), [Move::Lean("theorem x : a := b".into())]);
+        assert!(written("Stuck. ```lean\n#check a\n```").is_empty() && written("@done\nabc\n@end").len() == 1);
     }
     #[test] fn reads_moves() {
-        let m = moves("Nghĩ…\n@search add comm\n@lean\n```lean\nimport Mathlib\ntheorem x : a := b\n```\n@end\n@read Nat.add_comm\n@done\nabc\n");
+        let m = moves("Thinking…\n@search add comm\n@lean\n```lean\nimport Mathlib\ntheorem x : a := b\n```\n@end\n@read Nat.add_comm\n@done\nabc\n");
         assert_eq!(m, [Move::Search("add comm".into()), Move::Lean("theorem x : a := b".into()), Move::Read("Nat.add_comm".into()), Move::Done("abc".into())]);
         assert!(moves("@[simp] theorem\nemail@x").is_empty());
     }
@@ -177,11 +177,11 @@ mod tests { use super::*;
         let p = std::env::temp_dir().join(format!("{}-cay-{}.jsonl", crate::ID, std::process::id()));
         let _ = fs::remove_file(&p);
         let mut s = Session::open(p.clone());
-        let a = s.add("user", "đề"); s.add("assistant", "hướng 1"); s.leaf = Some(a); s.add("steer", "thử khác"); s.add("assistant", "hướng 2");
-        assert_eq!(s.turns().iter().map(|t| &*t.text).collect::<Vec<_>>(), ["đề\n\nthử khác", "hướng 2"]);
+        let a = s.add("user", "problem"); s.add("assistant", "idea 1"); s.leaf = Some(a); s.add("steer", "try another"); s.add("assistant", "idea 2");
+        assert_eq!(s.turns().iter().map(|t| &*t.text).collect::<Vec<_>>(), ["problem\n\ntry another", "idea 2"]);
         let s = Session::open(p.clone());
         assert!(s.list.len() == 4 && s.turns().len() == 2);
-        let mut s = s; s.add("summary", "tóm"); assert_eq!(s.turns().len(), 1);
+        let mut s = s; s.add("summary", "short"); assert_eq!(s.turns().len(), 1);
         fs::remove_file(p).unwrap();
     }
 }

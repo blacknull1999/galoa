@@ -623,4 +623,4 @@ fn rename(s: &str, a: &str, b: &str) -> String {
     o + &s[at..]
 }
 #[cfg(test)]
-#[path = "../../tests/mau/flow.rs"] pub mod tests;
+#[path = "../../tests/fixtures/flow.rs"] pub mod tests;

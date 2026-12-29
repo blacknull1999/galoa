@@ -1,4 +1,4 @@
-bai,ket_qua,da_kiem,so_lan_thu,giay,diem_phu
+problem,result,verified,attempts,seconds,auxiliary_points
 examples/complete2/012/complete_004_6_GDD_FULL_81-109_101.gex,proved,True,0,0.0,
 examples/complete2/012/complete_002_6_GDD_FULL_41-60_59.gex,proved,True,0,0.0,
 examples/complete2/012/complete_002_6_GDD_FULL_01-20_04.gex,proved,True,0,0.0,

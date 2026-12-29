@@ -371,8 +371,8 @@ mod tests { use super::*;
     #[test] fn shakes_hands() { assert_eq!(accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") }
     #[test] fn reads_frames() {
         for n in [0, 5, 125, 126, 70_000] { let b = vec![b'x'; n]; assert_eq!(hear(&mut &mask(1, &b, true)[..]), Some((1, b))) }
-        let two = [mask(1, b"xin ", false), mask(9, b"", true), mask(0, "chào".as_bytes(), true)].concat();
-        assert_eq!(hear(&mut &two[..]), Some((1, "xin chào".into())));
+        let two = [mask(1, b"hello ", false), mask(9, b"", true), mask(0, "café".as_bytes(), true)].concat();
+        assert_eq!(hear(&mut &two[..]), Some((1, "hello café".into())));
         for b in [frame(1, b"x"), mask(1, &vec![0; LONG * 8 + 1], true), mask(1, b"abc", true)[..5].to_vec(), mask(0, b"x", true), vec![0x81, 0xff, 255, 255, 255, 255, 255, 255, 255, 255], vec![]] { assert!(hear(&mut &b[..]).is_none()) }
     }
     #[test] fn goes_through_the_vps() {
@@ -403,7 +403,7 @@ mod tests { use super::*;
     }
     #[test] fn sends_only_changes_and_no_paths() {
         let mut p = Project { id: "a1".into(), files: vec!["C:\\bi-mat.png".into()], ..Default::default() };
-        p.say("Lean", "lean", "một");
+        p.say("Lean", "lean", "one");
         let a = view(&p, true);
         assert!(!a.dump().contains("bi-mat"));
         p.say("Lean", "lean", "hai"); p.stage = 2;
@@ -414,43 +414,43 @@ mod tests { use super::*;
         let h = std::env::home_dir().unwrap().join("x").display().to_string();
         assert!(!hide(V::from(&h).dump()).contains(&V::from(&std::env::home_dir().unwrap().display().to_string()).dump().trim_matches('"').to_string()));
     }
-    #[test] fn takes_only_its_own_files() { for s in ["", "x", "../../a.txt", "0123456789abcdef0123456789abcdef/../a.txt", "0123456789abcdef0123456789abcdef/C:a.txt", "0123456789abcdef0123456789abcdef/khong-co.txt", "C:/Windows/win.ini"] { assert!(kept(s).is_err(), "{s}") } }
+    #[test] fn takes_only_its_own_files() { for s in ["", "x", "../../a.txt", "0123456789abcdef0123456789abcdef/../a.txt", "0123456789abcdef0123456789abcdef/C:a.txt", "0123456789abcdef0123456789abcdef/missing.txt", "C:/Windows/win.ini"] { assert!(kept(s).is_err(), "{s}") } }
     #[test] fn guards_the_door() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = l.local_addr().unwrap();
         let (tx, rx) = channel();
-        listen(l, "ma-thu".into(), tx, HALL.turn.load(SeqCst));
+        listen(l, "test-code".into(), tx, HALL.turn.load(SeqCst));
         let go = |s: String| { let mut c = TcpStream::connect(at).unwrap(); c.write_all(s.as_bytes()).unwrap(); let mut o = vec![]; let _ = c.read_to_end(&mut o); String::from_utf8_lossy(&o).into_owned() };
         let get = |p: &str| go(format!("GET {p} HTTP/1.1\r\nHost: a.vn\r\n\r\n"));
-        for p in ["/", "/ma-thu", "/ma-thx/", "/ma-thu/9.ttf", "/ma-thu/../cli.rs", "/ma-thu/ws"] { assert!(get(p).starts_with("HTTP/1.1 404"), "{p}") }
-        let home = get("/ma-thu/");
-        assert!(home.starts_with("HTTP/1.1 200") && home.contains("frame-ancestors 'none'") && get("/ma-thu/page.wasm").contains("application/wasm"));
-        let post = |p: &str, from: &str, b: &str| go(format!("POST /ma-thu/{p} HTTP/1.1\r\nHost: a.vn\r\nOrigin: {from}\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
+        for p in ["/", "/test-code", "/test-codx/", "/test-code/9.ttf", "/test-code/../cli.rs", "/test-code/ws"] { assert!(get(p).starts_with("HTTP/1.1 404"), "{p}") }
+        let home = get("/test-code/");
+        assert!(home.starts_with("HTTP/1.1 200") && home.contains("frame-ancestors 'none'") && get("/test-code/page.wasm").contains("application/wasm"));
+        let post = |p: &str, from: &str, b: &str| go(format!("POST /test-code/{p} HTTP/1.1\r\nHost: a.vn\r\nOrigin: {from}\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
         assert!(post("markdown", "https://a.vn", "<b>x</b>").ends_with("\r\n\r\n**x**") && post("markdown", "https://b.vn", "x").starts_with("HTTP/1.1 404"));
         assert!(post("file?name=a.exe", "https://a.vn", "MZ").contains("BAD_ATTACH"));
-        assert!(go("POST /ma-thu/file?name=a.png HTTP/1.1\r\nHost: a.vn\r\nOrigin: https://a.vn\r\nContent-Length: 99999999\r\n\r\n".into()).contains("BIG_ATTACH"));
+        assert!(go("POST /test-code/file?name=a.png HTTP/1.1\r\nHost: a.vn\r\nOrigin: https://a.vn\r\nContent-Length: 99999999\r\n\r\n".into()).contains("BIG_ATTACH"));
         let (d, tx) = (Mutex::default(), channel().0);
         for s in ["", "[]", r#"{"do":"halt","id":"../x"}"#, r#"{"do":"key","id":"a"}"#] { assert!(order(s, &tx, &d).is_err(), "{s}") }
         assert!(rx.try_recv().is_err());
     }
     #[test] #[ignore] fn stays_open() {
         use crate::engine::fakes::{fake, last, EVEN, GOAL, TOLD};
-        assert!(std::env::var_os("GALOA_DATA").is_some(), "đặt GALOA_DATA vào thư mục tạm để không đụng dữ liệu thật");
+        assert!(std::env::var_os("GALOA_DATA").is_some(), "point GALOA_DATA at a temporary folder to keep real data untouched");
         let at = fake(|v| {
             let (sys, (q, n)) = (v.s("instructions"), last(v));
             std::thread::sleep(Duration::from_secs(1));
             if sys.contains("You translate mathematics") { return format!("<lean>\nimport Mathlib\n{EVEN} := by sorry\n</lean>") }
-            if sys.contains("strict, fast examiner") { return "{\"says\": \"đúng\", \"ok\": true, \"issues\": []}".into() }
+            if sys.contains("strict, fast examiner") { return "{\"says\": \"correct\", \"ok\": true, \"issues\": []}".into() }
             if sys.contains("You solve mathematics") { return format!("{TOLD}<lean>\n{GOAL} := by\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  exact ⟨k + l, by omega⟩\n</lean>") }
-            if q.contains("số tự nhiên") || n > 0 { "Rõ rồi.\n@solve\nChứng minh tổng hai số chẵn là số chẵn.\n@end".into() } else { "Trên tập số nào?".into() }
+            if q.contains("natural numbers") || n > 0 { "Clear.\n@solve\nProve that the sum of two even numbers is even.\n@end".into() } else { "Over which numbers?".into() }
         });
-        let row = || crate::obj! { "cli" => "codex", "model" => "gia", "base" => &at, "key" => store::Secret::new("khoa-thu".into()).lock().unwrap() };
+        let row = || crate::obj! { "cli" => "codex", "model" => "fake", "base" => &at, "key" => store::Secret::new("test-key".into()).lock().unwrap() };
         store::save("ai.json", &crate::obj! { "agents" => vec![row(), row()] }).unwrap();
         let (tx, rx) = join(crate::engine::start(|| ()), || ());
         for c in [Cmd::Load, Cmd::Web(true)] { tx.send(c).unwrap() }
         let end = Instant::now() + Duration::from_secs(std::env::var("GALOA_WEB").ok().and_then(|n| n.parse().ok()).unwrap_or(5));
         let mut found = false;
-        while let Some(t) = end.checked_duration_since(Instant::now()) { match rx.recv_timeout(t) { Ok(Event::Web(on, l)) => { println!("trang web {on}: {l}"); found |= on } Ok(Event::Failed(e)) => println!("lỗi: {e}"), _ => {} } }
+        while let Some(t) = end.checked_duration_since(Instant::now()) { match rx.recv_timeout(t) { Ok(Event::Web(on, l)) => { println!("website {on}: {l}"); found |= on } Ok(Event::Failed(e)) => println!("error: {e}"), _ => {} } }
         let _ = tx.send(Cmd::Web(false));
         assert!(found);
     }

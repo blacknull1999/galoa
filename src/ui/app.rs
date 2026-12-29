@@ -448,7 +448,7 @@ impl App {
             Act::Reply(s) => if let Some(id) = self.sel.clone() { self.send(Cmd::Say(id, s, vec![])); self.up.remove("chat"); }
             Act::Go(id) => if self.ready() { self.send(Cmd::Go(id)) } else { self.act(Act::Gear) },
             Act::Halt(id) => self.send(Cmd::Halt(id)),
-            Act::Step(id, i) => { if self.sel.as_ref() != Some(&id) { self.look_at(Some(id)) } let hinh = self.cur().is_some_and(|p| !p.geo.is_empty()); self.act(Act::Tab(if hinh { [1, 3, 3, 3, 3, 1] } else { [4, 3, 2, 2, 4, 1] }[i.min(5)])) }
+            Act::Step(id, i) => { if self.sel.as_ref() != Some(&id) { self.look_at(Some(id)) } let geometry = self.cur().is_some_and(|p| !p.geo.is_empty()); self.act(Act::Tab(if geometry { [1, 3, 3, 3, 3, 1] } else { [4, 3, 2, 2, 4, 1] }[i.min(5)])) }
             Act::Menu(id) => {
                 let l: Vec<R> = self.zones.iter().filter(|z| matches!(&z.1, Act::Menu(i) if *i == id)).map(|z| z.0).collect();
                 if let Some(r) = l.iter().find(|r| r.has(self.mouse)).or(l.first()) { self.from = R { x: r.r - 200.0, ..*r } }
@@ -598,4 +598,4 @@ impl App {
 }
 
 #[cfg(test)]
-#[path = "../../tests/mau/app.rs"] mod tests;
+#[path = "../../tests/fixtures/app.rs"] mod tests;

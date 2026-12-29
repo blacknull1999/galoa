@@ -21,7 +21,7 @@ jobs:
           $p = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
           Copy-Item "target/release/$($p.name).exe" "$($p.name)-Setup.exe"
           "APP=$($p.name)" >> $env:GITHUB_ENV
-      - name: Cài thử, gỡ thử
+      - name: Install and uninstall
         run: |
           $find = { Get-ChildItem "$env:LOCALAPPDATA\Programs\*\$env:APP.exe" -ErrorAction SilentlyContinue }
           Start-Process "./$env:APP-Setup.exe"
@@ -29,11 +29,11 @@ jobs:
           Start-Sleep 3
           $exe = & $find
           $n = @(Get-Process $env:APP -ErrorAction SilentlyContinue).Count
-          if (-not $exe -or $n -ne 1) { throw "Cài không đạt: tệp '$exe', $n tiến trình" }
+          if (-not $exe -or $n -ne 1) { throw "Install failed: file '$exe', $n processes" }
           Start-Process $exe.FullName '--uninstall --yes'
           for ($i = 0; $i -lt 60 -and (& $find); $i++) { Start-Sleep -Milliseconds 500 }
-          if (& $find) { throw 'Gỡ không sạch' }
-          "Cài, chạy và gỡ đều đạt"
+          if (& $find) { throw 'Uninstall left files behind' }
+          "Install, run and uninstall all passed"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.APP }}-Setup
@@ -53,13 +53,13 @@ jobs:
           cargo build --release
           APP=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].name')
           echo "APP=$APP" >> "$GITHUB_ENV"
-          target/release/$APP --pack goi
-          tar -C goi -czf "$APP-linux.tar.gz" "$APP"
-      - name: Cài thử, gỡ thử
+          target/release/$APP --pack package
+          tar -C package -czf "$APP-linux.tar.gz" "$APP"
+      - name: Install and uninstall
         run: |
-          mkdir thu && tar -C thu -xf "$APP-linux.tar.gz"
+          mkdir trial && tar -C trial -xf "$APP-linux.tar.gz"
           export EXE="$HOME/.local/share/$APP/$APP"
-          xvfb-run -a bash -ec 'thu/$APP; sleep 3; test "$(pgrep -xc "${APP:0:15}")" = 1; "$EXE" --uninstall --yes; sleep 1; test ! -e "$EXE"'
+          xvfb-run -a bash -ec 'trial/$APP; sleep 3; test "$(pgrep -xc "${APP:0:15}")" = 1; "$EXE" --uninstall --yes; sleep 1; test ! -e "$EXE"'
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.APP }}-linux
@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup target add wasm32-unknown-unknown
       - run: bash .github/test.sh
-      - name: Build cho cả chip Apple và Intel
+      - name: Build for Apple and Intel chips
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           export MACOSX_DEPLOYMENT_TARGET=11.0
@@ -81,13 +81,13 @@ jobs:
           APP=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].name')
           echo "APP=$APP" >> "$GITHUB_ENV"
           lipo -create target/*-apple-darwin/release/$APP -output "$APP"
-          "./$APP" --pack goi
-          codesign --force -s - goi/*.app
-          ditto -c -k --keepParent goi/*.app "$APP-macos.zip"
-      - name: Cài thử, gỡ thử
+          "./$APP" --pack package
+          codesign --force -s - package/*.app
+          ditto -c -k --keepParent package/*.app "$APP-macos.zip"
+      - name: Install and uninstall
         run: |
-          mkdir thu && tar -C thu -xf "$APP-macos.zip"
-          thu/*.app/Contents/MacOS/$APP; sleep 5
+          mkdir trial && tar -C trial -xf "$APP-macos.zip"
+          trial/*.app/Contents/MacOS/$APP; sleep 5
           EXE=$(ls "$HOME"/Applications/*.app/Contents/MacOS/$APP)
           test "$(pgrep -x "$APP" | wc -l | tr -d ' ')" = 1
           "$EXE" --uninstall --yes; sleep 2; test ! -e "$EXE"
@@ -105,11 +105,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          path: goi
+          path: package
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          test "$GITHUB_REF_NAME" = "v$V" || { echo "Tag phải là v$V"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" goi/* --title "$GITHUB_REF_NAME" --generate-notes
+          test "$GITHUB_REF_NAME" = "v$V" || { echo "The tag must be v$V"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" package/* --title "$GITHUB_REF_NAME" --generate-notes

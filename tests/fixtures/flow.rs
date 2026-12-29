@@ -12,7 +12,7 @@ use std::{io::{Read, Write}, net::TcpListener, sync::mpsc::channel};
     let r = Raw::read(crate::engine::graph::tests::OUT).unwrap();
     let s = Slot::new(SRC, &r, "hole").unwrap();
     assert!(s.decl.starts_with("theorem hole") && s.with("X").contains("Even' x\n\nX\n\ntheorem goal"));
-    assert!(Slot::new(SRC, &r, "khong").is_err());
+    assert!(Slot::new(SRC, &r, "missing").is_err());
 }
 
 pub fn fake(answer: impl Fn(&V) -> String + Send + Sync + 'static) -> String {
@@ -51,7 +51,7 @@ data: {}
 }
 fn gpt(cfg: &V) -> Arc<Ai> { Ai::all(cfg)[0].clone() }
 fn drive(mut p: Project, answer: impl Fn(&V) -> String + Send + Sync + 'static) -> Project {
-    let cfg = crate::obj! { "base" => fake(answer), "key" => crate::engine::store::Secret::new("khoa-thu".into()).lock().unwrap() };
+    let cfg = crate::obj! { "base" => fake(answer), "key" => crate::engine::store::Secret::new("test-key".into()).lock().unwrap() };
     let (out, _rx) = channel();
     static N: AtomicUsize = AtomicUsize::new(1);
     p.id = format!("fee{:x}{:x}", std::process::id(), N.fetch_add(1, SeqCst));
@@ -60,16 +60,16 @@ fn drive(mut p: Project, answer: impl Fn(&V) -> String + Send + Sync + 'static) 
     let t = std::time::Instant::now();
     r.go();
     let p = r.get();
-    println!("{:?}, bước {}, lỗi: {:?}", t.elapsed(), p.stage, p.error);
+    println!("{:?}, step {}, error: {:?}", t.elapsed(), p.stage, p.error);
     for l in &p.log { println!("  [{} · {}] {}", l.who, l.kind, cut(&l.text.replace('\n', " / "), 170)) }
     println!("{}", p.code);
     p.delete();
     p
 }
 pub fn last(v: &V) -> (String, usize) { let l = v.get("input").list(); (l.last().unwrap().s("content").into(), l.iter().filter(|t| t.s("role") == "assistant").count()) }
-pub const EVEN: &str = "/-- Số chẵn. -/\ndef Chan (n : Nat) : Prop := ∃ k, n = 2 * k\n\ntheorem goal (a b : Nat) (ha : Chan a) (hb : Chan b) : Chan (a + b)";
-pub const GOAL: &str = "theorem goal (a b : Nat) (ha : Chan a) (hb : Chan b) : Chan (a + b)";
-pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số chẵn.</abstract><problem>Cho a, b chẵn.</problem><theorem>Số a + b [[Chan|chẵn]].</theorem><def name=\"Chan\" title=\"Số chẵn\">Số n = 2k.</def><proof>Theo [[h2|bổ đề]] và [[khong|chỗ không có]].</proof>";
+pub const EVEN: &str = "/-- Even number. -/\ndef Even (n : Nat) : Prop := ∃ k, n = 2 * k\n\ntheorem goal (a b : Nat) (ha : Even a) (hb : Even b) : Even (a + b)";
+pub const GOAL: &str = "theorem goal (a b : Nat) (ha : Even a) (hb : Even b) : Even (a + b)";
+pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is even.</abstract><problem>Let a, b be even.</problem><theorem>The number a + b is [[Even|even]].</theorem><def name=\"Even\" title=\"Even number\">The number n = 2k.</def><proof>By [[h2|the lemma]] and [[missing|a missing place]].</proof>";
 
 #[test] fn reads_replies() {
     let d = "/-- a := b -/\n@[simp] theorem x.y (f : Nat := 3) {n : ℝ} : n / 2 ≤ n := by\n  simp";
@@ -80,33 +80,33 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
     assert_eq!(indent("simp\n    omega\n  ring"), "  simp\n      omega\n    ring");
     assert!(tactics(" (x y : ℝ) : x / y ≤ 1").iter().any(|t| t.contains("sq_nonneg (x - y)")) && tactics(" : 1 = 1").last().unwrap() == "plausible");
     let t = read(TOLD, "goal");
-    assert!(t.title == "Tổng hai số chẵn" && t.cards.len() == 2 && t.cards[0].name == "Chan" && t.cards[1].name == "goal" && t.proof[0].text.starts_with("Theo"));
+    assert!(t.title == "Sum of two even numbers" && t.cards.len() == 2 && t.cards[0].name == "Even" && t.cards[1].name == "goal" && t.proof[0].text.starts_with("By"));
     assert_eq!(read(&super::write(&t, "goal"), "goal"), t);
-    assert!(read("Chỉ có lời giải.", "goal").proof[0].text == "Chỉ có lời giải." && tags("<proof name=\"a\">x</proof> <proof name=\"b\">y</proof> <proof", "proof").len() == 2);
+    assert!(read("Only a solution.", "goal").proof[0].text == "Only a solution." && tags("<proof name=\"a\">x</proof> <proof name=\"b\">y</proof> <proof", "proof").len() == 2);
     let s = brief(SRC, &Raw::read(crate::engine::graph::tests::OUT).unwrap(), "goal");
     assert!(s.contains("theorem goal") && s.len() < SRC.len(), "{s}");
 }
 #[test] #[ignore] fn whole_flow_solved() {
-    let mut p = Project::new("Chứng minh tổng hai số chẵn là số chẵn.".into(), 3);
+    let mut p = Project::new("Prove that the sum of two even numbers is even.".into(), 3);
     p.settled = true;
     let p = drive(p, |v| {
         let (sys, (q, n)) = (v.s("instructions"), last(v));
-        if sys.contains("You translate mathematics") { return if n == 0 { "<lean>\ntheorem goal : 1 = 2 := by exact foo\n</lean>".into() } else { format!("<lean>\nimport Mathlib\n-- added: a, b là số tự nhiên\n{EVEN} := by sorry\n</lean>") } }
+        if sys.contains("You translate mathematics") { return if n == 0 { "<lean>\ntheorem goal : 1 = 2 := by exact foo\n</lean>".into() } else { format!("<lean>\nimport Mathlib\n-- added: a, b are natural numbers\n{EVEN} := by sorry\n</lean>") } }
         if sys.contains("You solve mathematics") { return format!("{TOLD}<lean>\n{}\n</lean>", match n {
-            0 => "theorem goal (a b : Nat) (ha : Chan a) : Chan (a + a) := ⟨a, by omega⟩".into(),
+            0 => "theorem goal (a b : Nat) (ha : Even a) : Even (a + a) := ⟨a, by omega⟩".into(),
             1 => format!("theorem h9 (k : Nat) : k = k := by sorry\n{GOAL} := by sorry"),
             2 => format!("axiom cheat : False\n{GOAL} := cheat.elim"),
-            _ => format!("theorem h1 (k l : Nat) : 2 * k + 2 * l = 2 * (k + l) := by sorry\ntheorem h2 (x y : Nat) : 2 * x + 2 * y = 2 * (x + y) := by sorry\ntheorem ba (n : Nat) (h : Chan n) : Chan (n + n + n) := by sorry\ntheorem thua : 1 = 1 := rfl\n{GOAL} := by\n  have _ := ba a ha\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  have h0 := h1 0 0\n  exact ⟨k + l, h2 k l⟩") }) }
-        assert!(sys.contains("You prove small"), "không được hỏi: {sys}");
-        assert!(q.contains("ba") && !q.contains("Prove these: h1"));
-        if n == 0 { "<proof name=\"ba\">\nexact foo\n</proof>".into() } else { assert!(q.contains("foo")); "<proof name=\"ba\">\nobtain ⟨k, rfl⟩ := h\nexact ⟨3 * k, by omega⟩\n</proof>".into() }
+            _ => format!("theorem h1 (k l : Nat) : 2 * k + 2 * l = 2 * (k + l) := by sorry\ntheorem h2 (x y : Nat) : 2 * x + 2 * y = 2 * (x + y) := by sorry\ntheorem triple (n : Nat) (h : Even n) : Even (n + n + n) := by sorry\ntheorem extra : 1 = 1 := rfl\n{GOAL} := by\n  have _ := triple a ha\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  have h0 := h1 0 0\n  exact ⟨k + l, h2 k l⟩") }) }
+        assert!(sys.contains("You prove small"), "must not be asked: {sys}");
+        assert!(q.contains("triple") && !q.contains("Prove these: h1"));
+        if n == 0 { "<proof name=\"triple\">\nexact foo\n</proof>".into() } else { assert!(q.contains("foo")); "<proof name=\"triple\">\nobtain ⟨k, rfl⟩ := h\nexact ⟨3 * k, by omega⟩\n</proof>".into() }
     });
-    assert!(p.stage == STAGES && p.error.is_empty() && p.graph.solved() && p.issues == ["a, b là số tự nhiên"] && p.checked, "{}", p.error);
-    assert!(p.claim.contains("(hb : Chan b)") && !p.code.contains("cheat") && !p.code.contains("thua") && p.after < p.before, "{} → {}", p.before, p.after);
-    assert!(p.title == "Tổng hai số chẵn" && p.text.cards.len() == 2 && p.text.proof[0].text.ends_with("và chỗ không có."), "{:?}", p.text);
+    assert!(p.stage == STAGES && p.error.is_empty() && p.graph.solved() && p.issues == ["a, b are natural numbers"] && p.checked, "{}", p.error);
+    assert!(p.claim.contains("(hb : Even b)") && !p.code.contains("cheat") && !p.code.contains("extra") && p.after < p.before, "{} → {}", p.before, p.after);
+    assert!(p.title == "Sum of two even numbers" && p.text.cards.len() == 2 && p.text.proof[0].text.ends_with("and a missing place."), "{:?}", p.text);
 }
 #[test] #[ignore] fn whole_flow_split() {
-    let mut p = Project::new("Tổng hai số chẵn là số chẵn, lần hai.".into(), 3);
+    let mut p = Project::new("The sum of two even numbers is even, second time.".into(), 3);
     (p.settled, p.stage, p.goal, p.checked) = (true, 1, "goal".into(), true);
     (p.claim, p.code) = (format!("{EVEN} := by sorry"), format!("{EVEN} := by sorry"));
     let p = drive(p, |v| {
@@ -115,68 +115,68 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
         if sys.contains("You solve mathematics") {
             let sorry = |s: &str| format!("<lean>\n{s} := by sorry\n\n");
             let end = "  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n";
-            return if first.contains("First prove `de_1`") { format!("{}theorem de_1 (k l : Nat) : Chan (2 * k + 2 * l) := ⟨k + l, phu k l⟩\n</lean>", sorry("theorem phu (k l : Nat) : 2 * k + 2 * l = 2 * (k + l)")) }
-            else if first.contains("are false") { assert!(first.contains("de_sai")); format!("{TOLD}{}{GOAL} := by\n{end}  exact de_1 k l\n</lean>", sorry("theorem de_1 (k l : Nat) : Chan (2 * k + 2 * l)")) }
-            else { format!("{TOLD}{}{GOAL} := by\n  have _ := de_sai 1\n{end}  exact ⟨k + l, by omega⟩\n</lean>", sorry("theorem de_sai (n : Nat) : n < 5")) }
+            return if first.contains("First prove `lemma_1`") { format!("{}theorem lemma_1 (k l : Nat) : Even (2 * k + 2 * l) := ⟨k + l, helper k l⟩\n</lean>", sorry("theorem helper (k l : Nat) : 2 * k + 2 * l = 2 * (k + l)")) }
+            else if first.contains("are false") { assert!(first.contains("lemma_wrong")); format!("{TOLD}{}{GOAL} := by\n{end}  exact lemma_1 k l\n</lean>", sorry("theorem lemma_1 (k l : Nat) : Even (2 * k + 2 * l)")) }
+            else { format!("{TOLD}{}{GOAL} := by\n  have _ := lemma_wrong 1\n{end}  exact ⟨k + l, by omega⟩\n</lean>", sorry("theorem lemma_wrong (n : Nat) : n < 5")) }
         }
-        assert!(sys.contains("You prove small"), "không được hỏi: {sys}");
-        assert!(!q.contains("de_sai")); "Bí.".into()
+        assert!(sys.contains("You prove small"), "must not be asked: {sys}");
+        assert!(!q.contains("lemma_wrong")); "Stuck.".into()
     });
-    assert!(p.stage == STAGES && p.error.is_empty() && p.graph.solved() && !p.code.contains("de_sai"), "{}", p.error);
+    assert!(p.stage == STAGES && p.error.is_empty() && p.graph.solved() && !p.code.contains("lemma_wrong"), "{}", p.error);
     assert!(p.log.iter().any(|l| l.kind == "wrong") && p.text.proof.len() == 1);
 }
 #[test] #[ignore] fn whole_flow_fed() {
     let done = format!("{EVEN} := by\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  exact ⟨k + l, by omega⟩");
-    let mut p = Project::new("Tổng hai số chẵn là số chẵn.".into(), 3);
+    let mut p = Project::new("The sum of two even numbers is even.".into(), 3);
     p.settled = true;
     assert!(feed(&mut p, 4, &format!("{EVEN} := by sorry"), "").unwrap_err().contains("goal") && feed(&mut p, 1, "theorem goal : foo := rfl", "").is_err() && p.claim.is_empty());
-    feed(&mut p, 4, &done, "Lời của tôi.").unwrap();
-    assert!(p.stage == 4 && p.claim.contains("sorry") && p.claim.contains("def Chan") && !p.checked);
+    feed(&mut p, 4, &done, "My own words.").unwrap();
+    assert!(p.stage == 4 && p.claim.contains("sorry") && p.claim.contains("def Even") && !p.checked);
     assert!(feed(&mut p, 4, "theorem goal : 1 = 1 := rfl", "").is_err() && p.code == done);
     let mut q = p.clone(); q.until = 5;
     assert_eq!(drive(q, |_| panic!()).stage, 5);
-    let p = drive(p, |v| { assert!(v.s("instructions").contains("strict, fast examiner")); "{\"says\": \"đúng\", \"ok\": true, \"issues\": []}".into() });
-    assert!(p.stage == STAGES && p.graph.solved() && p.checked && p.text.proof[0].text == "Lời của tôi.", "{}", p.error);
+    let p = drive(p, |v| { assert!(v.s("instructions").contains("strict, fast examiner")); "{\"says\": \"correct\", \"ok\": true, \"issues\": []}".into() });
+    assert!(p.stage == STAGES && p.graph.solved() && p.checked && p.text.proof[0].text == "My own words.", "{}", p.error);
 }
 #[test] fn no_key_is_a_clear_error() { if crate::engine::proc::which("codex").is_none() { return } assert_eq!(gpt(&crate::obj! { "base" => "https://a.b" }).ask("", &[user("x")], "low", &Stop::default()).unwrap_err(), "NO_KEY") }
 #[test] fn chat_settles_when_ready() {
     if crate::engine::proc::which("codex").is_none() { return }
-    let at = fake(|v| { let (q, n) = last(v); assert!(q.contains("<state>")); if n == 0 { "Trên tập số nào?".into() } else { assert!(q.contains("Số thực")); "Rõ rồi.\n@solve\nChứng minh x = x với mọi số thực x.\n@end".into() } });
-    let ais = [gpt(&crate::obj! { "base" => at, "key" => crate::engine::store::Secret::new("khoa-thu".into()).lock().unwrap() })];
+    let at = fake(|v| { let (q, n) = last(v); assert!(q.contains("<state>")); if n == 0 { "Over which numbers?".into() } else { assert!(q.contains("The reals")); "Clear.\n@solve\nProve x = x for all real x.\n@end".into() } });
+    let ais = [gpt(&crate::obj! { "base" => at, "key" => crate::engine::store::Secret::new("test-key".into()).lock().unwrap() })];
     let (out, _rx) = channel();
-    let mut p = Project::with("Chứng minh x = x", 3, &[]).unwrap();
+    let mut p = Project::with("Prove x = x", 3, &[]).unwrap();
     p.id = format!("c{:x}", std::process::id());
     let room = Room::new(p, out, || {});
     let ask = || crate::engine::chat::reply(&ais, &room, &Stop::default(), false).unwrap();
     let a = ask();
-    assert!(a.solve.is_none() && a.text == "Trên tập số nào?");
-    room.edit(|p| { p.tell("ai", "", &a.text); p.tell("user", "", "Số thực") });
+    assert!(a.solve.is_none() && a.text == "Over which numbers?");
+    room.edit(|p| { p.tell("ai", "", &a.text); p.tell("user", "", "The reals") });
     let a = ask();
     room.edit(|p| p.settle(&a.solve.unwrap()));
     let p = room.get();
     room.delete();
-    assert!(p.settled && p.input == "Chứng minh x = x với mọi số thực x." && a.text == "Rõ rồi." && p.spent > 0);
+    assert!(p.settled && p.input == "Prove x = x for all real x." && a.text == "Clear." && p.spent > 0);
 }
 #[test] #[ignore] fn real_problem() {
     let (out, _rx) = channel();
     let mut p = Project::new(std::env::var("MATH_PROBLEM").unwrap(), 3);
     p.settled = true;
     let ais = Ai::all(&crate::engine::store::load("ai.json"));
-    println!("bài {}, {} agent", p.id, ais.len());
+    println!("problem {}, {} agents", p.id, ais.len());
     let r = Run { ais, down: Default::default(), room: Arc::new(Room::new(p, out, || {})), stop: Stop::default(), mail: Mail::default() };
     let t = std::time::Instant::now();
     r.go();
     let p = r.get();
     p.save().unwrap();
-    println!("{:?}, bước {}, đã chứng minh: {}, token {} → {}, lỗi: {:?}", t.elapsed(), p.stage, p.graph.solved(), p.before, p.after, p.error);
+    println!("{:?}, step {}, proved: {}, token {} → {}, error: {:?}", t.elapsed(), p.stage, p.graph.solved(), p.before, p.after, p.error);
 }
 #[test] #[ignore] fn real_geometry() {
     let all = [
-        (3, "Cho tam giác ABC nhọn nội tiếp đường tròn (O), trực tâm H. Gọi D là điểm đối xứng của H qua BC. Chứng minh D nằm trên (O)."),
-        (1, "Tam giác ABC cân tại A có góc A bằng 36°, đường phân giác góc B cắt AC tại D. Tính góc BDC."),
-        (3, "Từ điểm A nằm ngoài đường tròn (O) kẻ hai tiếp tuyến AB, AC (B, C là tiếp điểm) và cát tuyến ADE không qua O. Gọi I là trung điểm DE. a) Chứng minh A, B, O, I, C cùng thuộc một đường tròn. b) Chứng minh AB² = AD·AE. c) Chứng minh IA là phân giác của góc BIC."),
+        (3, "Let ABC be an acute triangle inscribed in circle (O) with orthocentre H. Let D be the reflection of H in BC. Prove that D lies on (O)."),
+        (1, "Triangle ABC is isosceles at A with angle A equal to 36°, and the bisector of angle B meets AC at D. Find angle BDC."),
+        (3, "From a point A outside circle (O) draw the tangents AB, AC (B, C are the points of tangency) and a secant ADE not through O. Let I be the midpoint of DE. a) Prove that A, B, O, I, C lie on one circle. b) Prove that AB² = AD·AE. c) Prove that IA bisects angle BIC."),
         (2, "Let ABC be an acute-angled triangle with AB ≠ AC. The circle with diameter BC intersects the sides AB and AC at M and N respectively. Denote by O the midpoint of the side BC. The bisectors of the angles BAC and MON intersect at R. Prove that the circumcircles of the triangles BMR and CNR have a common point lying on the side BC."),
-        (0, "Cho tam giác ABC có ba cạnh a, b, c. Chứng minh a² + b² + c² < 2(ab + bc + ca)."),
+        (0, "Let a, b, c be the sides of triangle ABC. Prove that a² + b² + c² < 2(ab + bc + ca)."),
     ];
     std::thread::scope(|s| for (n, (kind, text)) in all.into_iter().enumerate() { s.spawn(move || {
         let ai = Ai::all(&crate::obj! { "cli" => "claude", "model" => "opus" });
@@ -191,8 +191,8 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
         let r = Run { ais: ai, down: Default::default(), room, stop: Stop::default(), mail: Mail::default() };
         r.go();
         let p = r.get();
-        println!("#{n} {:?}, bước {}, lỗi {:?}, token {}\n{}", t.elapsed(), p.stage, p.error, p.spent, p.log.iter().map(|l| format!("  [{} · {}] {}\n", l.who, l.kind, cut(&l.text.replace('\n', " / "), 900))).collect::<String>());
-        println!("{}\n{:?}\n{:?}\n{:?}\n", p.geo.iter().map(|g| format!("{} ⊢ {} [{} bước]\n", g.state, g.goal, g.rows.len())).collect::<String>(), p.text.subtitle, p.text.cards, p.text.proof);
+        println!("#{n} {:?}, step {}, error {:?}, token {}\n{}", t.elapsed(), p.stage, p.error, p.spent, p.log.iter().map(|l| format!("  [{} · {}] {}\n", l.who, l.kind, cut(&l.text.replace('\n', " / "), 900))).collect::<String>());
+        println!("{}\n{:?}\n{:?}\n{:?}\n", p.geo.iter().map(|g| format!("{} ⊢ {} [{} steps]\n", g.state, g.goal, g.rows.len())).collect::<String>(), p.text.subtitle, p.text.cards, p.text.proof);
         p.delete();
         assert!(a.unwrap().geometry == Some(kind > 0) && p.error.is_empty() && p.geo.len() >= kind.min(1) && (kind == 0 || p.solved()), "#{n}");
     }); });
@@ -208,7 +208,7 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
     assert!(test(sums, "sorry").is_err() && test("(x : ℝ) : 0 ≤ x ^ 2", "intro h\nhave := h 1\nnorm_num at this").is_err());
 }
 #[test] #[ignore] fn real_plan() {
-    let input = "Cho tam giác đều ABC. Các điểm A1, B1, C1 nằm bên trong tam giác ABC sao cho BA1 = A1C, CB1 = B1A, AC1 = C1B và ∠BA1C + ∠CB1A + ∠AC1B = 480°. Gọi A2 là giao điểm của BC1 và CB1, B2 là giao điểm của CA1 và AC1, C2 là giao điểm của AB1 và BA1. Chứng minh rằng nếu tam giác A1B1C1 không có hai cạnh nào bằng nhau thì các đường tròn ngoại tiếp của các tam giác AA1A2, BB1B2, CC1C2 cùng đi qua hai điểm chung.";
+    let input = "Let ABC be an equilateral triangle. Points A1, B1, C1 lie inside triangle ABC such that BA1 = A1C, CB1 = B1A, AC1 = C1B and ∠BA1C + ∠CB1A + ∠AC1B = 480°. Let A2 be the intersection of BC1 and CB1, B2 the intersection of CA1 and AC1, C2 the intersection of AB1 and BA1. Prove that if triangle A1B1C1 is scalene, then the circumcircles of triangles AA1A2, BB1B2, CC1C2 all pass through two common points.";
     let state = "a b c = ieq_triangle a b c; a1 = on_bline a1 b c; b1 = on_bline b1 c a; p = on_aline p a a1 c b a1; c1 = on_bline c1 a b, on_aline c1 a p a c b1; a2 = intersection_ll a2 b c1 c b1; b2 = intersection_ll b2 c a1 a c1; c2 = intersection_ll c2 a b1 b a1; x = on_circum x a a1 a2, on_circum x b b1 b2 ? cyclic c c1 c2 x";
     let stop = Stop::default();
     let g = geo::read(&format!("<geo>{state}</geo><where>\ninside a1 a b c\ninside b1 a b c\ninside c1 a b c\nangle b a1 c + c b1 a + a c1 b = 480\ndiffer a1 b1 b1 c1\ndiffer b1 c1 c1 a1\ndiffer c1 a1 a1 b1\n</where>"), &stop).unwrap().remove(0);
@@ -223,7 +223,7 @@ pub const TOLD: &str = "<title>Tổng hai số chẵn</title><abstract>Là số 
     println!("KẾT QUẢ {:?}", q.map(|q| q.map(|q| (q.checked, q.extra))));
 }
 fn stuck(ais: Vec<Arc<Ai>>, n: usize) -> Run {
-    let mut p = Project::new("Cho tam giác ABC có tâm nội tiếp I, tâm đường tròn chín điểm N. Chứng minh đường tròn chín điểm tiếp xúc với đường tròn nội tiếp.".into(), 3);
+    let mut p = Project::new("Let ABC be a triangle with incentre I and nine-point centre N. Prove that the nine-point circle is tangent to the incircle.".into(), 3);
     let state = "a b c = triangle a b c ? cong a b a c";
     p.geo = vec![crate::engine::project::Part { state: state.into(), goal: "AB = AC".into(), ..Default::default() }];
     (p.id, p.settled, p.geometry, p.stage) = (format!("fa{:x}{n}", std::process::id()), true, Some(true), 1);

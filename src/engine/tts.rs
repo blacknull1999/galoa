@@ -15,11 +15,11 @@ struct Tensor { dims: Vec<usize>, kind: u32, at: usize }
 struct Gguf { map: Arc<Map>, t: HashMap<String, Tensor>, base: usize, files: Vec<Vec<u8>> }
 struct Cur<'a>(&'a [u8], usize);
 impl Cur<'_> {
-    fn take(&mut self, n: usize) -> Res<&[u8]> { let b = self.1.checked_add(n).and_then(|e| self.0.get(self.1..e)).ok_or("tệp giọng đọc bị hỏng")?; self.1 += n; Ok(b) }
+    fn take(&mut self, n: usize) -> Res<&[u8]> { let b = self.1.checked_add(n).and_then(|e| self.0.get(self.1..e)).ok_or("The voice file is damaged")?; self.1 += n; Ok(b) }
     fn u32(&mut self) -> Res<u32> { Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap())) }
     fn u64(&mut self) -> Res<usize> { Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()) as usize) }
     fn text(&mut self) -> Res<String> { let n = self.u64()?; Ok(String::from_utf8_lossy(self.take(n)?).into_owned()) }
-    fn skip(&mut self, kind: u32) -> Res<()> { match kind { 0 | 1 | 7 => self.take(1).map(|_| ()), 2 | 3 => self.take(2).map(|_| ()), 4..=6 => self.take(4).map(|_| ()), 8 => self.text().map(|_| ()), 10..=12 => self.take(8).map(|_| ()), _ => Err("tệp giọng đọc lạ".into()) } }
+    fn skip(&mut self, kind: u32) -> Res<()> { match kind { 0 | 1 | 7 => self.take(1).map(|_| ()), 2 | 3 => self.take(2).map(|_| ()), 4..=6 => self.take(4).map(|_| ()), 8 => self.text().map(|_| ()), 10..=12 => self.take(8).map(|_| ()), _ => Err("Unknown voice file format".into()) } }
 }
 struct Map(&'static [u8]);
 impl Map {
@@ -30,7 +30,7 @@ impl Gguf {
     fn open(p: &Path) -> Res<Gguf> {
         let map = Map::open(p)?;
         let mut c = Cur(map.all(), 0);
-        if c.take(4)? != b"GGUF" { return Err("tệp giọng đọc bị hỏng".into()) }
+        if c.take(4)? != b"GGUF" { return Err("The voice file is damaged".into()) }
         c.u32()?;
         let (tensors, keys) = (c.u64()?, c.u64()?);
         let (mut names, mut files, mut ends) = (vec![], vec![], vec![]);
@@ -54,10 +54,10 @@ impl Gguf {
         Ok(Gguf { map, t, base, files })
     }
     fn raw(&self, k: &str, n: usize) -> Res<(usize, usize, u32)> {
-        let t = self.t.get(k).filter(|t| t.dims.iter().product::<usize>() == n).ok_or_else(|| format!("giọng đọc thiếu {k}"))?;
-        let size = match t.kind { 0 => n * 4, 1 | 30 => n * 2, 8 => n / 32 * 34, _ => return Err(format!("giọng đọc: kiểu số lạ ở {k}")) };
+        let t = self.t.get(k).filter(|t| t.dims.iter().product::<usize>() == n).ok_or_else(|| format!("voice file has no {k}"))?;
+        let size = match t.kind { 0 => n * 4, 1 | 30 => n * 2, 8 => n / 32 * 34, _ => return Err(format!("voice file: unknown number type in {k}")) };
         let at = self.base + t.at;
-        if at + size > self.map.all().len() { return Err("tệp giọng đọc bị hỏng".into()) }
+        if at + size > self.map.all().len() { return Err("The voice file is damaged".into()) }
         Ok((at, at + size, t.kind))
     }
     fn vec(&self, k: &str, n: usize) -> Res<Vec<f32>> {
@@ -74,7 +74,7 @@ impl Gguf {
     fn mat(&self, k: &str, n: usize, w: usize) -> Res<Mat> { let v = self.vec(k, n * w)?; Ok(Mat::small(n, w, vec![], |o, i| v[o * w + i])) }
     fn q8(&self, k: &str, n: usize, w: usize) -> Res<Q8> {
         let (at, _, kind) = self.raw(k, n * w)?;
-        if kind != 8 || w % 32 != 0 { return Err(format!("giọng đọc: {k} không phải 8 bit")) }
+        if kind != 8 || w % 32 != 0 { return Err(format!("voice file: {k} is not 8-bit")) }
         Ok(Q8 { n, w, at, map: self.map.clone() })
     }
 }
@@ -209,7 +209,7 @@ pub struct Tts { layers: Vec<Layer>, norm: Vec<f32>, small: Small, slot: Vec<f32
 #[derive(Clone, Copy)] pub struct Pick { pub heat: f32, pub seed: u64 }
 impl Default for Pick { fn default() -> Pick { Pick { heat: 0.8, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) } } }
 
-pub fn tokenizer(p: &Path) -> Res<String> { Gguf::open(p)?.files.into_iter().filter_map(|f| String::from_utf8(f).ok()).find(|f| f.contains("\"merges\"")).ok_or("tệp giọng đọc bị hỏng".into()) }
+pub fn tokenizer(p: &Path) -> Res<String> { Gguf::open(p)?.files.into_iter().filter_map(|f| String::from_utf8(f).ok()).find(|f| f.contains("\"merges\"")).ok_or("The voice file is damaged".into()) }
 
 impl Tts {
     pub fn load(p: &Path) -> Res<Tts> {
@@ -234,7 +234,7 @@ impl Tts {
         let mut audio = vec![];
         for i in 0..Q { let k = format!("{m}audio_embeddings.{i}.weight");
             let (at, _, kind) = g.raw(&k, CODES * H)?;
-            if kind != 1 { return Err(format!("giọng đọc: {k} không phải 16 bit")) }
+            if kind != 1 { return Err(format!("voice file: {k} is not 16-bit")) }
             audio.push(Half { at, map: g.map.clone() }) }
         Ok(Tts {
             layers, small, audio, norm: g.vec(&format!("{m}semantic_backbone.norm.weight"), H)?, slot: g.vec(&format!("{m}acoustic_decoder.slot_pos_emb.weight"), 17 * H)?, small_norm: g.vec(&format!("{m}acoustic_decoder.norm.weight"), H)?,

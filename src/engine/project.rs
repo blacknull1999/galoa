@@ -107,11 +107,11 @@ pub fn links(s: &str) -> Vec<(&str, &str)> { let (mut o, mut r) = (vec![], s); w
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn keeps_everything() {
-        let mut p = Project::new("Chứng minh tổng hai số chẵn là số chẵn".into(), 3);
+        let mut p = Project::new("Prove that the sum of two even numbers is even".into(), 3);
         assert!(!p.pasted);
         p.graph = super::super::graph::tests::sample();
-        p.text.cards.push(Card { name: "goal".into(), title: "T".into(), text: "[[Even'|chẵn]]".into() });
-        p.say("Direct", "say", "xin"); p.stage = 4; p.until = 5; p.checked = true; p.note = "n".into(); p.before = 9;
+        p.text.cards.push(Card { name: "goal".into(), title: "T".into(), text: "[[Even'|even]]".into() });
+        p.say("Direct", "say", "hello"); p.stage = 4; p.until = 5; p.checked = true; p.note = "n".into(); p.before = 9;
         p.files = vec!["a.png".into()]; p.sealed = "x".into(); p.told = vec![(0, p.text.clone())];
         let m = Mark { look: 4, at: vec![1.5, 2.0, 3.0] };
         p.geometry = Some(true); p.geo = vec![Part { state: "s".into(), given: vec!["g".into()], goal: "x".into(), hints: vec!["h".into()], place: vec!["order a b c".into()], at: vec![[0.1, -2.5e-7]], extra: vec![("X".into(), "y".into())], dots: vec![Dot { name: "A".into(), at: [1.0, 2.5], tag: [3.0, 4.0], new: true }], marks: vec![m.clone()], rows: vec![Row { no: "1".into(), claim: "c".into(), rule: "AA".into(), uses: "2".into(), marks: vec![m] }], checked: 7 }];
@@ -123,11 +123,11 @@ mod tests { use super::*;
     }
     #[test] fn speaks_other_languages() {
         let mut p = Project { lang: 3, stage: STAGES, ..Default::default() };
-        p.text.title = "Tổng".into();
-        assert!(!p.speak(3) && p.speak(0) && p.stage == STAGES - 1 && p.text.title == "Tổng");
+        p.text.title = "Total".into();
+        assert!(!p.speak(3) && p.speak(0) && p.stage == STAGES - 1 && p.text.title == "Total");
         (p.text.title, p.stage) = ("Sum".into(), STAGES);
-        assert!(!p.speak(3) && p.text.title == "Tổng" && p.title == "Tổng" && !p.speak(0) && p.text.title == "Sum" && p.stage == STAGES);
+        assert!(!p.speak(3) && p.text.title == "Total" && p.title == "Total" && !p.speak(0) && p.text.title == "Sum" && p.stage == STAGES);
     }
-    #[test] fn knows_lean() { assert!(is_lean("theorem a : 1 = 1 := rfl") && is_lean("import Mathlib\n@[simp] lemma b : x := y") && !is_lean("Cho a := 3. Chứng minh định lý theorem") && !is_lean("-- theorem a := b")); assert_eq!(Project::new("theorem a : 1 = 1 := rfl".into(), 0).title, "a") }
-    #[test] fn finds_links() { assert_eq!(links("x [[a|một]] y [[b]] [[hỏng"), [("a", "một"), ("b", "b")]) }
+    #[test] fn knows_lean() { assert!(is_lean("theorem a : 1 = 1 := rfl") && is_lean("import Mathlib\n@[simp] lemma b : x := y") && !is_lean("Let a := 3. Prove the theorem") && !is_lean("-- theorem a := b")); assert_eq!(Project::new("theorem a : 1 = 1 := rfl".into(), 0).title, "a") }
+    #[test] fn finds_links() { assert_eq!(links("x [[a|one]] y [[b]] [[broken"), [("a", "one"), ("b", "b")]) }
 }

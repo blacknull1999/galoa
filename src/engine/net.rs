@@ -44,7 +44,7 @@ impl Resp {
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn https_only() { assert!(send("GET", "http://example.com/", &[], &[], 9).is_err_and(|e| e == "NO_HTTPS")); assert!(loopback("127.0.0.1") && !loopback("127.0.0.1.evil.vn")); for (h, ok) in [("192.168.1.9", true), ("10.0.0.2", true), ("nas.local", true), ("8.8.8.8", false), ("192.168.1.9.evil.vn", false)] { assert_eq!(near(h), ok, "{h}") } }
-    #[test] fn survives_no_network() { let t = std::time::Instant::now(); assert!(send("GET", "https://khong-co.invalid/", &[], &[], 3000).is_err() && t.elapsed().as_secs() < 15); }
+    #[test] fn survives_no_network() { let t = std::time::Instant::now(); assert!(send("GET", "https://missing.invalid/", &[], &[], 3000).is_err() && t.elapsed().as_secs() < 15); }
     #[test] fn urls() {
         let u = url("https://a.b:8443/v1?x=1#y").unwrap(); assert_eq!((u.https, &*u.host, u.port, &*u.path), (true, "a.b", 8443, "/v1?x=1"));
         assert_eq!(url("http://x?q").unwrap().path, "/?q");

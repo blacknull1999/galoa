@@ -1,4 +1,4 @@
-bai,ket_qua,da_kiem,so_lan_thu,giay,diem_phu
+problem,result,verified,attempts,seconds,auxiliary_points
 translated_imo_2000_p1,proved,True,0,0.001,
 translated_imo_2000_p6,proved,True,0,0.004,
 translated_imo_2002_p2a,proved,True,0,0.0,

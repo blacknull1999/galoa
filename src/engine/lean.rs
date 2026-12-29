@@ -81,7 +81,7 @@ pub fn save_snap() -> Result<(), String> {
     let (code, o, e) = run(&room.0, &["--incr-header-save=serve.snap", "Serve.lean"], LIMIT, &|| false)?;
     if code != 0 { return Err(format!("{o}{e}")) }
     for n in ["serve.snap.deps", "serve.snap"] { fs::rename(room.0.join(n), tool().join(n)).map_err(|e| e.to_string())?; }
-    super::log::time("lean lưu", from, "");
+    super::log::time("lean save", from, "");
     Ok(())
 }
 struct Server { quick: bool, talk: Talk, _room: Room, id: usize, used: Instant }
@@ -128,7 +128,7 @@ fn server(side: bool, stop: &dyn Fn() -> bool) -> Result<std::sync::MutexGuard<'
         std::thread::sleep(Duration::from_millis(10))
     }
 }
-pub fn open(side: bool, stop: &dyn Fn() -> bool) -> Result<(), String> { let mut s = server(side, stop)?; if s.is_none() { let mut n = Server::open()?; let from = Instant::now(); n.ask("", Path::new(""), &|| false)?; super::log::time("lean mở", from, if n.quick { "từ bản lưu" } else { "đầy đủ" }); *s = Some(n) } Ok(()) }
+pub fn open(side: bool, stop: &dyn Fn() -> bool) -> Result<(), String> { let mut s = server(side, stop)?; if s.is_none() { let mut n = Server::open()?; let from = Instant::now(); n.ask("", Path::new(""), &|| false)?; super::log::time("lean open", from, if n.quick { "from the snapshot" } else { "full" }); *s = Some(n) } Ok(()) }
 pub fn check(code: &str, full: bool, stop: &dyn Fn() -> bool) -> Result<Check, String> { check_on(false, code, full, stop) }
 pub fn check_aside(code: &str, full: bool, stop: &dyn Fn() -> bool) -> Result<Check, String> { check_on(true, code, full, stop) }
 fn check_on(side: bool, code: &str, full: bool, stop: &dyn Fn() -> bool) -> Result<Check, String> {
@@ -149,7 +149,7 @@ fn check_on(side: bool, code: &str, full: bool, stop: &dyn Fn() -> bool) -> Resu
             *s = Some(Server::open()?); r = s.as_mut().unwrap().ask(code, &out, stop)
         } }
         if r.as_ref().is_err_and(|e| e != "STOPPED") { *s = None }
-        super::log::time(if side { "lean phụ" } else { "lean" }, from, &format!("chờ {:.1}", wait.as_secs_f32()));
+        super::log::time(if side { "lean side" } else { "lean" }, from, &format!("waited {:.1}", wait.as_secs_f32()));
         r?
     };
     if !v.s("error").is_empty() { return Err(v.s("error").chars().take(600).collect()) }
@@ -178,7 +178,7 @@ fn compile(code: &str, stop: &dyn Fn() -> bool) -> Result<Check, String> {
     fs::write(room.0.join("Sol.lean"), format!("{head}{code}\n")).map_err(|e| e.to_string())?;
     let from = Instant::now();
     let (exit, o, e) = run(&room.0, &["--json", "-o", "Sol.olean", "Sol.lean"], LIMIT, stop)?;
-    super::log::time("lean kiểm cuối", from, "biên dịch");
+    super::log::time("lean final check", from, "compile");
     let mut c = Check { ok: exit == 0, ..Default::default() };
     for l in o.lines() {
         let Some(v) = parse(l).filter(|v| v.has("severity")) else { continue };
@@ -193,7 +193,7 @@ fn compile(code: &str, stop: &dyn Fn() -> bool) -> Result<Check, String> {
         let load = format!("--incr-load={}", snap().display());
         let args = [&*load, "Serve.lean"];
         let (_, o, e) = run(&room.0, &args[!snap().is_file() as usize..], LIMIT, stop)?;
-        super::log::time("lean kiểm cuối", from, "nhân Lean kiểm lại");
+        super::log::time("lean final check", from, "kernel recheck");
         let mut r = fs::read_to_string(room.0.join("out.txt")).ok().and_then(|s| Raw::read(&s)).ok_or_else(|| format!("export: {}", format!("{o}{e}").chars().take(600).collect::<String>()))?;
         for d in &mut r.decls { d.from = d.from.saturating_sub(skip); d.to = d.to.saturating_sub(skip) }
         c.raw = Some(r);
@@ -292,29 +292,29 @@ mod tests { use super::*;
         assert_eq!(body("```lean\nimport Mathlib\n\ntheorem x : a := b\n```"), "theorem x : a := b");
     }
     #[test] #[ignore] fn real_lean() {
-        let t = Instant::now(); save_snap().unwrap(); println!("bản lưu: {:?}", t.elapsed());
+        let t = Instant::now(); save_snap().unwrap(); println!("snapshot: {:?}", t.elapsed());
         let go = |what: &str, code: &str, full: bool| { let t = Instant::now(); let c = check(code, full, &|| false).unwrap(); println!("{what}: {:?}", t.elapsed()); c };
         let sum = "theorem goal (a b : Nat) : a + b = b + a := by omega";
-        let c = go("lần đầu", sum, true);
+        let c = go("first time", sum, true);
         let near = c.raw.unwrap();
         assert!(c.ok && near.find("goal").unwrap().from == 1, "{:?}", c.msgs);
-        let c = go("lần sau", "\ntheorem goal (a b : Nat) : a = b := by\n  omega", true);
+        let c = go("next time", "\ntheorem goal (a b : Nat) : a = b := by\n  omega", true);
         assert!(!c.ok && c.msgs[0].line == 3, "{:?}", c.msgs);
-        assert!(go("khai báo", "theorem cu : 1 = 1 := rfl", false).ok && !go("đoạn sau", "theorem moi : 1 = 1 := cu", false).ok && go("trùng tên", "theorem cu : 2 = 2 := rfl", false).ok);
+        assert!(go("declare", "theorem old : 1 = 1 := rfl", false).ok && !go("later part", "theorem new : 1 = 1 := old", false).ok && go("same name", "theorem old : 2 = 2 := rfl", false).ok);
         let t = Instant::now();
         assert_eq!(check("theorem lau : 1 = 1 := by\n  first | (have : (List.range 3000).foldl (· + ·) 0 = 1 := by decide) | rfl", false, &|| t.elapsed().as_millis() > 60).err().as_deref().unwrap_or("STOPPED"), "STOPPED");
-        assert!(!go("sau khi dừng", "theorem x : 1 = 2 := rfl", false).ok);
+        assert!(!go("after stopping", "theorem x : 1 = 2 := rfl", false).ok);
         let t = Instant::now();
         let far = check_fresh(sum, &|| false).unwrap().raw.unwrap();
-        println!("kiểm sạch: {:?}", t.elapsed());
+        println!("clean check: {:?}", t.elapsed());
         let g = |r: &Raw| { let d = r.find("goal").unwrap(); (d.sig.clone(), d.axioms.clone()) };
         assert_eq!(g(&near), g(&far));
         if has_mathlib() {
-            let c = go("với Mathlib", "theorem goal (x : ℝ) (h : 0 < x) : 2 ≤ x + 1 / x := by\n  have : 0 ≤ (x - 1)^2 / x := by positivity\n  have h2 : (x - 1)^2 / x = x + 1 / x - 2 := by field_simp; ring\n  linarith", true);
+            let c = go("with Mathlib", "theorem goal (x : ℝ) (h : 0 < x) : 2 ≤ x + 1 / x := by\n  have : 0 ≤ (x - 1)^2 / x := by positivity\n  have h2 : (x - 1)^2 / x = x + 1 / x - 2 := by field_simp; ring\n  linarith", true);
             assert!(c.ok, "{}", c.say(900));
             let t = Instant::now();
             let r = search("prime infinite", 5);
-            println!("tìm {:?}\n{}", t.elapsed(), r.join("\n"));
+            println!("search {:?}\n{}", t.elapsed(), r.join("\n"));
             assert!(!r.is_empty());
         }
     }

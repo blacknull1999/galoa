@@ -17,7 +17,7 @@ pub fn data_dir() -> PathBuf {
         if let Some(d) = std::env::var_os("GALOA_DATA") { return d.into() }
         let (new, old) = (std::env::home_dir().unwrap_or_default().join(".galoa-app").join("data"), PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(crate::ID));
         if new.exists() || !old.exists() { return new }
-        let t = old.join(format!("thu-{}", std::process::id()));
+        let t = old.join(format!("test-{}", std::process::id()));
         let boxed = fs::write(&t, "").and_then(|_| t.canonicalize()).map_or(true, |p| p.to_string_lossy().to_lowercase().contains("\\packages\\"));
         let _ = fs::remove_file(&t);
         if !boxed && new.parent().is_some_and(|p| fs::create_dir_all(p).is_ok()) && fs::rename(&old, &new).is_ok() { new } else { old }

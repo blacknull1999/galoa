@@ -106,7 +106,7 @@ impl Ai {
         let from = std::time::Instant::now();
         let r = self.through(system, turns, files, effort, door, stop, serve);
         let what = system.chars().take(60).collect::<String>();
-        super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {} token · {what}", self.title(), r.tokens), Err(e) => format!("{} · {e} · {what}", self.title()) });
+        super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {} tokens · {what}", self.title(), r.tokens), Err(e) => format!("{} · {e} · {what}", self.title()) });
         r
     }
     #[allow(clippy::too_many_arguments)]
@@ -282,7 +282,7 @@ mod tests { use super::*;
         }); });
     }
     #[test] #[ignore] fn real_gate() {
-        let (p, k) = rows(&store::load("ai.json")).into_iter().find(|r| r.0.key).expect("chưa agent nào có khoá");
+        let (p, k) = rows(&store::load("ai.json")).into_iter().find(|r| r.0.key).expect("no agent has a key");
         std::thread::scope(|s| for cli in 0..3 { let a = Ai::new(&Pick { cli, model: if cli == CODEX { MODEL.into() } else { "haiku".into() }, ..p.clone() }, &k); s.spawn(move || real(&a)); });
     }
     fn real(a: &Ai) {
@@ -300,7 +300,7 @@ mod tests { use super::*;
         if !a.hands() { return }
         let (d, mut seen) = (super::super::tools::Door::open().unwrap(), vec![]);
         let r = a.work("You check Lean code with your tools.", &[user("Compile `theorem a : 1 = 1 := rfl` with the tool lean, then repeat the code word it returns.")], "low", &d.url(), &Stop::default(), &mut || d.serve(&mut |n, x| { seen.push((n.to_string(), x.to_string())); "The code word is MANGO-71.".into() }));
-        println!("{} · công cụ · {seen:?} · {r:?}", TOOL_NAMES[a.tool]);
+        println!("{} · tool · {seen:?} · {r:?}", TOOL_NAMES[a.tool]);
         assert!(r.unwrap().text.contains("MANGO-71") && seen.iter().any(|x| x.0 == "lean" && x.1.contains("theorem a")));
     }
     #[test] fn old_seats_become_agents() {
@@ -318,15 +318,15 @@ mod tests { use super::*;
         for _ in 0..9 { change(&mut c, 0, Tweak::Less) } assert_eq!(picks(&c).len(), 1);
     }
     #[test] fn keys_stay_out_of_the_command() {
-        let k = Secret::new("khoa-bi-mat".into()).lock().unwrap();
+        let k = Secret::new("secret-key".into()).lock().unwrap();
         let a = Ai::new(&Pick { cli: CODEX, model: "m".into(), key: true, ..Pick::default() }, &k);
         let mut c = std::process::Command::new("x"); a.codex(&mut c, "low", "").unwrap();
         let s = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
-        assert!(s.contains("https://api.openai.com/v1") && !s.contains("khoa-bi-mat") && c.get_envs().any(|e| e.0 == "GALOA_KEY"));
+        assert!(s.contains("https://api.openai.com/v1") && !s.contains("secret-key") && c.get_envs().any(|e| e.0 == "GALOA_KEY"));
         assert!(Ai::new(&Pick { cli: CODEX, base: "http://a.b".into(), key: true, ..Pick::default() }, &k).own().is_err());
         assert!(Ai::new(&Pick { cli: CLAUDE, ..Pick::default() }, "").own().unwrap().is_none());
     }
     #[test] fn knows_who_is_signed_out() { assert!(signed_out("Not logged in") && signed_out("{\n  \"loggedIn\": false,") && !signed_out("Logged in using ChatGPT") && !signed_out("{\"loggedIn\": true}") && !signed_out("error: unknown command")) }
-    #[test] fn finds_json() { assert_eq!(json("Đây: ```json\n{\"a\":\"}{\",\"b\":[1]}\n``` {x").unwrap().dump(), "{\"a\":\"}{\",\"b\":[1]}"); assert!(json("{không}").is_none()) }
+    #[test] fn finds_json() { assert_eq!(json("Here: ```json\n{\"a\":\"}{\",\"b\":[1]}\n``` {x").unwrap().dump(), "{\"a\":\"}{\",\"b\":[1]}"); assert!(json("{no}").is_none()) }
     #[test] fn stops_children() { let s = Stop::default(); let c = s.child(); s.now(); assert!(c.on() && s.child().on()) }
 }

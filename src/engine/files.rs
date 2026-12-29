@@ -20,7 +20,7 @@ pub fn keep(dir: &Path, name_: &str, b: &[u8]) -> Result<std::path::PathBuf, Str
     if !all().contains(&&*ext) || !head.iter().any(|h| b.starts_with(h)) || ext == "webp" && b.get(8..12) != Some(b"WEBP") { return Err(format!("BAD_ATTACH|{n}")) }
     let odd = { let u = stem.split('.').next().unwrap_or("").trim().to_uppercase(); matches!(&*u, "" | "CON" | "PRN" | "AUX" | "NUL") || (u.starts_with("COM") || u.starts_with("LPT")) && u.chars().count() == 4 };
     fs::create_dir_all(dir).map_err(|_| "NO_SAVE")?;
-    let p = dir.join(format!("{}.{ext}", if odd { "tep" } else { &stem }));
+    let p = dir.join(format!("{}.{ext}", if odd { "file" } else { &stem }));
     fs::write(&p, b).map_err(|_| "NO_SAVE")?;
     fits(&p.display().to_string()).inspect_err(|_| { let _ = fs::remove_file(&p); })?;
     Ok(p)
@@ -48,8 +48,8 @@ mod tests { use super::*;
     #[test] fn packs() { assert_eq!(["", "a", "ab", "abc", "abcd"].map(|s| base64(s.as_bytes())), ["", "YQ==", "YWI=", "YWJj", "YWJjZA=="]) }
     #[test] fn keeps_only_safe_files() {
         let d = std::env::temp_dir().join(format!("{}-web-{}", crate::ID, std::process::id()));
-        for (n, b) in [("a.exe", &b"MZ"[..]), ("a.png", b"MZ"), ("a.pdf", b"<html>"), ("khong-duoi", b"x"), ("a.txt", b"\0\x01"), ("a.webp", b"RIFF0000AVI "), ("x.png.exe", b"\x89PNG\r\n\x1a\n"), ("a.html", b"<p>"), ("", b"")] { assert!(keep(&d, n, b).is_err(), "{n}") }
-        for (n, b, want) in [("../../đề bài.md", &b"xin"[..], "đề bài.md"), ("C:\\x\\CON.txt", b"a", "tep.txt"), ("..txt", b"a", "tep.txt"), ("Đề.PDF", b"%PDF-1.7", "Đề.pdf"), ("a:b?.lean", b"x", "ab.lean")] { let p = keep(&d, n, b).unwrap(); assert!(p.parent() == Some(&d) && p.file_name().unwrap() == want && p.is_file(), "{n}") }
+        for (n, b) in [("a.exe", &b"MZ"[..]), ("a.png", b"MZ"), ("a.pdf", b"<html>"), ("no-extension", b"x"), ("a.txt", b"\0\x01"), ("a.webp", b"RIFF0000AVI "), ("x.png.exe", b"\x89PNG\r\n\x1a\n"), ("a.html", b"<p>"), ("", b"")] { assert!(keep(&d, n, b).is_err(), "{n}") }
+        for (n, b, want) in [("../../đề bài.md", &b"xin"[..], "đề bài.md"), ("C:\\x\\CON.txt", b"a", "file.txt"), ("..txt", b"a", "file.txt"), ("Đề.PDF", b"%PDF-1.7", "Đề.pdf"), ("a:b?.lean", b"x", "ab.lean")] { let p = keep(&d, n, b).unwrap(); assert!(p.parent() == Some(&d) && p.file_name().unwrap() == want && p.is_file(), "{n}") }
         fs::remove_dir_all(d).unwrap();
     }
     #[test] fn joins_and_refuses() {
@@ -59,7 +59,7 @@ mod tests { use super::*;
         let (t, p, z) = (f("đề.txt", "xin\r\nchào".as_bytes()), f("b.PDF", b"%PDF"), f("c.zip", &[80, 0, 1]));
         assert_eq!(join("hỏi", &[t.clone(), p.clone()]).unwrap(), ("hỏi\n\n[đề.txt]\nxin\nchào".into(), vec![p.clone()]));
         assert_eq!(join(" ", &[t]).unwrap().0, "xin\nchào");
-        assert!(fits(&p).is_ok() && fits(&z).unwrap_err().starts_with("BAD_ATTACH") && fits("khong-co.txt").unwrap_err().starts_with("NO_ATTACH"));
+        assert!(fits(&p).is_ok() && fits(&z).unwrap_err().starts_with("BAD_ATTACH") && fits("missing.txt").unwrap_err().starts_with("NO_ATTACH"));
         assert!(Media::open(&p).unwrap().block().dump().contains("application/pdf") && Media::open(&p).unwrap().block().dump().contains("JVBE"));
         fs::remove_dir_all(d).unwrap();
     }

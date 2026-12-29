@@ -478,12 +478,12 @@ mod tests { use super::*;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = l.local_addr().unwrap();
         let k = d.clone();
-        std::thread::spawn(move || web(l, "ma-thu-mot-hai-ba".into(), k));
+        std::thread::spawn(move || web(l, "test-code-one-two-three".into(), k));
         let get = |way: &str, path: &str, t: &str, b: &str| { let mut s = std::net::TcpStream::connect(at).unwrap(); write!(s, "{way} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {t}\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap(); let mut o = String::new(); s.read_to_string(&mut o).unwrap(); o };
-        let t = "ma-thu-mot-hai-ba";
-        assert!(get("GET", "/v1", "ma-thu-mot-hai-bo", "").starts_with("HTTP/1.1 401"));
+        let t = "test-code-one-two-three";
+        assert!(get("GET", "/v1", "test-code-one-two-threx", "").starts_with("HTTP/1.1 401"));
         assert!(get("GET", "/v1", t, "").contains("install_lean"));
-        assert!(get("POST", "/v1/voices", t, "").contains("vi") && get("POST", "/v1/wait", t, "{}").starts_with("HTTP/1.1 422") && get("POST", "/v1/khong", t, "{}").starts_with("HTTP/1.1 404") && get("POST", "/v1/list", t, "[").starts_with("HTTP/1.1 400"));
+        assert!(get("POST", "/v1/voices", t, "").contains("vi") && get("POST", "/v1/wait", t, "{}").starts_with("HTTP/1.1 422") && get("POST", "/v1/missing", t, "{}").starts_with("HTTP/1.1 404") && get("POST", "/v1/list", t, "[").starts_with("HTTP/1.1 400"));
         assert!(get("POST", "/mcp", t, r#"{"id":1,"method":"ping"}"#).contains("result"));
     }
 }

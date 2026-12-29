@@ -166,7 +166,7 @@ impl Raw {
 struct Bin(HashMap<String, Raw>);
 type Res<T> = Result<T, String>;
 impl Bin {
-    fn raw(&mut self, k: &str, n: usize) -> Res<Raw> { self.0.remove(k).filter(|r| r.len() == n).ok_or_else(|| format!("mô hình thiếu {k}")) }
+    fn raw(&mut self, k: &str, n: usize) -> Res<Raw> { self.0.remove(k).filter(|r| r.len() == n).ok_or_else(|| format!("speech model has no {k}")) }
     fn vec(&mut self, k: &str, n: usize) -> Res<Vec<f32>> { let r = self.raw(k, n)?; let w = n / r.rows(); Ok((0..n).map(|i| r.at(i / w, i % w)).collect()) }
     fn row(&mut self, k: &str, at: usize, n: usize) -> Res<Vec<f32>> { let r = self.0.remove(k).filter(|r| r.rows() > at && r.len() == r.rows() * n).ok_or("BAD_FILE")?; Ok((0..n).map(|i| r.at(at, i)).collect()) }
     fn gate(&mut self, k: &str) -> Res<Mat> { let (r, b) = (self.raw(&format!("decoder.lstm.weight_{k}_l0"), 4 * DD * DD)?, self.vec(&format!("decoder.lstm.bias_{k}_l0"), 4 * DD)?); Ok(Mat::small(4 * DD, DD, b, |o, i| r.at(o, i))) }
@@ -194,7 +194,7 @@ impl Bin {
 struct Src(BufReader<File>, usize, usize);
 impl Src {
     fn take(&mut self, n: usize) -> Res<Vec<u8>> {
-        if n > self.2 - self.1 { return Err("mô hình bị cụt".into()) }
+        if n > self.2 - self.1 { return Err("The speech model is truncated".into()) }
         let mut b = vec![0; n];
         self.0.read_exact(&mut b).map_err(|e| e.to_string())?;
         self.1 += n;
@@ -224,13 +224,13 @@ fn open(path: &Path) -> Res<(Bin, Meta, Vec<String>)> {
     for _ in 0..s.u32()? {
         let (name, int, nd) = (s.text()?, s.u8()? == 1, s.u8()?);
         let dims = (0..nd).map(|_| s.u32()).collect::<Res<Vec<_>>>()?;
-        let len: usize = dims.iter().try_fold(1usize, |a, d| a.checked_mul(*d)).filter(|l| *l > 0 && *l < 1 << 28).ok_or("mô hình hỏng")?;
+        let len: usize = dims.iter().try_fold(1usize, |a, d| a.checked_mul(*d)).filter(|l| *l > 0 && *l < 1 << 28).ok_or("The speech model is damaged")?;
         let w = len / dims.first().copied().unwrap_or(1);
         let mut r = Raw { dims, wide: w, bits: 0, group: 1, data: vec![], scale: vec![] };
         if int {
             (r.bits, r.group) = (s.u8()?, s.u32()?);
             let short = s.u8()? == 1;
-            if !matches!(r.bits, 4 | 8) || r.group == 0 || r.group > 1 << 20 { return Err("mô hình hỏng".into()) }
+            if !matches!(r.bits, 4 | 8) || r.group == 0 || r.group > 1 << 20 { return Err("The speech model is damaged".into()) }
             s.align()?;
             r.wide = w.div_ceil(r.group) * r.group;
             let len = r.rows() * r.wide;
@@ -580,7 +580,7 @@ mod tests { use super::*;
                 let (a, b) = (flat(&got), flat(want));
                 let mut row: Vec<usize> = (0..=b.len()).collect();
                 for (i, a) in a.iter().enumerate() { let mut last = row[0]; row[0] = i + 1; for (j, b) in b.iter().enumerate() { let c = (last + (a != b) as usize).min(row[j] + 1).min(row[j + 1] + 1); last = row[j + 1]; row[j + 1] = c } }
-                println!("{lang} sai {:.0}% | {:.1}s nghe {:?}, nạp {load:?}\n   {got}\n   {want}", 100.0 * row[b.len()] as f32 / b.len().max(1) as f32, x.len() as f32 / 16000.0, t.elapsed());
+                println!("{lang} wrong {:.0}% | {:.1}s heard in {:?}, loaded in {load:?}\n   {got}\n   {want}", 100.0 * row[b.len()] as f32 / b.len().max(1) as f32, x.len() as f32 / 16000.0, t.elapsed());
             }
         }
     }

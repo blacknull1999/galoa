@@ -71,11 +71,11 @@ mod tests { use super::*;
     #[test] fn answers_tools_only_with_the_code() {
         let d = Door::open().unwrap();
         let (u, mut seen) = (d.url(), vec![]);
-        let mut call = |n: &str, a: &str| { seen.push(format!("{n}:{a}")); "được".to_string() };
-        assert!(post(&u, "/doan-mo", "{\"id\":1,\"method\":\"tools/list\"}", &d, &mut call).starts_with("HTTP/1.1 404"));
+        let mut call = |n: &str, a: &str| { seen.push(format!("{n}:{a}")); "accepted".to_string() };
+        assert!(post(&u, "/guess", "{\"id\":1,\"method\":\"tools/list\"}", &d, &mut call).starts_with("HTTP/1.1 404"));
         assert!(post(&u, &d.path.clone(), "{\"id\":1,\"method\":\"tools/list\"}", &d, &mut call).contains("inputSchema"));
         assert!(post(&u, &d.path.clone(), "{\"method\":\"notifications/initialized\"}", &d, &mut call).starts_with("HTTP/1.1 202"));
-        assert!(post(&u, &d.path.clone(), "{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"lean\",\"arguments\":{\"code\":\"theorem a\"}}}", &d, &mut call).contains("được"));
+        assert!(post(&u, &d.path.clone(), "{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"lean\",\"arguments\":{\"code\":\"theorem a\"}}}", &d, &mut call).contains("accepted"));
         assert!(post(&u, &d.path.clone(), "{\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"shell\",\"arguments\":{}}}", &d, &mut call).contains("no such tool"));
         assert_eq!(seen, ["lean:theorem a"]);
     }
