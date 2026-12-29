@@ -36,11 +36,12 @@ impl Room { fn new() -> Result<Room, String> { static N: AtomicUsize = AtomicUsi
 impl Drop for Room { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 pub fn sweep() { let _ = fs::remove_dir_all(store::dir().join("work")); }
 
+#[cfg(test)] #[test] fn sees_the_memory() { assert!((1_000..100_000_000).contains(&crate::os::memory())) }
 fn command(dir: &Path, args: &[&str]) -> Result<std::process::Command, String> {
     let exe = exe("lean").ok_or("NO_LEAN")?;
     let path = std::env::join_paths([dir.to_path_buf(), tool()].into_iter().chain(libs())).map_err(|e| e.to_string())?;
     let mut c = proc::quiet(&exe);
-    c.args(["-M", "8192", "-j", "2"]).args(args).current_dir(dir).env("LEAN_PATH", path);
+    c.args(["-M", &(crate::os::memory().max(16_384) + 8_192).to_string(), "-j", "2"]).args(args).current_dir(dir).env("LEAN_PATH", path);
     for k in ["LEAN_SRC_PATH", "LEAN_SYSROOT", "LEAN_CC"] { c.env_remove(k); }
     Ok(c)
 }

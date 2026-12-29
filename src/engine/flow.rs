@@ -16,7 +16,7 @@ impl Slot {
 }
 pub const SURE: &str = "LEAN|";
 const FACTS: usize = 4_000;
-const CHAIN: usize = 5_000;
+const CHAIN: usize = 30_000;
 fn denial(code: &str, name: &str, body: &str) -> String { format!("{}\n\ntheorem goal_is_false : ¬ (type_of% @{name}) := by\n{}\n", code.trim_end(), body.lines().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n")) }
 fn denied(r: &Raw) -> Res<()> {
     let d = r.find("goal_is_false").ok_or("the theorem goal_is_false is missing")?;

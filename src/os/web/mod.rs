@@ -20,6 +20,7 @@ pub fn data_dir() -> PathBuf { PathBuf::new() }
 pub fn write_private(_: &Path, _: &[u8]) -> io::Result<()> { Err(io::ErrorKind::Unsupported.into()) }
 pub fn crypt(_: &mut [u8], _: bool) -> Option<Vec<u8>> { None }
 pub fn zone() -> i64 { 0 }
+pub fn memory() -> u64 { 0 }
 pub fn remove() {}
 pub fn open_pack(_: &Path) -> bool { false }
 pub struct Job;

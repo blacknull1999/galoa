@@ -100,4 +100,9 @@ pub fn zone() -> i64 {
     let mut o = Tm { parts: [0; 9], off: 0, name: std::ptr::null() };
     unsafe { let t = time(std::ptr::null_mut()); if localtime_r(&t, &mut o).is_null() { 0 } else { o.off as i64 } }
 }
+pub fn memory() -> u64 {
+    extern "C" { fn sysconf(n: c_int) -> std::ffi::c_long; }
+    let (pages, size) = if cfg!(target_os = "linux") { (85, 30) } else { (200, 29) };
+    unsafe { (sysconf(pages).max(0) as u64 * sysconf(size).max(0) as u64) >> 20 }
+}
 pub fn console() {}

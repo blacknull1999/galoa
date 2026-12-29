@@ -121,14 +121,15 @@ partial def Line.write (pad : String) : Line → String
   | .leaf s => pad ++ s
   | .node s r => pad ++ s ++ String.join (r.toList.map fun l => "\n" ++ if r.size == 1 then l.write pad else pad ++ "· " ++ ((l.write (pad ++ "  ")).drop (pad.length + 2)).toString)
 
-structure Hunt where
-  steps : Std.HashMap String Syntax := {}
-  lost : Std.HashMap (Expr × Nat) Nat := {}
-  tried : Nat := 0
 structure Move where
   cost : Nat
   step : String
   goals : List MVarId
+structure Hunt where
+  steps : Std.HashMap String Syntax := {}
+  lost : Std.HashMap (Expr × Nat) Nat := {}
+  tried : Nat := 0
+  ranked : Std.HashMap (Expr × Nat) (Array Move) := {}
 abbrev HuntM := ReaderT (Nat × Std.HashSet Name) (StateRefT Hunt TacticM)
 
 def late : HuntM Bool := do return (← IO.monoMsNow) > (← read).1
@@ -174,8 +175,13 @@ def around (g : MVarId) : MetaM NameSet := g.withContext do
   for h in ← getLCtx do unless h.isImplementationDetail do o := o ++ (← instantiateMVars h.type).getUsedConstantsAsSet
   return o
 
-def moves (g : MVarId) (above : List Expr) (most : Nat) : HuntM (Array Move) := do
+def wraps (old new : Expr) (known : NameSet) : Bool :=
+  let l := new.getUsedConstantsAsSet
+  old.getUsedConstantsAsSet.toList.all l.contains && l.toList.any (!known.contains ·)
+def moves (g : MVarId) (most : Nat) : HuntM (Array Move) := do
   let type ← goalOf g
+  let key := (type, (← g.getDecl).lctx.decls.size)
+  if let some l := (← get).ranked[key]? then return l.take most
   let found ← try (g.withContext (LibrarySearch.libSearchFindDecls type) : TacticM _) catch _ => pure #[]
   let hints := (← read).2
   let known ← around g
@@ -197,25 +203,28 @@ def moves (g : MVarId) (above : List Expr) (most : Nat) : HuntM (Array Move) := 
       for k in goals do
         let t ← goalOf k
         unless ← (isFact k : TacticM _) do fair := false
-        if t.hasExprMVar || above.contains t || t == type then fair := false
+        if t.hasExprMVar || t == type || wraps type t known then fair := false
         cost := cost + 12 + size t + 5 * (t.getUsedConstantsAsSet.toList.filter (!known.contains ·)).length
       if fair then o := o.push { cost, step, goals }
       if fair && goals.isEmpty then kept.restore; return #[{ cost := 0, step, goals }]
     kept.restore
-  return (o.qsort fun a b => a.cost < b.cost).take most
+  let l := o.qsort fun a b => a.cost < b.cost
+  unless ← late do modify fun h => { h with ranked := h.ranked.insert key l }
+  return l.take most
 
 partial def solve (g : MVarId) (depth : Nat) (above : List Expr) : HuntM (Option Line) := g.withContext do
   if ← late then return none
   let type ← goalOf g
   if type.isForall || type.isLet then
     if let some [k] ← play "intros" g 1000 then return (← solve k depth above).map fun l => .node "intros" #[l]
+  if above.contains type then return none
   let key := (type, (← getLCtx).decls.size)
   if (← get).lost[key]?.any (· ≥ depth) then return none
   if let some l ← close g then return some l
   if type.isAppOf ``And || type.isAppOf ``Iff then
     if let some l ← play "constructor" g 1000 then return ← all "constructor" l depth above
   if depth > 0 then
-    for m in ← moves g above (if depth > 2 then 12 else 8) do
+    for m in ← moves g (if depth > 2 then 12 else 8) do
       if ← late then return none
       let kept ← (saveState : TacticM _)
       if let some l ← play m.step g 2000 then
@@ -239,7 +248,7 @@ where all (step : String) (goals : List MVarId) (depth : Nat) (above : List Expr
 
 def starts (g : MVarId) : HuntM (Array String) := do
   let mut o := #[]
-  for m in ← moves g [] 10 do
+  for m in ← moves g 10 do
     let kept ← (saveState : TacticM _)
     if let some l ← play m.step g 2000 then
       let mut left := #[]

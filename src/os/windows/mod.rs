@@ -103,6 +103,12 @@ pub fn save(name: &str) -> Result<Option<PathBuf>, String> { unsafe {
 } }
 pub fn shown(exe: &Path, args: &[&str]) -> Command { let mut c = Command::new(exe); c.args(args).creation_flags(0x10); c }
 pub fn get_cli(name: &str) -> Command { shown(Path::new("powershell"), &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", if name == "codex" { "npm install -g @openai/codex; pause" } else if name == "hermes" { "Start-Process https://github.com/theblacknull/app-skill/tree/main/app-mau/galoa-bubble" } else { "irm https://claude.ai/install.ps1 | iex; pause" }]) }
+pub fn memory() -> u64 {
+    #[link(name = "kernel32")] extern "system" { fn GetPhysicallyInstalledSystemMemory(kb: *mut u64) -> i32; }
+    let mut kb = 0;
+    unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) };
+    kb >> 10
+}
 pub fn console() {
     #[link(name = "kernel32")] unsafe extern "system" { fn AttachConsole(p: u32) -> i32; fn GetStdHandle(n: u32) -> isize; fn SetStdHandle(n: u32, h: isize) -> i32; fn CreateFileW(n: *const u16, a: u32, s: u32, p: *const u8, c: u32, f: u32, t: isize) -> isize; }
     unsafe {
