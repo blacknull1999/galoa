@@ -71,6 +71,15 @@ pub const EVEN: &str = "/-- Even number. -/\ndef Even (n : Nat) : Prop := ∃ k,
 pub const GOAL: &str = "theorem goal (a b : Nat) (ha : Even a) (hb : Even b) : Even (a + b)";
 pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is even.</abstract><problem>Let a, b be even.</problem><theorem>The number a + b is [[Even|even]].</theorem><def name=\"Even\" title=\"Even number\">The number n = 2k.</def><proof>By [[h2|the lemma]] and [[missing|a missing place]].</proof>";
 
+#[test] fn looks_things_up_before_planning() {
+    assert_eq!(queries("<look>\n- infinite setOf prime\n\na b c d e f g\n</look>").unwrap(), ["infinite setOf prime", "a b c d e"]);
+    assert!(queries("nothing").is_err() && queries("<look>\n\n</look>").is_err());
+    let find = |q: &str| if q == "x" { vec!["theorem A".to_string(), "theorem B".into()] } else { vec!["theorem C".into(), "theorem A".into()] };
+    assert_eq!(gather(&["x".into(), "y".into()], &find), ["theorem A", "theorem C", "theorem B"]);
+    assert!(gather(&["x".into()], &|_| (0..999).map(|i| format!("{i} {}", "a".repeat(300))).collect()).iter().map(String::len).sum::<usize>() <= FACTS);
+    let ask = |f: &str| prompts::outline("P", "theorem goal : True := by sorry", f, "goal", None, "");
+    assert!(ask("theorem A").contains("<mathlib>\ntheorem A\n</mathlib>") && !ask("").contains("<mathlib>"));
+}
 #[test] fn notices_a_stall() {
     let mut s = Stall::default();
     assert_eq!(["line 3: unknown id `a`", "line 14:  unknown id `a`", "line 9: unknown id `a`", "type mismatch", "line 9: unknown id `a`"].map(|e| s.hit(e)), [1, 2, 3, 1, 1]);
@@ -96,6 +105,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let p = drive(p, |v| {
         let (sys, (q, n)) = (v.s("instructions"), last(v));
         if sys.contains("You translate mathematics") { return if n == 0 { "<lean>\ntheorem goal : 1 = 2 := by exact foo\n</lean>".into() } else { format!("<lean>\nimport Mathlib\n-- added: a, b are natural numbers\n{EVEN} := by sorry\n</lean>") } }
+        if sys.contains("You choose what to look up") { return "<look>\neven add\n</look>".into() }
         if sys.contains("You solve mathematics") { return format!("{TOLD}<lean>\n{}\n</lean>", match n {
             0 => "theorem goal (a b : Nat) (ha : Even a) : Even (a + a) := ⟨a, by omega⟩".into(),
             1 => format!("theorem h9 (k : Nat) : k = k := by sorry\n{GOAL} := by sorry"),
@@ -116,6 +126,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let p = drive(p, |v| {
         let (sys, (q, _)) = (v.s("instructions"), last(v));
         let first = v.get("input").list()[0].s("content").to_string();
+        if sys.contains("You choose what to look up") { return "<look>\neven add\n</look>".into() }
         if sys.contains("You solve mathematics") {
             let sorry = |s: &str| format!("<lean>\n{s} := by sorry\n\n");
             let end = "  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n";

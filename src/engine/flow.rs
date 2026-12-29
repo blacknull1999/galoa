@@ -15,6 +15,7 @@ impl Slot {
     fn with(&self, block: &str) -> String { [&self.before, block, &self.after].into_iter().filter(|s| !s.trim().is_empty()).map(|s| s.trim_matches('\n')).collect::<Vec<_>>().join("\n\n") }
 }
 pub const SURE: &str = "LEAN|";
+const FACTS: usize = 10_000;
 fn denial(code: &str, name: &str, body: &str) -> String { format!("{}\n\ntheorem goal_is_false : ¬ (type_of% @{name}) := by\n{}\n", code.trim_end(), body.lines().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n")) }
 fn denied(r: &Raw) -> Res<()> {
     let d = r.find("goal_is_false").ok_or("the theorem goal_is_false is missing")?;
@@ -30,6 +31,21 @@ impl Stall {
         self.last = key;
         self.times
     }
+}
+fn queries(s: &str) -> Res<Vec<String>> {
+    let l: Vec<String> = one(s, "look").lines().map(|l| l.trim().trim_start_matches("- ").split_whitespace().take(5).collect::<Vec<_>>().join(" ")).filter(|l| l.len() > 2).take(10).collect();
+    if l.is_empty() { Err("your answer has no <look> part with one search on each line".into()) } else { Ok(l) }
+}
+fn gather(l: &[String], find: &dyn Fn(&str) -> Vec<String>) -> Vec<String> {
+    let (mut o, mut size): (Vec<String>, usize) = (vec![], 0);
+    let found: Vec<Vec<String>> = l.iter().map(|q| find(q)).collect();
+    for i in 0..found.iter().map(Vec::len).max().unwrap_or(0) { for x in found.iter().filter_map(|f| f.get(i)) {
+        let x = cut(x, 400);
+        if o.contains(&x) || size + x.len() > FACTS { continue }
+        size += x.len();
+        o.push(x);
+    } }
+    o
 }
 fn open(r: &Raw) -> Vec<String> { Graph::new(r, "", "goal").nodes.into_iter().filter(|n| n.state == State::Open).map(|n| n.name).collect() }
 struct Head { pre: String, says: String, end: usize }
@@ -333,6 +349,16 @@ impl Run {
         for who in self.team().into_iter().take(2) { if let Some(x) = self.plan(who, &goal, "", 6)? { return self.apply(vec![(goal, x)]) } }
         Ok(())
     }
+    fn facts(&self, who: usize, problem: &str, file: &str, name: &str, decl: &str) -> String {
+        let at = self.get().dir().join(format!("{}.facts", hash::sha256(format!("{name}\0{decl}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()));
+        if let Ok(s) = std::fs::read_to_string(&at) { return s }
+        let l = match self.press(who, &format!("Planner · {}", short(name)), prompts::LOOK, &prompts::look(problem, file, name), "low", 2, &queries) { Ok(Some(l)) => l, _ => return String::new() };
+        let got = gather(&l, &|q| lean::search(q, 8));
+        self.note("Planner", "search", &format!("{}: {}", l.join(", "), got.len()));
+        let s = got.join("\n");
+        let _ = std::fs::write(&at, &s);
+        s
+    }
     fn plan(&self, who: usize, name: &str, more: &str, tries: usize) -> Res<Option<Plan>> {
         let p = self.get();
         let base = self.raw(&p.code)?;
@@ -352,7 +378,10 @@ impl Run {
             if let Some(n) = g.goal.map(|i| g.reach(&[i], |j| g.next(j))).unwrap_or_default().into_iter().find(|&i| gone.iter().any(|n| **n == g.nodes[i].name)) { return Err(format!("`{}` is false and must not be used", g.nodes[n].name)) }
             Ok(Plan::Cut(b, s.into()))
         };
-        let ask = prompts::outline(if top && !p.pasted { &p.input } else { "" }, &brief(&p.code, &base, name), name, top.then(|| prompts::LANGS[p.lang.min(3)]), more);
+        let (problem, file) = (if top && !p.pasted { &*p.input } else { "" }, brief(&p.code, &base, name));
+        let facts = self.facts(who, problem, &file, name, &slot.decl);
+        if self.halt() { return Err("STOPPED".into()) }
+        let ask = prompts::outline(problem, &file, &facts, name, top.then(|| prompts::LANGS[p.lang.min(3)]), more);
         self.press(who, &format!("{} · {}", if top { "Planner" } else { "Splitter" }, short(name)), prompts::PLAN, &ask, if top { "high" } else { "medium" }, tries, &good)
     }
     fn apply(&self, l: Vec<(String, Plan)>) -> Res<()> {

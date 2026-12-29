@@ -75,7 +75,7 @@ impl Project {
         self.settled = true;
     }
     pub fn restart(&mut self, s: &str) {
-        for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() { if f.path().extension().is_some_and(|e| ["jsonl", "false", "refuted", "doubt", "draft"].iter().any(|k| e == *k)) { let _ = std::fs::remove_file(f.path()); } }
+        for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() { if f.path().extension().is_some_and(|e| ["jsonl", "false", "refuted", "doubt", "draft", "facts"].iter().any(|k| e == *k)) { let _ = std::fs::remove_file(f.path()); } }
         let mut p = Project::new(s.into(), self.lang);
         (p.id, p.chat, p.talking, p.spent, p.pasted, p.settled) = (self.id.clone(), std::mem::take(&mut self.chat), self.talking, self.spent, false, true);
         p.tell("ai", "go", s);
