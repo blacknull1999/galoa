@@ -1,4 +1,4 @@
-use crate::{engine::{self, ai::{self, Link, Tweak, TOOL_NAMES}, ear, json::{parse, V}, lean, log, paper::{tex, Block, Kind}, flow, project::{Project, STAGES, STEPS}, say, setup, store::{self, Secret}, tools, Cmd, Event}, ui::{font::Fonts, lang, paper, tex::pages}, ID, NAME};
+use crate::{engine::{self, ai::{self, Link, Tweak, TOOL_NAMES}, ear, json::{parse, V}, lean, mathlib, log, paper::{tex, Block, Kind}, flow, project::{Project, STAGES, STEPS}, say, setup, store::{self, Secret}, tools, Cmd, Event}, ui::{font::Fonts, lang, paper, tex::pages}, ID, NAME};
 use std::{io::{BufRead, Read, Write}, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Sender}, Arc, Mutex}, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq)] enum Is { S, N, B, L }
@@ -258,7 +258,7 @@ impl Desk {
             }
             "delete" => { let p = id()?; self.free(&p.id)?; self.send(Cmd::Delete(p.id.clone()))?; let t = Instant::now(); while Project::open(&p.id).is_some() { if t.elapsed().as_secs() > 60 { return Err("could not be deleted".into()) } std::thread::sleep(Duration::from_millis(50)) } crate::obj! { "deleted" => &p.id } }
             "lean_check" => { self.able()?; let c = lean::body(a.s("code")); lean::guard(&c).map_err(words)?; let r = lean::check(&c, false, &|| false).map_err(words)?; crate::obj! { "ok" => r.ok, "text" => r.say(6000) } }
-            "lean_search" => { self.able()?; crate::obj! { "text" => lean::search(a.s("words"), 30).join("\n") } }
+            "lean_search" => { self.able()?; crate::obj! { "text" => mathlib::search(a.s("words"), 30).join("\n") } }
             "voices" => crate::obj! { "input" => ear::TONGUES.iter().map(|t| crate::obj! { "tag" => t.1, "name" => t.0 }).collect::<Vec<_>>(), "live" => say::names().iter().map(|n| crate::obj! { "name" => &n.0, "kind" => lang::reader(&n.1) }).collect::<Vec<_>>() },
             "voice_input" => { let s = a.s("language"); let i = if s == "no" { None } else { Some(ear::TONGUES.iter().position(|t| t.1 == s).ok_or("no such language; see `voices`")?) }; self.send(Cmd::Voice(i))?; if i.is_some_and(|i| !ear::ready(i)) { self.seen().voice.get_or_insert(0); } self.status().get("voice_input").clone() }
             "live_chat" => {

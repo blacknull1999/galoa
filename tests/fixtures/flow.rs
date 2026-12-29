@@ -72,14 +72,8 @@ pub const GOAL: &str = "theorem goal (a b : Nat) (ha : Even a) (hb : Even b) : E
 pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is even.</abstract><problem>Let a, b be even.</problem><theorem>The number a + b is [[Even|even]].</theorem><def name=\"Even\" title=\"Even number\">The number n = 2k.</def><proof>By [[h2|the lemma]] and [[missing|a missing place]].</proof>";
 
 #[test] fn looks_things_up_before_planning() {
-    let (asks, words) = queries("Prove that\n  primes are endless.", "theorem goal (n : ℕ) :\n    ∃ p, n ≤ p ∧ Nat.Prime p := by sorry");
-    assert_eq!(asks, ["Prove that primes are endless.", "(n : ℕ) : ∃ p, n ≤ p ∧ Nat.Prime p", "∃ p, n ≤ p ∧ Nat.Prime p"]);
-    assert_eq!(words, "Prime");
-    assert_eq!(queries("", "lemma h : 1 = 1 := by sorry").0, [": 1 = 1", "1 = 1"]);
-    assert!(queries("", "").0.is_empty() && queries(&"é".repeat(5000), "").0[0].chars().count() == 600);
-    let list = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    assert_eq!(gather(&[list(&["theorem A", "theorem B"]), list(&["theorem C", "theorem A"])]), ["theorem A", "theorem C", "theorem B"]);
-    assert!(gather(&[(0..999).map(|i| format!("{i} {}", "a".repeat(300))).collect()]).iter().map(String::len).sum::<usize>() <= FACTS);
+    assert_eq!(few(vec!["theorem A".into(), "theorem B".into()]), ["theorem A", "theorem B"]);
+    assert!(few((0..999).map(|i| format!("{i} {}", "a".repeat(300))).collect()).iter().map(String::len).sum::<usize>() <= FACTS);
     let ask = |f: &str| prompts::outline("P", "theorem goal : True := by sorry", f, "goal", None, "");
     assert!(ask("theorem A").contains("<mathlib>\ntheorem A\n</mathlib>") && !ask("").contains("<mathlib>"));
 }

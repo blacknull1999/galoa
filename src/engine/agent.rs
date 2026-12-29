@@ -85,7 +85,7 @@ impl Job<'_> {
         Ok(match m {
             Move::Lean(c) if (self.whole)(&c) && accept(&c).is_ok() => { (self.note)("pass", ""); return Err(End::Done(c)) }
             Move::Lean(c) => { let m = tryit(&c); best.0 = c; (self.note)("lean", &m); format!("[lean]\n{m}") }
-            Move::Search(q) => { let l = lean::search(&q, 14); best.1 = if l.is_empty() { best.1 + 1 } else { 0 }; (self.note)("search", &format!("{q}: {}", l.len())); format!("[search {q}]\n{}", if l.is_empty() { if best.1 > 2 { prompts::DRY.into() } else { "nothing found; try fewer or other words".into() } } else { l.join("\n") }) }
+            Move::Search(q) => { let l = super::mathlib::search(&q, 14); best.1 = if l.is_empty() { best.1 + 1 } else { 0 }; (self.note)("search", &format!("{q}: {}", l.len())); format!("[search {q}]\n{}", if l.is_empty() { if best.1 > 2 { prompts::DRY.into() } else { "nothing found; try fewer or other words".into() } } else { l.join("\n") }) }
             Move::Read(n) => { let c = format!("#check @{n}\n#print {n}"); let m = if n.chars().all(|c| c.is_alphanumeric() || "_.'«»".contains(c)) { tryit(&c) } else { "not a name".into() }; (self.note)("read", &n); format!("[read {n}]\n{m}") }
             Move::Done(c) => match accept(&c) { Ok(()) => { (self.note)("pass", ""); return Err(End::Done(c)) } Err(e) => { best.0 = c; (self.note)("lean", &e); format!("[done: rejected]\n{e}") } },
             Move::Wrong(w) => return Err(End::Wrong(w)),

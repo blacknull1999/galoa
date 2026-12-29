@@ -111,7 +111,7 @@ const SHAPE: &str = "<title>short title of the theorem</title>
 <theorem>the main statement in words, exactly what `goal` says</theorem>
 <def name=\"Name\" title=\"short heading\">what the definition says</def>   (one for every definition of the file that `goal` uses; usually none)
 <proof>the whole solution in words, in numbered steps with an empty line between them, short but complete</proof>";
-fn known(facts: &str) -> String { if facts.trim().is_empty() { String::new() } else { format!("These Mathlib declarations were found by a search and may be relevant:\n<mathlib>\n{facts}\n</mathlib>\nBuild the proof on them where they fit: use their exact names and phrase your lemmas so that they apply directly. If one of them already is a step of your proof, use it instead of a new lemma. Ignore those that do not help. The installed Mathlib may be another version: if Lean does not know a name, use another one or make the fact a lemma.\n") } }
+fn known(facts: &str) -> String { if facts.trim().is_empty() { String::new() } else { format!("These declarations of the installed Mathlib may be relevant:\n<mathlib>\n{facts}\n</mathlib>\nBuild the proof on them where they fit: use their exact names (the brackets at the end of a line name the source file) and phrase your lemmas so that they apply directly. If one of them already is a step of your proof, use it instead of a new lemma. Ignore those that do not help.\n") } }
 pub fn outline(problem: &str, file: &str, facts: &str, name: &str, lang: Option<&str>, more: &str) -> String {
     let (say, shape) = match lang { Some(l) => (format!("\n{}", words(l)), format!("{SHAPE}\n")), None => (String::new(), String::new()) };
     format!("{}The file (proofs of finished theorems are left out):

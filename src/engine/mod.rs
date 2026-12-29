@@ -9,7 +9,7 @@ pub mod graph;
 pub mod hash;
 pub mod json;
 pub mod lean;
-pub mod leansearch;
+pub mod mathlib;
 pub mod live;
 pub mod log;
 pub mod markdown;

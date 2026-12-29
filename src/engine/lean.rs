@@ -66,7 +66,7 @@ pub fn warm(stop: &dyn Fn() -> bool) -> Result<(), String> {
     let room = Room::new()?;
     fs::write(room.0.join("Warm.lean"), header()).map_err(|e| e.to_string())?;
     run(&room.0, &["Warm.lean"], LIMIT * 6, stop)?;
-    index()?;
+    super::mathlib::index()?;
     save_snap()
 }
 fn snap() -> PathBuf { tool().join("serve.snap") }
@@ -238,85 +238,11 @@ pub fn tokens(code: &str) -> usize {
     n
 }
 
-fn bare(line: &str) -> &str {
-    let mut s = line.trim_start();
-    loop {
-        let next = if s.starts_with("@[") { s.find(']').map(|i| s[i + 1..].trim_start()) } else { ["protected ", "noncomputable ", "public ", "nonrec ", "scoped "].iter().find_map(|k| s.strip_prefix(k)) };
-        match next { Some(r) => s = r, None => return s }
-    }
-}
-fn declared(text: &str, file: &str) -> String {
-    let (l, mut o) = (text.lines().collect::<Vec<&str>>(), String::new());
-    let mut scopes: Vec<(bool, &str)> = vec![];
-    for (i, x) in l.iter().enumerate() {
-        let at = bare(x);
-        let mut w = at.split_whitespace();
-        let (key, name) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
-        if !x.starts_with(char::is_whitespace) {
-            match key {
-                "namespace" => scopes.push((true, name)),
-                "section" | "mutual" => scopes.push((false, name)),
-                "end" => if let Some(n) = scopes.iter().rposition(|s| s.1 == name) { scopes.truncate(n) },
-                _ => {}
-            }
-        }
-        if name.is_empty() || !["theorem", "lemma", "def", "structure", "class", "abbrev"].contains(&key) { continue }
-        let (short, full) = (name.trim_end_matches(':'), name.strip_prefix("_root_."));
-        let space: String = if full.is_some() { String::new() } else { scopes.iter().filter(|s| s.0).map(|s| format!("{}.", s.1)).collect() };
-        let head = format!("{key} {space}{}", full.map_or(short, |f| f.trim_end_matches(':')));
-        let mut said = String::new();
-        for (k, y) in l[i..].iter().take(8).enumerate() { let y = if k == 0 { at } else { *y }; let end = y.find(":=").or_else(|| y.find(" where")); said += y[..end.unwrap_or(y.len())].trim(); said.push(' '); if end.is_some() { break } }
-        let rest = said.find(short).map_or("", |n| said[n + short.len()..].trim());
-        o += &format!("{head} {rest} [{file}]\n");
-    }
-    o
-}
-fn index() -> Result<String, String> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let at = home().join(format!("index-names-{}.txt", super::setup::VERSION));
-    if let Ok(s) = fs::read_to_string(&at) { return Ok(s) }
-    fn walk(d: &Path, o: &mut Vec<PathBuf>) { for e in fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { walk(&p, o) } else if p.extension().is_some_and(|x| x == "lean") { o.push(p) } } }
-    let mut files = vec![];
-    for d in ["mathlib/Mathlib", "lean/src/lean/Init", "lean/src/lean/Std"] { walk(&home().join(d), &mut files) }
-    let (next, found) = (AtomicUsize::new(0), Mutex::new(String::new()));
-    std::thread::scope(|s| for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get().min(8)) { s.spawn(|| while let Some(f) = files.get(next.fetch_add(1, SeqCst)) {
-        let Ok(t) = fs::read_to_string(f) else { continue };
-        let o = declared(&t, &f.file_stem().unwrap_or_default().to_string_lossy());
-        found.lock().unwrap_or_else(|e| e.into_inner()).push_str(&o);
-    }); });
-    let s = found.into_inner().unwrap_or_default();
-    if has_mathlib() { store::put(&at, s.as_bytes()).map_err(|e| e.to_string())? }
-    Ok(s)
-}
-pub fn search(q: &str, most: usize) -> Vec<String> { pick(&index().unwrap_or_default(), q, most) }
-fn pick(all: &str, q: &str, most: usize) -> Vec<String> {
-    let keys: Vec<String> = q.split(|c: char| c.is_whitespace() || c == ',').filter(|w| w.len() > 1).map(|w| w.to_lowercase()).collect();
-    if keys.is_empty() { return vec![] }
-    let mut v: Vec<(usize, &str)> = all.lines().filter_map(|l| {
-        let low = l.to_lowercase();
-        let miss = keys.iter().filter(|k| !low.contains(&***k)).count();
-        if miss * 2 > keys.len() { return None }
-        let name = low.split_whitespace().nth(1).unwrap_or("");
-        Some((miss * 1_000_000 + keys.iter().filter(|k| !name.contains(&***k)).count() * 1000 + l.len().min(999), l))
-    }).collect();
-    v.sort();
-    let best = v.first().map_or(0, |x| x.0 / 1_000_000);
-    v.retain(|x| x.0 / 1_000_000 == best);
-    v.into_iter().take(most).map(|x| x.1.into()).collect()
-}
-
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn blocks_dangerous_code() {
         for c in ["#eval IO.println 1", "run_cmd x", "open Lean Elab in\ntheorem a : 1 = 1 := rfl", "axiom x : False", "theorem a : False := by native_decide", "@[implemented_by f] def g := 1", "elab \"x\" : tactic => pure ()", "import Foo", "set_option debug.skipKernelTC true in\ntheorem a : False := sorry", "theorem a : 1=1 := by run_tac foo", "macro \"x\" : term => `(1)", "theorem a : p := by decide +native", "initialize foo : Nat ← pure 1", "theorem a : False := sorryAx _", "def a := Lean.Json.null", "unsafe def x := 1", "@[extern \"system\"] opaque f : Nat", "syntax \"a\" : term"] { assert!(guard(c).is_err(), "{c}") }
         for c in ["-- axiom #eval\ntheorem a : \"IO unsafe\" = \"IO unsafe\" := rfl", "theorem evaluate (h : Function.const Nat 1 0 = 1) : True := by simp", "/- nested /- axiom -/ elab -/ example : 1 = 1 := rfl", "open Polynomial in\ntheorem t (p : ℝ[X]) : p.eval₂ x = p := by ring_nf"] { assert_eq!(guard(c), Ok(()), "{c}") }
-    }
-    #[test] fn indexes_full_names() {
-        let t = "@[expose] public section\nnamespace Nat\nsection Prime\n@[simp, norm_cast] protected theorem add_comm (a b : ℕ) :\n    a + b = b + a := by\n  simp\nend Prime\nnamespace Sub.Deep\nlemma one : 1 = 1 := rfl\ntheorem _root_.List.two : 2 = 2 := rfl\nend Sub.Deep\ndef three : ℕ := 3\nend Nat\ntheorem four : 4 = 4 := rfl\n";
-        let o = declared(t, "F");
-        assert_eq!(o.lines().collect::<Vec<_>>(), ["theorem Nat.add_comm (a b : ℕ) : a + b = b + a [F]", "lemma Nat.Sub.Deep.one : 1 = 1 [F]", "theorem List.two : 2 = 2 [F]", "def Nat.three : ℕ [F]", "theorem four : 4 = 4 [F]"]);
-        assert_eq!(pick(&o, "nat add", 5), ["theorem Nat.add_comm (a b : ℕ) : a + b = b + a [F]"]);
     }
     #[test] fn counts_tokens() {
         assert_eq!(tokens("theorem a : 1 = 1 := rfl"), 8);
@@ -346,7 +272,7 @@ mod tests { use super::*;
             let c = go("with Mathlib", "theorem goal (x : ℝ) (h : 0 < x) : 2 ≤ x + 1 / x := by\n  have : 0 ≤ (x - 1)^2 / x := by positivity\n  have h2 : (x - 1)^2 / x = x + 1 / x - 2 := by field_simp; ring\n  linarith", true);
             assert!(c.ok, "{}", c.say(900));
             let t = Instant::now();
-            let r = search("prime infinite", 5);
+            let r = super::super::mathlib::search("prime infinite", 5);
             println!("search {:?}\n{}", t.elapsed(), r.join("\n"));
             assert!(!r.is_empty());
         }

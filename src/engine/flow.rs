@@ -1,4 +1,4 @@
-use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop, Turn}, geo, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, leansearch, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
+use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop, Turn}, geo, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, mathlib, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
 use std::{collections::HashSet, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
 
 pub struct Run { pub ais: Vec<Arc<Ai>>, pub down: AtomicUsize, pub room: Arc<Room>, pub stop: Stop, pub mail: Mail }
@@ -32,27 +32,9 @@ impl Stall {
         self.times
     }
 }
-fn queries(problem: &str, decl: &str) -> (Vec<String>, String) {
-    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(600).collect::<String>();
-    let says = lean::plain(&head(decl).map_or(String::new(), |h| h.says));
-    let mut deep = 0;
-    let ends = says.char_indices().find(|(_, c)| { match c { '(' | '[' | '{' | '⟨' | '⦃' => deep += 1, ')' | ']' | '}' | '⟩' | '⦄' => deep -= 1, _ => {} } deep == 0 && *c == ':' }).map_or("", |(i, _)| &says[i + 1..]);
-    let mut asks: Vec<String> = vec![];
-    for q in [flat(problem), flat(&says), flat(ends)] { if q.len() > 2 && !asks.contains(&q) { asks.push(q) } }
-    let mut words: Vec<&str> = vec![];
-    for w in ends.split(|c: char| !c.is_alphanumeric() && c != '_').chain(says.split(|c: char| !c.is_alphanumeric() && c != '_')) { if w.chars().count() > 3 && !words.contains(&w) { words.push(w) } }
-    words.truncate(3);
-    (asks, words.join(" "))
-}
-fn gather(found: &[Vec<String>]) -> Vec<String> {
-    let (mut o, mut size): (Vec<String>, usize) = (vec![], 0);
-    for i in 0..found.iter().map(Vec::len).max().unwrap_or(0) { for x in found.iter().filter_map(|f| f.get(i)) {
-        let x = cut(x, 240);
-        if o.contains(&x) || size + x.len() > FACTS { continue }
-        size += x.len();
-        o.push(x);
-    } }
-    o
+fn few(found: Vec<String>) -> Vec<String> {
+    let mut size = 0;
+    found.iter().map(|x| cut(x, 240)).take_while(|x| { size += x.len(); size <= FACTS }).collect()
 }
 fn open(r: &Raw) -> Vec<String> { Graph::new(r, "", "goal").nodes.into_iter().filter(|n| n.state == State::Open).map(|n| n.name).collect() }
 struct Head { pre: String, says: String, end: usize }
@@ -359,16 +341,10 @@ impl Run {
     fn facts(&self, problem: &str, name: &str, decl: &str) -> String {
         let at = self.get().dir().join(format!("{}.facts", hash::sha256(format!("{name}\0{decl}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()));
         if let Ok(s) = std::fs::read_to_string(&at) { return s }
-        let (asks, words) = queries(problem, decl);
-        if asks.is_empty() { return String::new() }
-        let (failed, found) = match leansearch::search(&asks.iter().map(|q| &**q).collect::<Vec<_>>(), 8) {
-            Ok(f) => (String::new(), f),
-            Err(e) => (e, vec![lean::search(&words, 12)]),
-        };
-        let got = gather(&found);
-        self.note("Planner", "search", &format!("{}: {} ({})", short(name), got.len(), if failed.is_empty() { "LeanSearch".into() } else { format!("Mathlib on this computer, LeanSearch failed: {failed}") }));
+        let got = few(mathlib::related(problem, &lean::plain(&head(decl).map_or(String::new(), |h| h.says))));
+        self.note("Planner", "search", &format!("{}: {}", short(name), got.len()));
         let s = got.join("\n");
-        if failed.is_empty() { let _ = std::fs::write(&at, &s); }
+        if !s.is_empty() { let _ = std::fs::write(&at, &s); }
         s
     }
     fn plan(&self, who: usize, name: &str, more: &str, tries: usize) -> Res<Option<Plan>> {
