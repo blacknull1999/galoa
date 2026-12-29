@@ -1,4 +1,4 @@
-use crate::{engine::{files, hash, json::{parse, V}, log, markdown, net, paper::tex, proc, project::{Project, STAGES}, store, tools, Cmd, Event}, os, ui::{font::Fonts, lang, paper, sheet::Sheet}};
+use crate::{engine::{files, hash, json::{parse, V}, log, markdown, net, paper::tex, proc, project::{Project, Text, STAGES}, store, tools, Cmd, Event}, os, ui::{font::Fonts, lang, paper, sheet::Sheet}};
 use std::{collections::{HashMap, VecDeque}, io::{BufRead, BufReader, Read, Write}, net::{Shutdown, TcpListener, TcpStream}, process::Stdio, sync::{atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Receiver, RecvTimeoutError, Sender}, Arc, Condvar, Mutex, MutexGuard}, thread::spawn, time::{Duration, Instant}};
 
 const PORT: u16 = 8711;
@@ -334,7 +334,7 @@ fn delta(p: &Project, was: Option<&V>, now: &V) -> V {
         if k == "log" { let (a, b) = (old.list(), v.list()); if !a.is_empty() && b.starts_with(a) { more = Some(b[a.len()..].to_vec()); continue } }
         set.set(k, v);
     } }
-    let mut o = crate::obj! { "id" => &p.id, "running" => p.running, "talking" => p.talking, "set" => set };
+    let mut o = crate::obj! { "id" => &p.id, "running" => p.running, "talking" => p.talking, "turns" => p.turns.iter().map(|t| crate::arr![t.0, &t.1]).collect::<Vec<_>>(), "set" => set };
     if let Some(m) = more { o.set("more", m); }
     o
 }
@@ -344,7 +344,7 @@ fn hide(s: String) -> String {
 }
 fn push(w: &mut TcpStream, desk: &Mutex<Desk>, turn: u64) -> Option<()> {
     let mut sent: HashMap<String, (u64, bool, V)> = HashMap::new();
-    let mut papers: HashMap<String, V> = HashMap::new();
+    let mut papers: HashMap<(String, usize), (String, String, Text)> = HashMap::new();
     let mut fonts = Fonts::default();
     let mut beat = Instant::now();
     let ids: Vec<V> = hold(&HALL.list).1.iter().map(|x| V::from(&x.1.id)).collect();
@@ -356,7 +356,7 @@ fn push(w: &mut TcpStream, desk: &Mutex<Desk>, turn: u64) -> Option<()> {
         for f in out { w.write_all(&f).ok()? }
         let list: Vec<(u64, Arc<Project>)> = { let l = hold(&HALL.list); seen = if seen == u64::MAX { 0 } else { l.0 }; l.1.clone() };
         let gone: Vec<String> = sent.keys().filter(|id| !list.iter().any(|x| x.1.id == **id)).cloned().collect();
-        for id in gone { sent.remove(&id); papers.remove(&id); w.write_all(&frame(1, crate::obj! { "gone" => id }.dump().as_bytes())).ok()? }
+        for id in gone { sent.remove(&id); papers.retain(|k, _| k.0 != id); w.write_all(&frame(1, crate::obj! { "gone" => id }.dump().as_bytes())).ok()? }
         let mut fresh = vec![];
         for (n, p) in &list {
             let log = p.running || p.id == open || sent.get(&p.id).is_some_and(|s| s.1);
@@ -368,12 +368,15 @@ fn push(w: &mut TcpStream, desk: &Mutex<Desk>, turn: u64) -> Option<()> {
             w.write_all(&frame(1, hide(d.dump()).as_bytes())).ok()?;
             sent.insert(p.id.clone(), (*n, log, now));
         }
-        let due: Vec<_> = list.iter().map(|x| &x.1).filter(|p| (p.id == open || fresh.contains(&p.id) || papers.contains_key(&p.id)) && paper::ready(p)).collect();
+        let due: Vec<_> = list.iter().map(|x| &x.1).filter(|p| (p.id == open || fresh.contains(&p.id) || papers.keys().any(|k| k.0 == p.id)) && paper::ready(p)).collect();
         for p in due {
-            let mark = crate::arr![p.lang, &p.title, &p.input, sent[&p.id].2.get("text")];
-            if papers.get(&p.id) == Some(&mark) { continue }
-            for pdf in [true, false] { if let Some(b) = print(&mut fonts, p, pdf) { let mut o = vec![pdf as u8, p.id.len() as u8]; o.extend(p.id.as_bytes()); o.extend(b); w.write_all(&frame(2, &o)).ok()? } }
-            papers.insert(p.id.clone(), mark);
+            for (lang, text) in std::iter::once((p.tongue, &p.text)).chain(p.told.iter().map(|t| (t.0, &t.1))) {
+                let key = (p.id.clone(), lang);
+                if papers.get(&key).is_some_and(|m| m.0 == p.title && m.1 == p.input && m.2 == *text) { continue }
+                let Some(q) = p.version(lang) else { continue };
+                for pdf in [true, false] { if let Some(b) = print(&mut fonts, &q, pdf) { let mut o = vec![pdf as u8, lang as u8, p.id.len() as u8]; o.extend(p.id.as_bytes()); o.extend(b); w.write_all(&frame(2, &o)).ok()? } }
+                papers.insert(key, (p.title.clone(), p.input.clone(), text.clone()));
+            }
         }
         if beat.elapsed().as_secs() >= 20 { beat = Instant::now(); w.write_all(&frame(9, &[])).ok()? }
         w.flush().ok()?;
@@ -382,7 +385,7 @@ fn push(w: &mut TcpStream, desk: &Mutex<Desk>, turn: u64) -> Option<()> {
         if l.0 == seen && l.1.len() == list.len() && on(turn) && { let d = hold(desk); d.out.is_empty() && !d.end && d.open == open } { drop(HALL.bell.wait_timeout(l, Duration::from_secs(1))) }
     }
 }
-fn print(f: &mut Fonts, p: &Project, pdf: bool) -> Option<Vec<u8>> { lang::within(p.lang, || if pdf { Sheet::new(f, p, true)?.pack(f) } else { Some(tex(&paper::blocks(p), p.lang).into_bytes()) }) }
+fn print(f: &mut Fonts, p: &Project, pdf: bool) -> Option<Vec<u8>> { lang::within(p.tongue, || if pdf { Sheet::new(f, p, true)?.pack(f) } else { Some(tex(&paper::blocks(p), p.tongue).into_bytes()) }) }
 
 #[cfg(test)]
 mod tests { use super::*;

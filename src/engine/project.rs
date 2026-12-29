@@ -20,7 +20,7 @@ pub struct Project {
     pub geometry: Option<bool>, pub geo: Vec<Part>,
     pub files: Vec<String>,
     pub sealed: String,
-    pub told: Vec<(usize, Text)>,
+    pub tongue: usize, pub told: Vec<(usize, Text)>, pub turns: Vec<(usize, String)>, pub explained: String,
     pub chat: Vec<Line>, pub settled: bool, pub talking: bool,
 }
 const LOG: usize = 400;
@@ -45,26 +45,29 @@ impl Project {
         p.files = media;
         Ok(p)
     }
-    pub fn speak(&mut self, lang: usize) -> bool {
-        if self.lang == lang { return false }
-        let now = std::mem::take(&mut self.text);
-        self.told.retain(|t| t.0 != self.lang);
-        let old = self.told.iter().position(|t| t.0 == lang).map(|i| self.told.remove(i).1);
-        let miss = old.is_none();
-        self.text = old.unwrap_or_else(|| now.clone());
-        self.told.push((self.lang, now));
-        self.lang = lang;
-        if miss { self.stage = STAGES - 1 } else if !self.text.title.is_empty() { self.title = self.text.title.clone() }
-        miss
+    pub fn stamp(&self) -> String { super::hash::sha256(format!("{}\0{}", self.claim, self.code).as_bytes()).iter().map(|b| format!("{b:02x}")).collect() }
+    pub fn version(&self, lang: usize) -> Option<Project> {
+        if lang == self.tongue { return Some(self.clone()) }
+        let text = self.told.iter().find(|t| t.0 == lang)?.1.clone();
+        Some(Project { title: if text.title.is_empty() { self.title.clone() } else { text.title.clone() }, text, tongue: lang, ..self.clone() })
+    }
+    pub fn keep(&mut self, lang: usize, t: Text) { self.told.retain(|x| x.0 != lang); self.told.push((lang, t)) }
+    fn english(mut self) -> Project {
+        if let Some(i) = self.told.iter().position(|t| t.0 == 0).filter(|_| self.tongue != 0) {
+            let new = self.told.remove(i).1;
+            let (old, was) = (std::mem::replace(&mut self.text, new), self.tongue);
+            self.keep(was, old);
+            self.tongue = 0;
+            if !self.text.title.is_empty() { self.title = self.text.title.clone() }
+        }
+        self
     }
     pub fn open(id: &str) -> Option<Project> { let mut p = Project::load(&parse(&std::fs::read_to_string(root().join(id).join("project.json")).ok()?)?); p.id = id.into(); id.chars().all(|c| c.is_ascii_hexdigit()).then_some(p) }
     fn same_problem(&self, o: &Project) -> bool { let key = |p: &Project| p.input.split_whitespace().collect::<Vec<_>>().join(" "); self.pasted == o.pasted && !self.input.trim().is_empty() && self.files.is_empty() && o.files.is_empty() && key(self) == key(o) }
     pub fn twin(&self) -> Option<Project> { Project::all().into_iter().find(|o| o.id != self.id && o.stage >= STAGES && o.error.is_empty() && o.note.is_empty() && o.solved() && self.same_problem(o)) }
     pub fn adopt(&mut self, o: Project) {
-        let lang = self.lang;
         (self.title, self.goal, self.stage, self.checked, self.issues, self.claim, self.code) = (o.title, o.goal, o.stage, o.checked, o.issues, o.claim, o.code);
-        (self.before, self.after, self.graph, self.text, self.geometry, self.geo, self.sealed, self.told, self.lang) = (o.before, o.after, o.graph, o.text, o.geometry, o.geo, o.sealed, o.told, o.lang);
-        self.speak(lang);
+        (self.before, self.after, self.graph, self.text, self.geometry, self.geo, self.sealed, self.told, self.explained, self.tongue) = (o.before, o.after, o.graph, o.text, o.geometry, o.geo, o.sealed, o.told, o.explained, o.tongue);
     }
     pub fn solved(&self) -> bool { if self.geo.is_empty() { self.graph.solved() } else { self.geo.iter().all(|g| g.checked > 0) } }
     pub fn path(&self) -> &'static [usize] { if self.geo.is_empty() && self.geometry != Some(true) { &[0, 1, 2, 3, 4, 5] } else { &[0, 1, 5] } }
@@ -87,7 +90,7 @@ impl Project {
         let part = |g: &Part| crate::obj! { "state" => &g.state, "given" => strs(&g.given), "goal" => &g.goal, "hints" => strs(&g.hints), "place" => strs(&g.place), "at" => g.at.iter().map(|a| crate::arr![a[0], a[1]]).collect::<Vec<_>>(), "extra" => g.extra.iter().map(|e| crate::arr![&e.0, &e.1]).collect::<Vec<_>>(), "dots" => g.dots.iter().map(|d| crate::arr![&d.name, nums(&d.at), nums(&d.tag), d.new]).collect::<Vec<_>>(), "marks" => marks(&g.marks), "rows" => g.rows.iter().map(|r| crate::arr![&r.no, &r.claim, &r.rule, &r.uses, marks(&r.marks)]).collect::<Vec<_>>(), "checked" => g.checked };
         crate::obj! { "title" => &self.title, "input" => &self.input, "lang" => self.lang, "pasted" => self.pasted, "goal" => &self.goal, "stage" => self.stage, "error" => &self.error, "note" => &self.note, "issues" => self.issues.iter().map(V::from).collect::<Vec<_>>(),
             "claim" => &self.claim, "code" => &self.code, "before" => self.before, "after" => self.after, "spent" => self.spent.tokens as f64, "used" => self.spent.used.dump(), "cost" => self.spent.cost, "unpriced" => self.spent.unpriced as f64, "model" => &self.model, "graph" => self.graph.dump(),
-            "text" => text(&self.text), "files" => self.files.iter().map(V::from).collect::<Vec<_>>(), "sealed" => &self.sealed, "told" => self.told.iter().map(|t| crate::arr![t.0, text(&t.1)]).collect::<Vec<_>>(),
+            "text" => text(&self.text), "files" => self.files.iter().map(V::from).collect::<Vec<_>>(), "sealed" => &self.sealed, "explained" => &self.explained, "tongue" => self.tongue, "told" => self.told.iter().map(|t| crate::arr![t.0, text(&t.1)]).collect::<Vec<_>>(),
             "log" => lines(&self.log), "chat" => lines(&self.chat), "settled" => self.settled, "geometry" => self.geometry, "geo" => self.geo.iter().map(part).collect::<Vec<_>>(), "until" => self.until, "checked" => self.checked }
     }
     pub fn load(v: &V) -> Project {
@@ -104,8 +107,8 @@ impl Project {
         let old = !v.has("chat");
         let text = |t: &V| Text { title: t.s("title").into(), subtitle: t.s("subtitle").into(), intro: t.s("intro").into(), cards: cards(t.get("cards")), proof: cards(t.get("proof")) };
         Project { id: String::new(), title: s("title"), input: s("input"), lang: n("lang").min(3), pasted: v.b("pasted"), goal: if s("goal").is_empty() { "goal".into() } else { s("goal") }, stage: n("stage").min(STAGES), running: false, error: s("error"), note: s("note"), issues: v.get("issues").list().iter().map(|x| x.str().into()).collect(), claim: s("claim"), code: s("code"), before: n("before"), after: n("after"), spent: super::ai::Bill { tokens: n("spent") as u64, used: super::ai::Used::load(v.get("used")), cost: v.n("cost").unwrap_or(0.0).max(0.0), unpriced: if v.has("unpriced") { n("unpriced") } else { n("spent") } as u64 }, model: s("model"), graph: Graph::load(v.get("graph")),
-            text: text(v.get("text")), files: v.get("files").list().iter().map(|x| x.str().into()).collect(), sealed: s("sealed"), told: v.get("told").list().iter().filter_map(|x| { let l = x.list(); Some(((l.first()?.num()? as usize).min(3), text(l.get(1)?))) }).collect(),
-            log: lines("log"), chat: if old { vec![Line { who: "user".into(), text: s("input"), ..Default::default() }] } else { lines("chat") }, settled: old || v.b("settled"), talking: false, geometry: match v.get("geometry") { V::Bool(b) => Some(*b), _ => None }, geo: v.get("geo").list().iter().map(part).collect(), until: n("until"), checked: v.b("checked") }
+            text: text(v.get("text")), files: v.get("files").list().iter().map(|x| x.str().into()).collect(), sealed: s("sealed"), explained: s("explained"), tongue: if v.has("tongue") { n("tongue").min(3) } else { n("lang").min(3) }, turns: vec![], told: v.get("told").list().iter().filter_map(|x| { let l = x.list(); Some(((l.first()?.num()? as usize).min(3), text(l.get(1)?))) }).collect(),
+            log: lines("log"), chat: if old { vec![Line { who: "user".into(), text: s("input"), ..Default::default() }] } else { lines("chat") }, settled: old || v.b("settled"), talking: false, geometry: match v.get("geometry") { V::Bool(b) => Some(*b), _ => None }, geo: v.get("geo").list().iter().map(part).collect(), until: n("until"), checked: v.b("checked") }.english()
     }
 }
 pub fn shown(s: &str, media: &[String]) -> String { std::iter::once(s.to_string()).filter(|s| !s.is_empty()).chain(media.iter().map(|f| format!("[{}]", super::files::name(f)))).collect::<Vec<_>>().join("\n") }
@@ -129,12 +132,17 @@ mod tests { use super::*;
         assert!(q == p);
         for s in ["null", "{}", r#"{"stage":99,"log":[1,[2]],"text":{"cards":[{}]},"graph":[],"geo":[1,{"dots":[[1]],"marks":[[0,[1]],3],"rows":[[],{}]}]}"#] { let p = Project::load(&parse(s).unwrap()); assert!(p.stage <= STAGES) }
     }
-    #[test] fn speaks_other_languages() {
-        let mut p = Project { lang: 3, stage: STAGES, ..Default::default() };
-        p.text.title = "Total".into();
-        assert!(!p.speak(3) && p.speak(0) && p.stage == STAGES - 1 && p.text.title == "Total");
-        (p.text.title, p.stage) = ("Sum".into(), STAGES);
-        assert!(!p.speak(3) && p.text.title == "Total" && p.title == "Total" && !p.speak(0) && p.text.title == "Sum" && p.stage == STAGES);
+    #[test] fn keeps_translations_beside_the_english_text() {
+        let mut p = Project { lang: 3, title: "Sum".into(), ..Default::default() };
+        p.text.title = "Sum".into();
+        assert!(p.version(3).is_none() && p.version(0).unwrap().text == p.text);
+        p.keep(3, Text { title: "Total".into(), ..Default::default() }); p.keep(3, Text { title: "T".into(), ..Default::default() });
+        let q = p.version(3).unwrap();
+        assert!(p.told.len() == 1 && (&*q.title, &*q.text.title, q.tongue) == ("T", "T", 3) && p.text.title == "Sum");
+        let old = |told: &str| Project::load(&parse(&format!(r#"{{"lang":3,"title":"T","text":{{"title":"T"}},"told":{told}}}"#)).unwrap());
+        assert!(old("[]").tongue == 3 && old("[]").text.title == "T");
+        let q = old(r#"[[0,{"title":"Sum"}]]"#);
+        assert!(q.tongue == 0 && q.title == "Sum" && q.version(3).unwrap().title == "T" && Project::load(&q.dump()).told == q.told);
     }
     #[test] fn reuses_a_solved_problem() {
         let mut old = Project::new("Prove that  1 = 1.\n".into(), 0);
@@ -144,7 +152,7 @@ mod tests { use super::*;
         new.id = "b".into();
         assert!(new.same_problem(&old) && !new.same_problem(&Project::new("Prove that 1 = 2.".into(), 0)) && !Project::default().same_problem(&Project::default()));
         let mut other = new.clone(); other.lang = 2; other.adopt(old.clone());
-        assert!(other.lang == 2 && other.stage == STAGES - 1 && other.told == [(0, old.text.clone())]);
+        assert!(other.lang == 2 && other.stage == STAGES && other.tongue == 0 && other.text == old.text);
         new.adopt(old);
         assert!(new.id == "b" && new.stage == STAGES && new.code == "d" && new.after == 7 && new.text.title == "One" && new.chat.len() == 1);
     }

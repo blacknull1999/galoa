@@ -42,7 +42,7 @@ pub fn text(f: &mut Fonts, s: &str, face: usize, size: f32, w: f32, from: usize)
                 }
             }
             if link > 0 && c == ']' && next == Some(']') { link = 0; i += 2; continue }
-            if c == '*' && (tilt && shown.is_none() || next.is_some_and(|n| n != ' ') && ch[i + 1..].contains(&'*')) { tilt ^= true; i += 1; continue }
+            if c == '*' && (tilt && shown.is_none() || !(i > 0 && ch[i - 1].is_alphabetic()) && next.is_some_and(|n| n != ' ') && ch[i + 1..].contains(&'*')) { tilt ^= true; i += 1; continue }
             if matches!(c, '^' | '_') && next == Some('{') && ch[i..].contains(&'}') { level.push(if c == '^' { 1 } else { -1 }); i += 2; continue }
             if c == '}' && !level.is_empty() { level.pop(); i += 1; continue }
             if c == '`' { i += 1; continue }

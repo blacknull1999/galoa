@@ -33,12 +33,17 @@ pub fn blocks(p: &Project) -> Vec<Block> {
     let of = |main: bool| live.iter().filter(|&&i| (Some(i) == g.goal) == main && g.nodes[i].state != State::Open).filter_map(|&i| x.proof.iter().find(|k| k.name == g.nodes[i].name)).collect::<Vec<_>>();
     let (lemmas, main) = (of(false), of(true));
     if !lemmas.is_empty() { o.push(Block::Head(t(lang::LEMMAS).into())) }
+    let seen = |s: &str| {
+        let mut o = s.to_string();
+        for (n, w) in crate::engine::project::links(s) { if let Some(i) = lemmas.iter().position(|k| k.name == n) { o = o.replace(&format!("[[{n}|{w}]]"), &format!("{w} ({})", lang::with(lang::LEMMA, &(gap.len() + i + 1).to_string()).trim_end_matches(['.', '。']))) } }
+        plain(&o)
+    };
     for (i, k) in lemmas.iter().enumerate() {
-        let (l, s) = (label(lang::LEMMA, gap.len() + i + 1, &k.title), plain(&k.text));
-        match s.split_once("\n\n").filter(|_| !k.title.is_empty()) { Some((a, b)) => { o.push(Block::Item(Kind::Theorem, l, a.into())); o.push(Block::Item(Kind::Proof, t(lang::QED).into(), b.trim().into())) } None => o.push(Block::Item(Kind::Proof, l, s)) }
+        let (l, s) = (label(lang::LEMMA, gap.len() + i + 1, &k.title), seen(&k.text));
+        match s.split_once("\n---\n").or_else(|| s.split_once("\n\n")).filter(|_| !k.title.is_empty()) { Some((a, b)) => { o.push(Block::Item(Kind::Theorem, l, a.trim().into())); o.push(Block::Item(Kind::Proof, t(lang::QED).into(), b.trim().into())) } None => o.push(Block::Item(Kind::Proof, l, s)) }
     }
     if !main.is_empty() { o.push(Block::Head(t(lang::PROOF).into())) }
-    for k in main { o.push(Block::Item(if g.solved() { Kind::Proof } else { Kind::Definition }, t(lang::QED).into(), plain(&k.text))) }
+    for k in main { o.push(Block::Item(if g.solved() { Kind::Proof } else { Kind::Definition }, t(lang::QED).into(), seen(&k.text))) }
     o
 }
 fn told(p: &Project, s: &str) -> Vec<Block> {
@@ -71,3 +76,15 @@ pub fn file(f: &mut Fonts, l: &[Block], pages: &[Page], chars: Chars) -> Option<
     pdf(title, pages, &fonts)
 }
 pub fn name(p: &Project, ext: &str) -> String { let s: String = crate::engine::paper::flat(&p.title).chars().map(|c| if c.is_control() || "\\/:*?\"<>|{}^".contains(c) { ' ' } else { c }).take(60).collect(); let s = s.split_whitespace().collect::<Vec<_>>().join(" "); let s = s.trim_matches('.'); format!("{}.{ext}", if s.is_empty() { "galoa-app" } else { s }) }
+#[cfg(test)]
+mod tests { use super::*;
+    #[test] fn numbers_lemmas_where_they_are_used() {
+        let _one = lang::tests::hold();
+        let mut p = Project::new("P".into(), 0);
+        (p.graph, p.goal) = (crate::engine::graph::tests::sample(), "goal".into());
+        p.text = crate::engine::flow::read("<lemma name=\"a1\" title=\"One\">First.\n\nSecond.\n---\nWhy.</lemma><proof>By [[a1|the sum]].</proof>", "goal");
+        let l = lang::within(0, || blocks(&p));
+        let has = |k: Kind, s: &str| l.iter().any(|b| matches!(b, Block::Item(x, _, t) if *x == k && t == s));
+        assert!(has(Kind::Theorem, "First.\n\nSecond.") && has(Kind::Proof, "Why.") && has(Kind::Proof, "By the sum (Lemma 1)."));
+    }
+}

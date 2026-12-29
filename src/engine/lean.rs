@@ -86,7 +86,8 @@ pub fn save_snap() -> Result<(), String> {
     Ok(())
 }
 struct Server { quick: bool, talk: Talk, _room: Room, id: usize, used: Instant }
-static SERVERS: [Mutex<Option<Server>>; 2] = [Mutex::new(None), Mutex::new(None)];
+static SERVERS: [Mutex<Option<Server>>; 8] = [const { Mutex::new(None) }; 8];
+pub fn hands() -> usize { std::thread::available_parallelism().map_or(2, |n| n.get()).min(crate::os::memory() as usize / 3_000).clamp(2, SERVERS.len()) }
 const REST: Duration = Duration::from_secs(1800);
 impl Server {
     fn open() -> Result<Server, String> {
@@ -170,7 +171,7 @@ pub fn check_fresh(code: &str, stop: &dyn Fn() -> bool) -> Result<Check, String>
     compile(code, stop)
 }
 fn starved(s: &str) -> bool { ["failed to read file", "out of memory", "failed to create thread"].iter().any(|w| s.contains(w)) }
-pub fn rest() { if let Ok(mut s) = SERVERS[1].try_lock() { *s = None } }
+pub fn rest() { for s in &SERVERS[1..] { if let Ok(mut s) = s.try_lock() { *s = None } } }
 fn compile(code: &str, stop: &dyn Fn() -> bool) -> Result<Check, String> {
     guard(code)?;
     ready()?;

@@ -1,4 +1,4 @@
-use super::{canvas::*, font::Fonts, geom::*, kit::*, lang::{self, t}, map::Plan, sheet::Sheet, rich::{self, Rich}};
+use super::{canvas::*, font::Fonts, geom::*, kit::*, lang::{self, t}, map::Plan, sheet::Sheet, twin::Twin, rich::{self, Rich}};
 use crate::{engine::{ai::{Link, Tweak, Pick, MOST, TOOL_NAMES}, log::{self, Row}, ear, files, graph::short, json::V, project::{Project, STAGES}, live::{State, Step}, say, setup, store::Secret, Cmd, Event}, os::{self, Edit, Instant}, NAME};
 use std::{collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, rc::Rc, sync::{mpsc::{Receiver, Sender}, Arc}};
 
@@ -14,27 +14,26 @@ pub const TOP: f32 = 48.0;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Act {
     Web, Link,
-    Nothing, Grip, Small, Big, Quit, Gear, Back, Dark, Online, Open(&'static str), Lang(usize), Update, Ask, Uninstall, Cancel, Send,
-    Type(Field), Agent(usize), Tool(usize), More, Less, Voice(usize), Live, Who(usize), Call, HangUp, Repair, Slim, Model(usize), Attach, Unpin(usize), Mic, Lean, New, Pick(String), Tab(usize), Reply(String), Go(String), Halt(String), Step(String, usize), Menu(String), Task(usize), Delete, View(bool), Export, Wide, Shut, Text, Copy, Clear,
+    Nothing, Grip, Small, Big, Quit, Gear, Back, Dark, Online, Polish, Open(&'static str), Lang(usize), Update, Ask, Uninstall, Cancel, Send,
+    Type(Field), Agent(usize), Tool(usize), More, Less, Voice(usize), Live, Who(usize), Call, HangUp, Repair, Slim, Model(usize), Attach, Unpin(usize), Mic, Lean, New, Pick(String), Tab(usize), Reply(String), Go(String), Halt(String), Step(String, usize), Menu(String), Task(usize), Delete, View(bool), Export(bool), Grab(bool), Into(usize), Turn, Drop, Wide, Shut, Text, Copy, Clear,
     Decl(usize), Jump(usize), Hyp(String), Pan, Shade(usize), Dead, Show(Show),
 }
-#[derive(Clone, Copy, PartialEq)] enum Sure { Uninstall, Delete }
+#[derive(Clone, Copy, PartialEq)] pub enum Sure { Uninstall, Delete }
 
 pub struct App {
     pub s: f32,
     pub edit: Edit, pub place: Option<R>, pub mouse: (f32, f32), pub quit: bool,
-    fonts: Fonts, moves: Moves, zones: Vec<(R, Act)>, pub w: f32, pub h: f32, big: bool, last: Option<Instant>, focus: Option<Act>,
-    dark: bool, settings: bool, sure: Option<Sure>, fresh: bool,
-    pub open: Option<&'static str>, roll: f32,
+    pub fonts: Fonts, moves: Moves, zones: Vec<(R, Act)>, pub w: f32, pub h: f32, big: bool, last: Option<Instant>, focus: Option<Act>,
+    dark: bool, settings: bool, pub sure: Option<Sure>, fresh: bool,
+    pub open: Option<&'static str>, pub roll: f32,
     tx: Sender<Cmd>, rx: Receiver<Event>, cfg: V,
     pub field: Field, draft: String, agents: Vec<Pick>, who: usize, pub rows: Vec<Row>, have: bool, loading: Option<u32>, fault: String,
     slim: bool, links: [Link; 3], models: Vec<Vec<String>>, pins: Vec<String>, pub said: String, pub saving: bool,
     voice: Option<usize>, pull: Option<u32>, on_air: bool, before: String, wrote: String,
     talk: bool, fill: Option<u32>, reader: usize, pub live: Option<State>,
-    web: bool, online: bool, link: String,
-    sheets: HashMap<(String, bool), Vec<u8>>,
-    pub view: Option<Sheet>,
-    asked: Option<(String, usize)>,
+    web: bool, online: bool, polish: bool, link: String,
+    pub sheets: HashMap<(String, bool, usize), Vec<u8>>,
+    pub view: Option<Sheet>, pub twin: Option<Twin>, pub into: usize, pub held: bool,
     pub list: Vec<Arc<Project>>, sel: Option<String>, fresh_one: bool, gone: Vec<String>, pub task: Option<String>, pub from: R, ended: HashMap<String, Instant>, order: Vec<String>, halves: HashMap<String, String>,
     pub tab: usize, pub pick: Option<usize>, pub shade: usize, pub dead: bool, pub show: Show,
     pub at: Option<(f32, f32, f32)>,
@@ -49,7 +48,7 @@ impl App {
         let (big, slim) = (cfg.b("big"), cfg.b("slim"));
         let order = cfg.get("order").list().iter().map(|x| x.str().to_string()).collect();
         App { s: 0.0, edit: Edit::new(), place: None, mouse: (-1.0, -1.0), quit: false, fonts: Fonts::default(), moves: Moves::default(), zones: vec![], w: W, h: H, big, last: None, focus: None, dark, settings: false, sure: None, fresh: false, open: None, roll: 0.0, tx, rx, cfg,
-            field: Field::Problem, draft: String::new(), agents: vec![Pick::default()], who: usize::MAX, rows: vec![], have: true, loading: None, fault: String::new(), slim, links: [Link::Ready; 3], models: vec![], pins: vec![], said: String::new(), saving: false, voice: None, pull: None, on_air: false, before: String::new(), wrote: String::new(), talk: false, fill: None, reader: 0, live: None, web: false, online: false, link: String::new(), sheets: HashMap::new(), view: None, asked: None, list: vec![], sel: None, fresh_one: false, gone: vec![], task: None, from: R::default(), ended: HashMap::new(), order, halves: HashMap::new(), tab: 0, pick: None, shade: 0, dead: false, show: Show::Near, at: None, areas: vec![], up: HashMap::new(), long: HashMap::new(), marks: vec![], laid: HashMap::new(), plans: HashMap::new() }
+            field: Field::Problem, draft: String::new(), agents: vec![Pick::default()], who: usize::MAX, rows: vec![], have: true, loading: None, fault: String::new(), slim, links: [Link::Ready; 3], models: vec![], pins: vec![], said: String::new(), saving: false, voice: None, pull: None, on_air: false, before: String::new(), wrote: String::new(), talk: false, fill: None, reader: 0, live: None, web: false, online: false, polish: false, link: String::new(), sheets: HashMap::new(), view: None, twin: None, into: 0, held: false, list: vec![], sel: None, fresh_one: false, gone: vec![], task: None, from: R::default(), ended: HashMap::new(), order, halves: HashMap::new(), tab: 0, pick: None, shade: 0, dead: false, show: Show::Near, at: None, areas: vec![], up: HashMap::new(), long: HashMap::new(), marks: vec![], laid: HashMap::new(), plans: HashMap::new() }
     }
     pub fn size(&mut self, s: f32, room: (f32, f32)) -> (f32, f32) {
         if self.s != s { self.s = s; self.edit.font(s) }
@@ -344,6 +343,9 @@ impl App {
         let q = rc(x, tongue.b + 14.0, w, 50.0);
         u.card(q);
         u.toggle(q, t(lang::ONLINE), "online", self.online, Act::Online);
+        let q = rc(x, q.b + 14.0, w, 50.0);
+        u.card(q);
+        u.toggle(q, t(lang::POLISH), "polish", self.polish, Act::Polish);
         let mut y = q.b + 14.0;
         let q = rc(x, y, w, 50.0);
         u.card(R { b: q.b + if self.web { 50.0 } else { 0.0 }, ..q });
@@ -416,7 +418,7 @@ impl App {
             Act::Dark => { self.dark ^= true; self.keep() }
             Act::Big => { self.big ^= true; self.at = None; self.keep() }
             Act::Open(m) => (self.open, self.roll) = (Some(m), 0.0),
-            Act::Lang(i) => { self.open = None; lang::set(i); self.edit.redraw(); self.keep(); self.speak() }
+            Act::Lang(i) => { self.open = None; lang::set(i); self.edit.redraw(); self.keep() }
             Act::Agent(i) => { self.settle_edit(); self.who = if self.who == i { usize::MAX } else { i } }
             Act::Tool(k) => { self.open = None; if self.agents.get(self.who).is_some_and(|a| a.cli != k) { self.send(Cmd::Agent(self.who, Tweak::Cli(k))) } }
             Act::Model(k) => { let i = if self.settings { self.who } else { 0 }; self.open = None; if let (Some(m), Some(a)) = (self.models.get(i).and_then(|l| l.get(k)).cloned(), self.agents.get_mut(i)) { a.model = m.clone(); self.send(Cmd::Agent(i, Tweak::Model(m))) } }
@@ -436,6 +438,7 @@ impl App {
             Act::Mic if self.voice.is_none() => { self.act(Act::Gear); self.act(Act::Open("voice")) }
             Act::Mic => { self.said.clear(); if self.on_air || self.pull.is_some() { self.hush() } else { self.before = self.edit.text(); self.wrote = self.before.clone(); self.send(Cmd::Mic(true)) } }
             Act::Online => { self.online ^= true; self.send(Cmd::Online(self.online)) }
+            Act::Polish => { self.polish ^= true; self.send(Cmd::Polish(self.polish)) }
             Act::Web => { self.fault.clear(); self.web ^= true; self.link.clear(); self.send(Cmd::Web(self.web)) }
             Act::Link => os::copy(&self.link),
             Act::Lean => { self.fault.clear(); let on = self.loading.is_none(); self.loading = on.then_some(0); self.send(Cmd::Lean(on)) }
@@ -447,7 +450,7 @@ impl App {
             Act::Delete => { self.sure = None; if let Some(id) = self.task.take() { self.list.retain(|p| p.id != id); self.gone.push(id.clone()); self.send(Cmd::Delete(id.clone())); if self.sel.as_ref() == Some(&id) { self.look_at(None) } } }
             Act::Quit => self.quit = true,
             Act::New => self.look_at(None),
-            Act::Pick(id) => { self.look_at(Some(id)); if !os::WEB { self.speak() } }
+            Act::Pick(id) => self.look_at(Some(id)),
             Act::Tab(i) => { self.tab = i; for k in ["log", "chat", "rows"] { self.up.remove(k); } }
             Act::Reply(s) => if let Some(id) = self.sel.clone() { self.send(Cmd::Say(id, s, vec![])); self.up.remove("chat"); }
             Act::Go(id) => if self.ready() { self.send(Cmd::Go(id)) } else { self.act(Act::Gear) },
@@ -460,9 +463,18 @@ impl App {
             }
             Act::Task(2) => (self.open, self.sure) = (None, Some(Sure::Delete)),
             Act::Task(i) => { self.open = None; self.shift(i == 0) }
-            Act::View(pdf) => if let Some(p) = self.cur() { self.said.clear(); self.up.remove("sheet"); self.view = if os::WEB { self.sheets.get(&(p.id.clone(), pdf)).and_then(|b| Sheet::unpack(&mut self.fonts, &p, pdf, b)) } else { Sheet::new(&mut self.fonts, &p, pdf) }; if self.view.is_none() { self.said = "CRASH".into() } }
-            Act::Export => if let Some((n, b)) = self.view.as_ref().map(|s| (s.name.clone(), s.bytes.clone())) { self.said.clear(); self.saving = true; self.send(Cmd::Export(n, b)) },
-            Act::Copy if self.view.is_some() => { self.short('c'); }
+            Act::View(pdf) => if let Some(p) = self.cur() {
+                self.said.clear(); self.up.remove("sheet");
+                (self.twin, self.held) = (None, false);
+                self.into = if lang::now() != p.tongue { lang::now() } else { [3, 0][(p.tongue == 3) as usize] };
+                self.view = self.sheet_of(&p, pdf, p.tongue);
+                if self.view.is_none() { self.said = "CRASH".into() }
+            }
+            Act::Export(twin) => if let Some((n, b)) = self.page(twin).map(|s| (s.name.clone(), s.bytes.clone())) { self.said.clear(); self.saving = true; self.send(Cmd::Export(n, b)) },
+            Act::Grab(twin) => { self.held = twin; self.short('c'); }
+            Act::Into(i) => (self.open, self.into) = (None, i),
+            Act::Turn => self.turn(),
+            Act::Drop => (self.twin, self.held) = (None, false),
             Act::Copy => if self.tab == 5 { os::copy(&self.rows.iter().map(|r| format!("{} {} {}\n", r.clock(), r.who, r.text)).collect::<String>()) } else if let Some(p) = self.cur() { os::copy(&p.code) },
             Act::Clear => self.pick = None,
             Act::Decl(i) => { self.pick = if self.pick == Some(i) { None } else { Some(i) }; self.up.remove("info"); self.show = Show::Near }
@@ -471,13 +483,13 @@ impl App {
             Act::Dead => { self.dead ^= true; self.at = None }
             Act::Show(s) => self.show = if self.show == s { Show::Near } else { s },
             Act::Send => self.enter(),
-            Act::Shut => { self.view = None; self.said.clear() }
+            Act::Shut => { (self.view, self.twin) = (None, None); self.said.clear() }
             Act::Wide => if let Some(s) = &mut self.view { s.big ^= true },
-            Act::Text => { let p = (self.mouse.0 - M, self.mouse.1 - M); if let Some(s) = &mut self.view { s.press(p) } }
+            Act::Text => { let p = (self.mouse.0 - M, self.mouse.1 - M); self.held = self.on_twin(p.0); if let Some(s) = self.leaf() { s.press(p) } }
             Act::Nothing | Act::Grip | Act::Small | Act::Hyp(_) | Act::Pan => {}
         }
     }
-    pub fn printed(&self, p: &Project) -> bool { super::paper::ready(p) && (!os::WEB || [true, false].iter().all(|k| self.sheets.contains_key(&(p.id.clone(), *k)))) }
+    pub fn printed(&self, p: &Project) -> bool { super::paper::ready(p) && (!os::WEB || [true, false].iter().all(|k| self.sheets.contains_key(&(p.id.clone(), *k, p.tongue)))) }
     pub fn tasks(&self) -> Vec<Arc<Project>> {
         let fresh = |id: &str| self.ended.get(id).is_some_and(|t| t.elapsed().as_secs() < 30 * 60);
         self.list.iter().filter(|p| p.running || fresh(&p.id) || self.sel.as_ref() == Some(&p.id) && p.settled && p.stage < STAGES).cloned().collect()
@@ -490,13 +502,6 @@ impl App {
     fn hush(&mut self) {
         if self.live.take().is_some() { self.send(Cmd::HangUp); self.fresh_one = false; if self.edit.text() == self.wrote { self.edit.set("") } self.wrote.clear() }
         if self.on_air || self.pull.is_some() { self.send(Cmd::Mic(false)) } (self.on_air, self.pull) = (false, None);
-    }
-    fn speak(&mut self) {
-        let Some(p) = self.cur() else { return };
-        let want = (p.id.clone(), lang::now());
-        if p.running || p.stage < STAGES || p.lang == want.1 || !self.ready() || self.asked.as_ref() == Some(&want) { return }
-        self.send(Cmd::Tell(p.id.clone(), want.1));
-        self.asked = Some(want);
     }
     fn enter(&mut self) {
         self.hush();
@@ -512,10 +517,10 @@ impl App {
             Field::Problem => { self.fresh_one = true; self.draft.clear(); self.edit.set(""); let l = std::mem::take(&mut self.pins); self.send(Cmd::New(s, lang::now(), l)) }
         }
     }
-    fn send(&self, c: Cmd) { let _ = self.tx.send(c); }
+    pub fn send(&self, c: Cmd) { let _ = self.tx.send(c); }
     pub fn escape(&mut self) {
         self.focus = None;
-        if self.sure.take().is_some() || self.open.take().is_some() || self.view.take().is_some() || self.pick.take().is_some() { return }
+        if self.sure.take().is_some() || self.open.take().is_some() || self.twin.take().is_some() || self.view.take().is_some() || self.pick.take().is_some() { return }
         if self.settings { if matches!(self.field, Field::Key | Field::Base) { self.edit.set(""); self.type_in(Field::Steer) } else { self.act(Act::Back) } }
     }
     pub fn tab(&mut self, back: bool) -> bool {
@@ -530,7 +535,7 @@ impl App {
     }
     pub fn press(&mut self) -> Act { self.focus.clone().unwrap_or(Act::Nothing) }
     pub fn calm(&mut self) { self.focus = None }
-    pub fn pan(&mut self, x: f32, y: f32) { let p = (self.mouse.0 - M, self.mouse.1 - M); if let Some(s) = &mut self.view { s.drag(p) } else if let Some(a) = &mut self.at { a.0 += x; a.1 += y } }
+    pub fn pan(&mut self, x: f32, y: f32) { let p = (self.mouse.0 - M, self.mouse.1 - M); if self.view.is_some() { if let Some(s) = self.leaf() { s.drag(p) } } else if let Some(a) = &mut self.at { a.0 += x; a.1 += y } }
     pub fn wheel(&mut self, d: f32) {
         if self.open.is_some() { self.roll -= d; return }
         let p = (self.mouse.0 - M, self.mouse.1 - M);
@@ -543,12 +548,13 @@ impl App {
     pub fn drain(&mut self) {
         while let Ok(e) = self.rx.try_recv() { match e {
             Event::Web(on, link) => { if !link.is_empty() { self.fault.clear() } (self.web, self.link) = (on, link) }
-            Event::Sheet(id, pdf, b) => { self.sheets.insert((id, pdf), b); }
+            Event::Sheet(id, pdf, lang, b) => { self.sheets.insert((id, pdf, lang), b); }
             Event::Updated => self.fresh = true,
             Event::Saved => self.saving = false,
             Event::Quit => self.quit = true,
             Event::Failed(e) => self.fault = e,
             Event::Online(on) => self.online = on,
+            Event::Polish(on) => self.polish = on,
             Event::Ai(l) => { if !l.is_empty() { self.agents = l } self.fault.clear() }
             Event::Models(l) => self.models = l,
             Event::Log(l) => { self.rows.extend(l); let n = self.rows.len().saturating_sub(log::KEEP); self.rows.drain(..n); }
@@ -563,6 +569,7 @@ impl App {
             Event::Project(p) => self.take(p),
             Event::Gone(id) => { self.list.retain(|p| p.id != id); if self.sel.as_ref() == Some(&id) { self.look_at(None) } }
         } }
+        self.match_twin();
     }
     fn heard(&mut self, s: &str) {
         if !self.on_air || !matches!(self.field, Field::Problem | Field::Steer) { return }
@@ -583,11 +590,9 @@ impl App {
             if self.sel.as_ref() == Some(&p.id) && q.graph != p.graph { self.pick = self.pick.and_then(|i| p.graph.find(&q.graph.nodes.get(i)?.name)); self.at = None }
             if self.sel.as_ref() == Some(&p.id) && q.geo.len() != p.geo.len() { self.pick = None }
             if self.sel.as_ref() == Some(&p.id) && self.tab == 3 && q.stage < STAGES && p.stage >= STAGES { self.tab = 1 }
-            let (here, end) = (self.sel.as_ref() == Some(&p.id), p.stage >= STAGES);
-            if !end { self.asked = None }
+            if p.stage < STAGES { self.sheets.retain(|k, _| k.0 != p.id || k.2 == p.tongue) }
             if p.running { self.ended.remove(&p.id); } else if q.running { self.ended.insert(p.id.clone(), Instant::now()); }
             *q = p;
-            if here && end && !os::WEB { self.speak() }
             return;
         }
         let id = p.id.clone();

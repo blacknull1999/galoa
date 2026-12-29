@@ -7,6 +7,7 @@ pub struct Sheet { pub pdf: bool, pub name: String, pub bytes: Vec<u8>, pub big:
 const GAP: f32 = 14.0;
 const PRE: [&str; 4] = ["", " ", "\n", "\n\n"];
 const SMALL: f32 = 10.0;
+const SECOND: u8 = 48;
 
 impl Sheet {
     pub fn new(f: &mut Fonts, p: &Project, pdf: bool) -> Option<Sheet> {
@@ -73,8 +74,9 @@ impl Sheet {
         Some(o)
     }
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub fn unpack(f: &mut Fonts, p: &Project, pdf: bool, b: &[u8]) -> Option<Sheet> {
-        let mut o = Sheet { pdf, name: paper::name(p, if pdf { "pdf" } else { "tex" }), bytes: vec![], big: false, signs: vec![], sides: vec![], wide: A4.0, pick: (0, 0), at: (0.0, 0.0, 1.0) };
+    pub fn unpack(f: &mut Fonts, name: String, pdf: bool, b: &[u8], second: bool) -> Option<Sheet> {
+        let own = GUEST + if second { SECOND } else { 0 };
+        let mut o = Sheet { pdf, name, bytes: vec![], big: false, signs: vec![], sides: vec![], wide: A4.0, pick: (0, 0), at: (0.0, 0.0, 1.0) };
         if !pdf { o.lines(f, std::str::from_utf8(b).ok()?); o.bytes = b.into(); return Some(o) }
         struct In<'a>(&'a [u8]);
         impl<'a> In<'a> {
@@ -85,12 +87,12 @@ impl Sheet {
         let mut r = In(b);
         let fonts = r.int()?;
         if fonts > 40 { return None }
-        for i in 0..fonts { let n = r.int()?; f.guest(GUEST + i as u8, r.cut(n)?.to_vec())? }
+        for i in 0..fonts { let n = r.int()?; f.guest(own + i as u8, r.cut(n)?.to_vec())? }
         for _ in 0..r.int()? {
             let (c, size, x, y, wide) = (char::from_u32(r.int()? as u32)?, r.real()?, r.real()?, r.real()?, r.real()?);
             let k = r.cut(4)?;
             if k[2] as usize >= fonts { return None }
-            o.signs.push(Sign { c, face: GUEST + k[2], id: u16::from_le_bytes([k[0], k[1]]), size, x, y, wide, grey: k[3] & 1 > 0, bold: k[3] & 2 > 0, pre: PRE.get(k[3] as usize >> 2)? });
+            o.signs.push(Sign { c, face: own + k[2], id: u16::from_le_bytes([k[0], k[1]]), size, x, y, wide, grey: k[3] & 1 > 0, bold: k[3] & 2 > 0, pre: PRE.get(k[3] as usize >> 2)? });
         }
         let mut from = 0;
         for _ in 0..r.int()? {
@@ -137,20 +139,37 @@ impl Sheet {
 impl App {
     pub fn sheet(&mut self, u: &mut Ui) {
         let Some(mut s) = self.view.take() else { return };
-        let th = u.th;
         let all = rc(0.0, 0.0, self.w, self.h);
         u.c.fill(all, 0.0, fade(0xff00_0000, 0.4));
         u.zone(all, Act::Shut);
-        let w = (self.w - 48.0).min(700.0);
-        let b = if s.big { rc(0.0, TOP, self.w, self.h - TOP) } else { rc((self.w - w) / 2.0, TOP + 8.0, w, self.h - TOP - 32.0) };
-        let rad = if s.big { 0.0 } else { 14.0 };
-        if !s.big { u.c.shadow(rc(b.x, b.y + 6.0, b.w(), b.h()), 14.0, 26.0, 0x4800_0000) }
+        let mut twin = self.twin.take();
+        let n = 1.0 + twin.is_some() as u8 as f32;
+        let gap = if s.big { 1.0 } else { 12.0 };
+        let w = if s.big { (self.w - gap * (n - 1.0)) / n } else { ((self.w - 48.0 - gap * (n - 1.0)) / n).min(700.0) };
+        let x = (self.w - w * n - gap * (n - 1.0)) / 2.0;
+        let (y, h) = if s.big { (TOP, self.h - TOP) } else { (TOP + 8.0, self.h - TOP - 32.0) };
+        let big = s.big;
+        self.paper(u, Some(&mut s), rc(x, y, w, h), big, false, "");
+        if let Some(t) = &mut twin { self.paper(u, t.sheet.as_mut(), rc(x + w + gap, y, w, h), big, true, &t.fault) }
+        (self.view, self.twin) = (Some(s), twin);
+        self.tongues(u, all);
+    }
+    fn paper(&mut self, u: &mut Ui, s: Option<&mut Sheet>, b: R, big: bool, second: bool, fault: &str) {
+        let th = u.th;
+        let name = if second { "twin" } else { "sheet" };
+        let rad = if big { 0.0 } else { 14.0 };
+        if !big { u.c.shadow(rc(b.x, b.y + 6.0, b.w(), b.h()), 14.0, 26.0, 0x4800_0000) }
         u.c.fill(b, rad, th.side);
         u.zone(b, Act::Nothing);
+        let half = self.w / 2.0;
+        self.areas.push((if second { rc(half, 0.0, self.w - half, self.h) } else { rc(0.0, 0.0, self.w, self.h) }, name));
+        let Some(s) = s else {
+            self.waiting(u, b, fault);
+            return
+        };
         let v = R { y: b.y + 48.0, b: b.b - rad / 2.0, ..b };
         let k = ((b.w() - 48.0) / s.wide).min(1.7);
-        let up = self.roll(v, "sheet", s.long(k));
-        self.areas.push((all, "sheet"));
+        let up = self.roll(v, name, s.long(k));
         s.at = (b.x + (b.w() - s.wide * k) / 2.0, v.y + GAP - up, k);
         u.zone(v, Act::Text);
         let old = u.c.clip(v);
@@ -185,19 +204,28 @@ impl App {
             for q in &p.boxes { if q[3] < 2.0 { let h = (q[3] * k).max(1.0); u.c.fill(rc(page.x + q[0] * k, (page.y + q[1] * k).round(), q[2] * k, h), 0.0, ink) } else { u.c.frame(rc(page.x + q[0] * k, page.y + q[1] * k, q[2] * k, q[3] * k), 0.0, 1.0, ink) } }
         }
         u.c.unclip(old);
-        self.bar(u, v, "sheet", false);
+        self.bar(u, v, name, false);
         u.c.fill(rc(b.x, v.y, b.w(), 1.0), 0.0, th.line);
-        u.c.line(&s.name, med(14), rc(b.x + 18.0, b.y, b.w() - 200.0, 48.0), 0.0, th.ink);
         let mut x = b.r - 42.0;
-        for (n, a) in [("x", Act::Shut), (if s.big { "narrow" } else { "wide" }, Act::Wide), ("save", Act::Export), ("copy", Act::Copy)] {
-            if n == "save" && self.saving { u.c.line("…", med(14), rc(x, b.y + 8.0, 32.0, 32.0), 0.5, th.dim); } else { u.icon(n, rc(x, b.y + 8.0, 32.0, 32.0), if n == "save" { th.accent } else { th.dim }, a) }
+        for (n, a) in [("x", if second { Act::Drop } else { Act::Shut }), (if big { "narrow" } else { "wide" }, Act::Wide), ("save", Act::Export(second)), ("", Act::Turn), ("copy", Act::Grab(second))] {
+            let q = rc(x, b.y + 8.0, 32.0, 32.0);
+            match n {
+                "" if second => continue,
+                "" => {
+                    x = self.translator(u, x + 30.0, b.y + 10.0) - 38.0;
+                    continue
+                }
+                "save" if self.saving => { u.c.line("…", med(14), q, 0.5, th.dim); }
+                _ => u.icon(n, q, if n == "save" { th.accent } else { th.dim }, a),
+            }
             x -= 36.0;
         }
+        u.c.line(&s.name, med(14), rc(b.x + 18.0, b.y, (x + 28.0 - b.x - 18.0).max(0.0), 48.0), 0.0, th.ink);
+        if second { return }
         if !self.said.is_empty() { let l = u.c.lay(&lang::error(&self.said), text(13), b.w() - 72.0, 3); let q = rc(b.x + 24.0, b.b - l.h - 36.0, l.w + 24.0, l.h + 16.0); u.c.fill(q, 10.0, th.pop); u.c.draw(&l, q.x + 12.0, q.y + 8.0, th.red) }
-        self.view = Some(s);
     }
     pub fn short(&mut self, c: char) -> bool {
-        let Some(s) = &mut self.view else { return false };
+        let Some(s) = self.leaf() else { return false };
         match c { 'a' => s.all(), 'c' => os::copy(&s.text()), _ => return false }
         true
     }
@@ -218,15 +246,21 @@ pub fn buttons(u: &mut Ui, r: f32, y: f32) -> f32 {
     r - x
 }
 #[cfg(test)]
-mod tests { use super::*;
+pub mod tests { use super::*;
+    pub fn frame(s: &Sheet) -> (usize, f32, f32, f32, Vec<f32>, usize) {
+        let l = || s.signs.iter().filter(|g| g.c != ' ');
+        let mut sizes: Vec<f32> = l().map(|g| g.size).collect();
+        sizes.sort_by(f32::total_cmp); sizes.dedup();
+        (s.sides.len(), l().map(|g| g.x).fold(f32::MAX, f32::min), l().map(|g| g.x + g.wide).fold(0.0, f32::max), l().map(|g| g.y).fold(0.0, f32::max), sizes, l().filter(|g| g.id == 0).count())
+    }
     #[test] fn travels_to_the_browser() {
         let mut p = Project { stage: 6, title: "Sum".into(), input: "Prove x^2 ≥ 0 for all x ∈ ℝ.\n:: x^2 ≥ 0".into(), ..Default::default() };
         p.text.title = "Squares are not negative".into();
         let mut f = Fonts::default();
         let a = lang::within(3, || Sheet::new(&mut f, &p, true)).unwrap();
         let b = a.pack(&mut f).unwrap();
-        let q = Sheet::unpack(&mut Fonts::default(), &p, true, &b).unwrap();
+        let q = Sheet::unpack(&mut Fonts::default(), a.name.clone(), true, &b, true).unwrap();
         assert!(q.bytes == a.bytes && q.bytes.starts_with(b"%PDF") && q.text() == a.text() && q.sides.len() == a.sides.len() && !q.signs.is_empty());
-        for n in (0..b.len() - a.bytes.len()).step_by(997) { assert!(Sheet::unpack(&mut Fonts::default(), &p, true, &b[..n]).is_none(), "{n}") }
+        for n in (0..b.len() - a.bytes.len()).step_by(997) { assert!(Sheet::unpack(&mut Fonts::default(), a.name.clone(), true, &b[..n], false).is_none(), "{n}") }
     }
 }

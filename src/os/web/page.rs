@@ -130,13 +130,14 @@ fn list(l: Vec<String>) -> Vec<V> { l.iter().map(V::from).collect() }
             if v.has("more") { let mut l = d.get("log").list().to_vec(); l.extend_from_slice(v.get("more").list()); d.set("log", l); }
             let mut q = Project::load(d);
             (q.id, q.running, q.talking) = (id, v.b("running"), v.b("talking"));
+            q.turns = v.get("turns").list().iter().filter_map(|t| { let l = t.list(); Some(((l.first()?.num()? as usize).min(3), l.get(1)?.str().into())) }).collect();
             let _ = x.tx.send(Event::Project(Arc::new(q)));
         }
     });
 }
 #[unsafe(no_mangle)] pub extern "C" fn blob(p: *mut u8, n: usize) {
     let b = bytes(p, n);
-    let Some(k) = b.get(1).map(|k| 2 + *k as usize).filter(|k| *k <= b.len()) else { return };
-    let id = String::from_utf8_lossy(&b[2..k]).into_owned();
-    with(|x| { let _ = x.tx.send(Event::Sheet(id, b[0] == 1, b[k..].to_vec())); });
+    let Some(k) = b.get(2).map(|k| 3 + *k as usize).filter(|k| *k <= b.len()) else { return };
+    let id = String::from_utf8_lossy(&b[3..k]).into_owned();
+    with(|x| { let _ = x.tx.send(Event::Sheet(id, b[0] == 1, (b[1] as usize).min(3), b[k..].to_vec())); });
 }

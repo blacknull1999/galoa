@@ -29,7 +29,7 @@ impl App {
         c.w -= room; c.say(u, &crate::engine::paper::flat(if p.text.title.is_empty() { &p.title } else { &p.text.title }), serif(32), th.ink); c.w += room;
         if !p.text.subtitle.is_empty() { c.y += 4.0; c.say(u, &crate::engine::paper::flat(&p.text.subtitle), Font { size: 18, face: 3 }, th.dim) }
         c.y += 14.0;
-        if !self.said.is_empty() { let l = u.c.lay(&lang::error(&self.said), text(13), c.w, 6); c.put(u, &l, th.red); c.y += 8.0 }
+        if !self.said.is_empty() { let l = u.c.lay(&lang::within(lang::home(), || lang::error(&self.said)), text(13), c.w, 6); c.put(u, &l, th.red); c.y += 8.0 }
         c.head(u, t(lang::PROBLEM), th.ink);
         rich(self, u, &mut c, if p.text.intro.is_empty() { &p.input } else { &p.text.intro }, 17.0, &mut eq);
         for (name, list) in [(lang::RESULT, &p.text.cards), (lang::PROOF, &p.text.proof)] { for k in list { c.head(u, t(name), th.ink); rich(self, u, &mut c, &k.text, 17.0, &mut eq) } }

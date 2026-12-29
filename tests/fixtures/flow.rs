@@ -49,7 +49,7 @@ data: {}
     }); });
     at
 }
-fn gpt(cfg: &V) -> Arc<Ai> { Ai::all(cfg)[0].clone() }
+pub fn gpt(cfg: &V) -> Arc<Ai> { Ai::all(cfg)[0].clone() }
 fn drive(mut p: Project, answer: impl Fn(&V) -> String + Send + Sync + 'static) -> Project {
     let cfg = crate::obj! { "base" => fake(answer), "key" => crate::engine::store::Secret::new("test-key".into()).lock().unwrap() };
     let (out, _rx) = channel();
@@ -94,6 +94,27 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let mut s = Stall::default();
     assert_eq!(["line 3: unknown id `a`", "line 14:  unknown id `a`", "line 9: unknown id `a`", "type mismatch", "line 9: unknown id `a`"].map(|e| s.hit(e)), [1, 2, 3, 1, 1]);
 }
+#[test] fn explains_only_what_lean_used() {
+    let g = crate::engine::graph::tests::sample();
+    let told = |lemmas: &str, main: &str| follows(&read(&format!("{lemmas}<proof>{main}</proof>"), "goal"), &g, "goal");
+    let a1 = "<lemma name=\"a1\" title=\"One\">S.\n---\nP.</lemma>";
+    assert_eq!(told(a1, "By [[a1|the lemma]]."), Ok(()));
+    assert!(told("", "Clear.").unwrap_err().contains("uses `a1`"));
+    assert!(told("<lemma name=\"dead\" title=\"D\">S.\n---\nP.</lemma>", "By [[a1|the lemma]].").unwrap_err().contains("leave it out"));
+    assert!(told("<lemma name=\"a1\" title=\"One\">By [[goal|the goal]].</lemma>", "By [[a1|the lemma]].").unwrap_err().contains("does not use"));
+    assert!(route(&g).contains("- `goal` uses `a1`") && !route(&g).contains("dead"));
+}
+#[test] fn hides_the_proofs_while_it_tries() {
+    let r = Raw::read(crate::engine::graph::tests::OUT).unwrap();
+    let s = stub(SRC, &r);
+    assert_eq!(s.split('\n').count(), SRC.lines().count());
+    assert!(s.matches(":= by sorry").count() >= 4 && s.contains("def Even'"));
+    let g = crate::engine::graph::tests::sample();
+    let v = view(&s, &r, &g, g.goal.unwrap());
+    assert!(v.contains("theorem goal") && v.contains("a1") && v.contains("def Even'") && !v.contains("dead"), "{v}");
+    assert_eq!(steps("theorem a : 1 = 1 := by\n  simp\n  rfl").unwrap(), "  simp\n  rfl");
+    assert!(steps("theorem a : 1 = 1 := rfl").is_none());
+}
 #[test] fn reads_replies() {
     let d = "/-- a := b -/\n@[simp] theorem x.y (f : Nat := 3) {n : ℝ} : n / 2 ≤ n := by\n  simp";
     let h = head(d).unwrap();
@@ -120,13 +141,14 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
             1 => format!("theorem h9 (k : Nat) : k = k := by sorry\n{GOAL} := by sorry"),
             2 => format!("axiom cheat : False\n{GOAL} := cheat.elim"),
             _ => format!("theorem h1 (k l : Nat) : 2 * k + 2 * l = 2 * (k + l) := by sorry\ntheorem h2 (x y : Nat) : 2 * x + 2 * y = 2 * (x + y) := by sorry\ntheorem triple (n : Nat) (h : Evenly n) : Evenly (n + n + n) := by sorry\ntheorem extra : 1 = 1 := rfl\n{GOAL} := by\n  have _ := triple a ha\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  have h0 := h1 0 0\n  exact ⟨k + l, h2 k l⟩") }) }
+        if sys.contains("You put verified Lean 4 mathematics into words") { assert!(!q.contains("theorem extra")); return if n == 0 { assert!(q.contains("<draft>") && !q.contains("theorem triple"), "{q}"); TOLD.replace("<proof>", "<lemma name=\"triple\" title=\"Three times\">3n is even.\n---\nClear.</lemma><proof>") } else { assert!(q.contains("`triple`")); TOLD.replace("By [[", "Finally, by [[") } }
         assert!(sys.contains("You lead the work"), "must not be asked: {sys}");
         assert!(q.contains("triple") && !q.contains("Open lemmas: h1"));
         if n == 0 { "<proof name=\"triple\">\nexact foo\n</proof>".into() } else { assert!(q.contains("foo")); "<proof name=\"triple\">\nobtain ⟨k, rfl⟩ := h\nexact ⟨3 * k, by omega⟩\n</proof>".into() }
     });
     assert!(p.stage == STAGES && p.error.is_empty() && p.graph.solved() && p.issues == ["a, b are natural numbers"] && p.checked, "{}", p.error);
     assert!(p.claim.contains("(hb : Evenly b)") && !p.code.contains("cheat") && !p.code.contains("extra") && p.after < p.before, "{} → {}", p.before, p.after);
-    assert!(p.title == "Sum of two even numbers" && p.text.cards.len() == 2 && p.text.proof[0].text.ends_with("and a missing place."), "{:?}", p.text);
+    assert!(p.title == "Sum of two even numbers" && p.text.cards.len() == 2 && p.text.proof.len() == 1 && p.text.proof[0].text.starts_with("Finally") && p.text.proof[0].text.ends_with("and a missing place."), "{:?}", p.text);
 }
 #[test] #[ignore] fn whole_flow_split() {
     let mut p = Project::new("The sum of two even numbers is even, second time.".into(), 3);
@@ -143,6 +165,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
             else if first.contains("are false") { assert!(first.contains("lemma_wrong")); format!("{TOLD}{}{GOAL} := by\n{end}  exact lemma_1 k l\n</lean>", sorry("theorem lemma_1 (k l : Nat) : Evenly (2 * k + 2 * l)")) }
             else { format!("{TOLD}{}{GOAL} := by\n  have _ := lemma_wrong 1\n{end}  exact ⟨k + l, by omega⟩\n</lean>", sorry("theorem lemma_wrong (n : Nat) : n < 5")) }
         }
+        if sys.contains("You put verified Lean 4 mathematics into words") { return TOLD.into() }
         assert!(sys.contains("You prove small"), "must not be asked: {sys}");
         assert!(!q.contains("lemma_wrong")); "Stuck.".into()
     });

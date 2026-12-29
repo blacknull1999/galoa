@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod memory;
+pub mod squeeze;
 pub mod ai;
 pub mod chat;
 pub mod ear;
@@ -26,6 +27,7 @@ pub mod setup;
 pub mod store;
 pub mod tongues;
 pub mod tools;
+pub mod translate;
 pub mod tts;
 pub mod turns;
 pub mod update;
@@ -39,10 +41,10 @@ pub enum Cmd {
     Update, Install, Uninstall, Save(json::V),
     Load, New(String, usize, Vec<String>),
     Go(String), Put(Box<Project>), Halt(String), Say(String, String, Vec<String>), Tell(String, usize), Delete(String), Export(String, Vec<u8>),
-    Key(usize, store::Secret), Agent(usize, ai::Tweak), Repair(usize), Attach, Mic(bool), Voice(Option<usize>), Speech(bool), Who(usize), Call(Option<String>, usize), Hush, HangUp, Lean(bool), Web(bool), Online(bool),
+    Key(usize, store::Secret), Agent(usize, ai::Tweak), Repair(usize), Attach, Mic(bool), Voice(Option<usize>), Speech(bool), Who(usize), Call(Option<String>, usize), Hush, HangUp, Lean(bool), Web(bool), Online(bool), Polish(bool),
 }
 #[derive(Debug)]
-pub enum Event { Web(bool, String), Online(bool), #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] Sheet(String, bool, Vec<u8>), Updated, Log(Vec<log::Row>), Saved, Failed(String), Quit, Project(Arc<Project>), Gone(String), Ai(Vec<ai::Pick>), Cli([ai::Link; 3]), Models(Vec<Vec<String>>), Picked(Vec<String>), Note(String), Heard(String), Mic { tongue: Option<usize>, loading: Option<u32>, on: bool }, Speech { on: bool, loading: Option<u32>, who: usize }, Live(Option<live::State>), Lean { have: bool, loading: Option<u32> } }
+pub enum Event { Web(bool, String), Online(bool), Polish(bool), #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] Sheet(String, bool, usize, Vec<u8>), Updated, Log(Vec<log::Row>), Saved, Failed(String), Quit, Project(Arc<Project>), Gone(String), Ai(Vec<ai::Pick>), Cli([ai::Link; 3]), Models(Vec<Vec<String>>), Picked(Vec<String>), Note(String), Heard(String), Mic { tongue: Option<usize>, loading: Option<u32>, on: bool }, Speech { on: bool, loading: Option<u32>, who: usize }, Live(Option<live::State>), Lean { have: bool, loading: Option<u32> } }
 
 pub fn start(wake: fn()) -> (Sender<Cmd>, Receiver<Event>) {
     let ((tx, jobs), (out, rx)) = (channel(), channel());
@@ -68,7 +70,7 @@ impl Hub {
             for (id, k) in &now {
                 if first || ids.contains(id) || was.get(id) == Some(k) { continue }
                 let Some(mut p) = Project::open(id) else { continue };
-                (p.running, p.talking) = (k.1 && p.settled, k.1 && !p.settled);
+                (p.running, p.talking) = (k.1 && p.settled && p.stage < project::STAGES, k.1 && !p.settled);
                 let mut l = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = l.get(id) { if !k.1 && !was.get(id).is_some_and(|w| w.1) && r.get().dump().dump() == p.dump().dump() { continue } l.remove(id); }
                 drop(l);
@@ -142,6 +144,7 @@ impl Desk {
         let v = store::load("ai.json");
         self.tell(Event::Ai(ai::picks(&v)));
         self.tell(Event::Online(v.b("online")));
+        self.tell(Event::Polish(v.b("polish")));
         self.probe(None);
         let (out, wake) = (self.hub.out.clone(), self.hub.wake);
         std::thread::spawn(move || { let _ = out.send(Event::Models(ai::models(&v))); wake() });
@@ -210,9 +213,9 @@ impl Desk {
                 if ready() && !Project::all().is_empty() { std::thread::spawn(|| { let _ = lean::save_snap(); let _ = lean::open(false, &|| false); }); }
                 self.tell(Event::Log(log::past())); self.ai(); self.tell(Event::Lean { have: ready(), loading: None }); self.tell(Event::Mic { tongue: ear::chosen(), loading: None, on: false }); self.speech(); for p in Project::all().into_iter().rev() { self.tell(Event::Project(Arc::new(p))) } }
             Cmd::New(s, lang, files) => { let p = match Project::with(&s, lang, &files) { Ok(p) => p, Err(e) => return self.tell(Event::Note(e)) }; if let Err(e) = p.save() { self.tell(Event::Failed(e.to_string())) } self.tell(Event::Project(Arc::new(p.clone()))); let (r, on) = (self.hub.put(p.clone()), p.settled); if on { self.hub.go(r) } else { self.hub.talk(r) } }
-            Cmd::Go(id) => if let Some(r) = self.hub.room(&id) { if !r.get().settled { self.hub.hush(&id); r.edit(|p| p.settle("")) } self.hub.go(r) },
-            Cmd::Put(p) => { let r = self.hub.put(*p); r.edit(|_| ()); self.hub.go(r) }
-            Cmd::Tell(id, lang) => if let Some(r) = self.hub.room(&id).filter(|r| r.get().stage >= project::STAGES && !self.hub.on(&id)) { if r.edit(|p| p.speak(lang)) { self.hub.go(r) } },
+            Cmd::Go(id) => if let Some(r) = self.hub.room(&id) { self.hub.clear(&r); if !r.get().settled { self.hub.hush(&id); r.edit(|p| p.settle("")) } self.hub.go(r) },
+            Cmd::Put(p) => { if let Some(r) = self.hub.room(&p.id) { self.hub.clear(&r) } let r = self.hub.put(*p); r.edit(|_| ()); self.hub.go(r) }
+            Cmd::Tell(id, lang) => if let Some(r) = self.hub.room(&id) { self.hub.turn(r, lang) },
             Cmd::Export(name, bytes) => { let hub = self.hub.clone(); std::thread::spawn(move || {
                 match crate::os::save(&name) {
                     Ok(Some(f)) => if std::fs::write(f, bytes).is_err() { hub.tell(Event::Note("NO_SAVE".into())) },
@@ -236,6 +239,7 @@ impl Desk {
             }
             Cmd::Agent(i, e) => self.settings(|v| ai::change(v, i, e)),
             Cmd::Online(on) => self.settings(|v| { if !matches!(v, json::V::Obj(_)) { *v = crate::obj! {} } v.set("online", on); }),
+            Cmd::Polish(on) => self.settings(|v| { if !matches!(v, json::V::Obj(_)) { *v = crate::obj! {} } v.set("polish", on); }),
             Cmd::Repair(n) => self.probe(Some(n)),
             Cmd::Mic(false) => if let Some(s) = self.mic.take() { s.now() },
             Cmd::Speech(on) => { if let Some(s) = self.speech.take() { s.now() } if !on { self.hub.hang() } if let Err(e) = ear::keep("live", on.into()) { self.tell(Event::Failed(e)) } self.speech() }

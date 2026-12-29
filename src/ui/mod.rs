@@ -11,4 +11,5 @@ pub mod rich;
 pub mod sheet;
 pub mod tex;
 pub mod theme;
+pub mod twin;
 pub mod view;

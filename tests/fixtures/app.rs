@@ -33,6 +33,7 @@ fn done() -> Project {
     for (w, k, t) in [("Statement", "say", "First I write the statement with both hypotheses."), ("Grader", "pass", ""), ("Planner · goal · opus", "say", "Try `omega` after splitting both numbers.\n@lean\ntheorem goal …"), ("Lean", "lean", "line 3: error: unsolved goals\nk l : Nat\n⊢ 2 * k + 2 * l = 2 * (k + l)"), ("Prover · gpt-6.3-astra", "say", "One lemma still needs the distributive step."), ("Grader", "grade", "For all even a, b, the sum a + b is even."), ("Splitter · a1", "pass", ""), ("Lean", "tidy", "96 → 61")] { p.say(w, k, t) }
     p
 }
+fn vietnamese() -> Text { let mut t = done().text; t.title = "Tổng hai số chẵn".into(); for c in t.cards.iter_mut().chain(&mut t.proof) { c.text = format!("Bản dịch: {}", c.text) } t }
 fn figure() -> Project {
     let stop = crate::engine::ai::Stop::default();
     let mut p = Project::new("Let *ABC* be a triangle with a right angle at *C*, and *D* the foot of the altitude from *C*. Point *X* lies on segment *CD*. Take *K* on *AX* with *BK* = *BC* and *L* on *BX* with *AL* = *AC*. Let *M* be the intersection of *AL* and *BK*. Prove that *MK* = *ML*.".into(), 3);
@@ -67,6 +68,7 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         a.up.insert("read", 9999.0); shot(&mut a, s);
         save(&n("read2"), &shot(&mut a, s));
         for (pdf, big, name) in [(true, false, "view-pdf"), (false, true, "view-tex")] { a.act(Act::View(pdf)); if big { a.act(Act::Wide) } shot(&mut a, s); a.view.as_mut().unwrap().all(); save(&n(name), &shot(&mut a, s)); a.escape() }
+        let mut two = done(); a.act(Act::View(true)); a.act(Act::Into(3)); a.act(Act::Turn); save(&n("twin-wait"), &shot(&mut a, s)); two.keep(3, vietnamese()); a.take(Arc::new(two)); a.drain(); save(&n("twin-pdf"), &shot(&mut a, s)); a.act(Act::Open("into")); shot(&mut a, s); save(&n("twin-menu"), &shot(&mut a, s)); a.act(Act::Cancel); a.act(Act::Shut);
         for (k, name) in [(0, "chat"), (2, "map"), (3, "council"), (4, "lean")] { a.act(Act::Tab(k)); save(&n(name), &shot(&mut a, s)) }
         a.act(Act::Tab(2)); a.act(Act::Decl(a.cur().unwrap().graph.find("a1").unwrap())); a.act(Act::Dead);
         save(&n("map2"), &shot(&mut a, s));
@@ -207,8 +209,24 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     click(&mut a, |z| *z == Act::Go("c3".into())); assert!(matches!(got.try_recv(), Ok(Cmd::Go(id)) if id == "c3"));
     a.act(Act::Pick("b2".into())); assert_eq!(a.edit.text(), "unfinished"); a.edit.set("");
     a.take(Arc::new(done())); a.act(Act::Pick("a1".into())); assert!(got.try_recv().is_err() && a.tab == 1);
-    for pdf in [true, false] { click(&mut a, |z| *z == Act::View(pdf)); click(&mut a, |z| *z == Act::Export); assert!(matches!(got.try_recv(), Ok(Cmd::Export(n, b)) if n == if pdf { "Sum of two even numbers.pdf" } else { "Sum of two even numbers.tex" } && b.starts_with(b"%PDF") == pdf && b.len() > 900)); a.saving = false; a.act(Act::Wide); shot(&mut a, 1.0); a.view.as_mut().unwrap().all(); let s = a.view.as_ref().unwrap().text(); assert!(s.contains("The sum of two even numbers") && s.contains('\n'), "{s}"); a.escape(); assert!(a.view.is_none()) }
-    a.act(Act::Lang(2)); assert!(matches!(got.try_recv(), Ok(Cmd::Save(_)))); assert!(matches!(got.try_recv(), Ok(Cmd::Tell(id, 2)) if id == "a1"));
+    for pdf in [true, false] { click(&mut a, |z| *z == Act::View(pdf)); click(&mut a, |z| *z == Act::Export(false)); assert!(matches!(got.try_recv(), Ok(Cmd::Export(n, b)) if n == if pdf { "Sum of two even numbers.pdf" } else { "Sum of two even numbers.tex" } && b.starts_with(b"%PDF") == pdf && b.len() > 900)); a.saving = false; a.act(Act::Wide); shot(&mut a, 1.0); a.view.as_mut().unwrap().all(); let s = a.view.as_ref().unwrap().text(); assert!(s.contains("The sum of two even numbers") && s.contains('\n'), "{s}"); a.escape(); assert!(a.view.is_none()) }
+    a.act(Act::Lang(2)); assert!(matches!(got.try_recv(), Ok(Cmd::Save(_))) && got.try_recv().is_err());
+    for pdf in [true, false] {
+        let mut p = done();
+        a.take(Arc::new(p.clone()));
+        a.act(Act::View(pdf)); assert!(a.into == 2);
+        click(&mut a, |z| *z == Act::Open("into")); click(&mut a, |z| *z == Act::Into(3)); assert!(a.into == 3 && a.view.is_some());
+        click(&mut a, |z| *z == Act::Turn); assert!(matches!(got.try_recv(), Ok(Cmd::Tell(id, 3)) if id == "a1") && a.page(true).is_none());
+        p.turns = vec![(3, "NET".into())]; a.take(Arc::new(p.clone())); a.drain(); assert!(a.twin.as_ref().unwrap().fault == "NET"); shot(&mut a, 1.0);
+        p.turns.clear(); p.keep(3, vietnamese()); a.take(Arc::new(p)); a.drain(); assert!(a.page(true).is_some());
+        click(&mut a, |z| *z == Act::Export(true)); assert!(matches!(got.try_recv(), Ok(Cmd::Export(n, b)) if n.starts_with("Tổng hai số chẵn.") && b.starts_with(b"%PDF") == pdf)); a.saving = false;
+        shot(&mut a, 1.0);
+        let l: Vec<R> = [Act::Export(false), Act::Export(true)].iter().map(|x| a.zones.iter().find(|z| z.1 == *x).unwrap().0).collect(); assert!(l[0].x < a.w / 2.0 && l[1].x > a.w / 2.0);
+        a.held = true; a.leaf().unwrap().all(); let s = a.page(true).unwrap().text(); assert!(s.contains("Tổng hai số chẵn") && s.contains(if pdf { "Chứng minh" } else { "\\begin{document}" }), "{s}");
+        a.act(Act::Into(0)); a.act(Act::Turn); assert!(got.try_recv().is_err() && a.page(true).unwrap().name == a.page(false).unwrap().name);
+        click(&mut a, |z| *z == Act::Drop); assert!(a.twin.is_none() && a.view.is_some()); a.act(Act::Into(3)); a.act(Act::Turn); a.escape(); a.escape(); assert!(a.view.is_none());
+    }
+    a.take(Arc::new(done()));
     a.act(Act::Pick("a1".into())); assert!(got.try_recv().is_err());
     click(&mut a, |z| *z == Act::Slim); assert!(a.slim && matches!(got.try_recv(), Ok(Cmd::Save(v)) if v.b("slim")));
     shot(&mut a, 1.0); assert!(!a.zones.iter().any(|z| matches!(z.1, Act::Pick(_))));

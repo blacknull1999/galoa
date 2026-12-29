@@ -52,7 +52,7 @@ impl App {
         u.c.fill(rc(r.x, TOP, r.w(), 1.0), 0.0, th.line);
         let body = R { y: TOP + 1.0, ..r };
         if !p.geo.is_empty() && matches!(self.tab, 1 | 2 | 4) { return self.geometry(u, body, p) }
-        match self.tab { 0 => self.chat(u, body, p), 1 => self.read(u, body, p), 2 => self.chart(u, body, p), 3 => self.council(u, body, p), 4 => self.lean(u, body, p), _ => self.logs(u, body) }
+        match self.tab { 0 => self.chat(u, body, p), 1 => lang::within(p.tongue, || self.read(u, body, p)), 2 => self.chart(u, body, p), 3 => self.council(u, body, p), 4 => self.lean(u, body, p), _ => self.logs(u, body) }
     }
     fn track(&mut self, u: &mut Ui, q: R, p: &Project) {
         let th = u.th;
@@ -193,7 +193,7 @@ impl App {
         c.w -= room; c.say(u, &crate::engine::paper::flat(title), serif(32), th.ink); c.w += room;
         if !p.text.subtitle.is_empty() { c.y += 4.0; c.say(u, &crate::engine::paper::flat(&p.text.subtitle), Font { size: 18, face: 3 }, th.dim) }
         c.y += 14.0;
-        if !self.said.is_empty() { let l = u.c.lay(&lang::error(&self.said), text(13), c.w, 6); c.put(u, &l, th.red); c.y += 8.0 }
+        if !self.said.is_empty() { let l = u.c.lay(&lang::within(lang::home(), || lang::error(&self.said)), text(13), c.w, 6); c.put(u, &l, th.red); c.y += 8.0 }
         if !p.pasted { c.head(u, t(lang::PROBLEM), th.ink); rich(self, u, &mut c, if p.text.intro.is_empty() { &p.input } else { &p.text.intro }, 17.0, &mut eq) }
         let (goal, defs): (Vec<&Card>, Vec<&Card>) = p.text.cards.iter().partition(|k| k.name == p.goal);
         if !defs.is_empty() {
@@ -241,7 +241,7 @@ impl App {
         let long = c.y - top + 30.0;
         if self.roll(v, "read", long) != up { u.m.busy = true }
         self.bar(u, v, "read", false);
-        self.panel(u, rc(v.r, r.y, side, r.h()), p);
+        lang::within(lang::home(), || self.panel(u, rc(v.r, r.y, side, r.h()), p));
     }
     fn heading(&mut self, u: &mut Ui, c: &mut Col, g: &Graph, i: usize, title: &str) {
         let (th, name) = (u.th, short(&g.nodes[i].name));

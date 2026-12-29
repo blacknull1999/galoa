@@ -1,10 +1,21 @@
-use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop}, geo, memory::{Memory, Scene}, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, mathlib, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
+use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop}, geo, memory::{Memory, Scene}, graph::{alike, same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, mathlib, squeeze::{self, Edit}, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
 use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
 
 pub struct Run { pub ais: Vec<Arc<Ai>>, pub down: AtomicUsize, pub room: Arc<Room>, pub stop: Stop, pub mail: Mail, pub next: Mutex<Option<Orders>> }
 type Orders = (HashMap<String, bool>, String);
 type Res<T> = Result<T, String>;
 const TURNS: usize = 3;
+const PACK: usize = 32;
+const BEATS: usize = 200_000;
+const QUICK: usize = 60_000;
+const LONG: usize = 60;
+const TELLS: usize = 4;
+const OWN: &str = "own";
+fn route(g: &Graph) -> String {
+    let mut l: Vec<usize> = g.live().filter(|&i| g.nodes[i].kind == "theorem").collect();
+    l.sort_by_key(|&i| (g.nodes[i].depth, g.nodes[i].from));
+    l.into_iter().map(|i| { let v: Vec<String> = g.next(i).into_iter().filter(|&j| g.nodes[j].kind == "theorem").map(|j| format!("`{}`", g.nodes[j].name)).collect(); format!("- `{}` uses {}\n", g.nodes[i].name, if v.is_empty() { "no other theorem of the file".into() } else { v.join(", ") }) }).collect()
+}
 fn unsaid(new: &str, by: &str, old: &str) -> String { new.trim().split(by).filter(|b| !b.trim().is_empty() && !old.contains(b.trim())).collect::<Vec<_>>().join(by) }
 fn born(block: &str, name: &str) -> Vec<String> { let code = lean::plain(block); let mut w = code.split_whitespace().peekable(); let mut o = vec![]; while let Some(x) = w.next() { if matches!(x, "theorem" | "lemma") { if let Some(n) = w.peek() { let n = n.trim_end_matches(':').to_string(); if n != short(name) && !o.contains(&n) { o.push(n) } } } } o }
 fn led(s: &str, todo: &[String]) -> Vec<(String, bool, String)> { tags(s, "order").into_iter().filter_map(|(a, b)| { let n = attr(a, "name"); let by = match attr(a, "do") { "prove" => true, "split" => false, _ => return None }; todo.iter().find(|t| *t == n).map(|t| (t.clone(), by, b.trim().into())) }).collect() }
@@ -59,6 +70,47 @@ fn head(decl: &str) -> Option<Head> {
     let pre = pre.rfind(" in").map_or(String::new(), |i| pre[..i + 3].to_string() + "\n");
     Some(Head { pre, says: decl[name..end].trim_end().into(), end })
 }
+fn steps(decl: &str) -> Option<String> { let r = decl[head(decl)?.end..].trim_start().strip_prefix(":=")?.trim_start(); r.strip_prefix("by").filter(|r| r.starts_with(char::is_whitespace))?; Some(indent(r)) }
+fn stub(code: &str, r: &Raw) -> String {
+    let mut l: Vec<String> = code.lines().map(String::from).collect();
+    for d in r.decls.iter().filter(|d| d.kind == "theorem" && d.from > 0 && d.from <= d.to) {
+        if d.to > l.len() { continue }
+        let s = l[d.from - 1..d.to].join("\n");
+        let Some(h) = head(&s) else { continue };
+        let mut new: Vec<String> = format!("{} := by sorry", s[..h.end].trim_end()).lines().map(String::from).collect();
+        if new.len() > d.to + 1 - d.from { continue }
+        new.resize(d.to + 1 - d.from, String::new());
+        l.splice(d.from - 1..d.to, new);
+    }
+    l.join("\n")
+}
+fn view(bare: &str, r: &Raw, g: &Graph, at: usize) -> String {
+    let mut l: Vec<&str> = bare.lines().collect();
+    let (me, uses) = (&g.nodes[at], g.next(at));
+    let Some((start, end)) = r.find(&me.name).map(|d| (d.from, d.to)) else { return bare.into() };
+    for d in r.decls.iter().filter(|d| d.from > 0 && d.from <= d.to && d.to <= bare.lines().count() && (d.to < start || d.from > end)) {
+        let used = uses.iter().filter_map(|&i| r.find(&g.nodes[i].name)).any(|u| u.from <= d.to && d.from <= u.to);
+        if d.from > end || d.kind == "theorem" && !used && !l[d.from - 1..d.to].iter().any(|x| x.contains("@[") || x.starts_with("attribute")) { l[d.from - 1..d.to].fill("") }
+    }
+    l.join("\n")
+}
+pub fn follows(t: &Text, g: &Graph, goal: &str) -> Res<()> {
+    let at = |n: &str| g.find(n).filter(|&i| g.nodes[i].kind == "theorem" && g.nodes[i].used).map(|i| g.root(i));
+    let Some(top) = g.goal else { return Ok(()) };
+    let mut cited = HashSet::new();
+    for c in &t.proof {
+        let Some(i) = (if c.name == goal { Some(top) } else { at(&c.name) }) else { return Err(format!("`{}` is not a theorem that the proof of `{goal}` uses; leave it out", c.name)) };
+        let below = g.reach(&g.next(i), |j| g.next(j));
+        for (n, _) in crate::engine::project::links(&c.text) {
+            let Some(j) = at(n) else { continue };
+            if !below.contains(&j) { return Err(format!("in Lean the proof of `{}` does not use `{n}`; explain the proof that is in the file", c.name)) }
+            cited.insert((i, j));
+        }
+    }
+    for c in t.proof.iter().filter(|c| c.name != goal) { if !cited.iter().any(|x| Some(x.1) == at(&c.name)) { return Err(format!("the text never says where the lemma `{}` is used: cite it as [[{}|phrase]] there, or leave it out", c.name, c.name)) } }
+    for j in g.next(top).into_iter().filter(|&j| g.nodes[j].kind == "theorem") { let n = &g.nodes[j].name; if !cited.contains(&(top, j)) { return Err(format!("the proof of `{goal}` uses `{n}` in Lean, but the main proof does not cite it: say what it gives and cite it as [[{n}|phrase]]")) } }
+    Ok(())
+}
 fn fit(decl: &str, t: &str) -> Option<String> { Some(format!("{} := by\n{}", decl[..head(decl)?.end].trim_end(), indent(t))) }
 fn indent(t: &str) -> String {
     let t = t.trim_matches('\n').trim_end();
@@ -85,7 +137,7 @@ fn tags<'a>(s: &'a str, k: &str) -> Vec<(&'a str, &'a str)> {
 fn one<'a>(s: &'a str, k: &str) -> &'a str { tags(s, k).first().map_or("", |x| x.1.trim()) }
 fn attr<'a>(s: &'a str, k: &str) -> &'a str { s.split_once(&format!("{k}=\"")).and_then(|x| x.1.split_once('"')).map_or("", |x| x.0) }
 fn code_in(s: &str) -> Res<String> { let c = lean::body(tags(s, "lean").last().map_or("", |x| x.1)); if c.trim().is_empty() { Err("your answer has no <lean> part".into()) } else { Ok(c) } }
-fn write(t: &Text, goal: &str) -> String {
+pub(super) fn write(t: &Text, goal: &str) -> String {
     let mut o = format!("<title>{}</title>\n<abstract>{}</abstract>\n<problem>{}</problem>\n", t.title, t.subtitle, t.intro);
     for c in &t.cards { o += &if c.name == goal { format!("<theorem>{}</theorem>\n", c.text) } else { format!("<def name=\"{}\" title=\"{}\">\n{}\n</def>\n", c.name, c.title, c.text) } }
     for c in &t.proof { o += &if c.name == goal { format!("<proof>\n{}\n</proof>\n", c.text) } else { format!("<lemma name=\"{}\" title=\"{}\">\n{}\n</lemma>\n", c.name, c.title, c.text) } }
@@ -146,7 +198,7 @@ enum Plan { Cut(String, String), False(String) }
 fn need(lean: bool) -> Res<()> { if lean { Ok(()) } else { Err("NO_LEAN".into()) } }
 impl Run {
     pub fn edit<T>(&self, f: impl FnOnce(&mut Project) -> T) -> T { self.room.edit(f) }
-    fn get(&self) -> Project { self.room.get() }
+    pub(super) fn get(&self) -> Project { self.room.get() }
     fn note(&self, who: &str, kind: &str, text: &str) {
         let text = text.split_once('\u{1f}').map_or(text, |(_, t)| t);
         let bill = Ai::settle(&self.ais);
@@ -165,7 +217,7 @@ impl Run {
         }
         why
     }
-    fn brain(&self) -> usize { ai::lead(&self.ais) }
+    pub(super) fn brain(&self) -> usize { ai::lead(&self.ais) }
     fn deep(&self) -> usize { self.ais.iter().position(|a| a.tool == ai::CLAUDE && a.model.contains("opus")).unwrap_or(self.brain()) }
     fn team(&self) -> Vec<usize> { let b = self.brain(); std::iter::once(b).chain((0..self.ais.len()).filter(|&i| i != b && !self.ais[i].small())).collect() }
     fn memory(&self) -> Memory { Memory::of(&self.get().dir()) }
@@ -227,14 +279,14 @@ impl Run {
         Ok(bad)
     }
     fn judge_seat(&self) -> usize { let b = self.brain(); self.team().get(1).copied().or((0..self.ais.len()).find(|&i| i != b)).unwrap_or(b) }
-    fn clerk(&self) -> usize { self.ais.iter().position(|a| a.small()).unwrap_or(self.brain()) }
+    pub(super) fn clerk(&self) -> usize { self.ais.iter().position(|a| a.small()).unwrap_or(self.brain()) }
     #[allow(clippy::too_many_arguments)]
     fn session(&self, kind: &str, key: &str, first: &str) -> Session {
         let mut s = Session::open(self.get().dir().join(format!("{kind}-{}.jsonl", hash::sha256(key.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect::<String>())));
         if s.list.is_empty() { s.add("user", first); }
         s
     }
-    fn press<T>(&self, first: usize, who: &str, system: &str, q: &str, effort: &str, tries: usize, good: &dyn Fn(&str) -> Res<T>) -> Res<Option<T>> {
+    pub(super) fn press<T>(&self, first: usize, who: &str, system: &str, q: &str, effort: &str, tries: usize, good: &dyn Fn(&str) -> Res<T>) -> Res<Option<T>> {
         self.with(first, &mut |ai| {
             let mut s = self.session("ask", &format!("{system}\0{q}"), q);
             let (mut stall, mut late) = (Stall::default(), false);
@@ -467,7 +519,7 @@ impl Run {
         let cuts = std::fs::read_to_string(self.cuts(name)).unwrap_or_default();
         let web = if top && ai::online() { std::fs::read_to_string(self.report()).unwrap_or_default() } else { String::new() };
         if self.halt() { return Err("STOPPED".into()) }
-        let ask = prompts::outline(problem, &file, &facts, &cuts, &web, name, top.then(|| prompts::LANGS[p.lang.min(3)]), &if top && more.is_empty() { String::new() } else { self.recall(&[name.to_string()]) + more });
+        let ask = prompts::outline(problem, &file, &facts, &cuts, &web, name, top.then_some(prompts::LANGS[0]), &if top && more.is_empty() { String::new() } else { self.recall(&[name.to_string()]) + more });
         self.press(who, &format!("{} · {}", if top { "Planner" } else { "Splitter" }, short(name)), prompts::PLAN, &ask, if top { "high" } else { "medium" }, tries, &good)
     }
     fn apply(&self, l: Vec<(String, Plan)>) -> Res<()> {
@@ -479,7 +531,7 @@ impl Run {
         for (n, idea, made) in ideas { if !made.is_empty() && !bad.iter().any(|b| b.0 == n) { m.add("split", &n, &idea, &made) } }
         Ok(())
     }
-    fn tell(&self, t: Text) { self.edit(|p| { if !t.title.is_empty() { p.title = t.title.clone() } p.text = t }) }
+    fn tell(&self, t: Text) { self.edit(|p| { if !t.title.is_empty() { p.title = t.title.clone() } (p.text, p.tongue) = (t, 0) }) }
 
     fn fill(&self, mut put: Vec<(String, String)>) -> Res<Vec<(String, String)>> {
         let mut bad = vec![];
@@ -510,12 +562,12 @@ impl Run {
         }
         Ok(bad)
     }
-    fn probe(&self, code: &str, base: &Raw, list: &[(String, Vec<String>)], beats: usize, side: bool) -> Res<Vec<Vec<Res<String>>>> {
+    fn probe(&self, code: &str, base: &Raw, list: &[(String, Vec<String>)], beats: usize, side: bool, part: bool) -> Res<Vec<Vec<Res<String>>>> {
         let l: Vec<&str> = code.lines().collect();
         let mut put: Vec<(usize, usize, String)> = vec![];
         for (i, (n, ts)) in list.iter().enumerate() {
-            let Some((d, h)) = base.find(n).filter(|d| d.from > 0 && d.to <= l.len()).and_then(|d| Some((d, head(&l[d.from - 1..d.to].join("\n"))?))) else { continue };
-            for (j, t) in ts.iter().enumerate() { put.push((d.from, i * 100 + j, format!("{}set_option maxHeartbeats {beats} in\ntheorem try_{i}_{j}{}{} := by\n{}", h.pre, if h.says.starts_with(char::is_whitespace) { "" } else { " " }, h.says, indent(t)))) }
+            let Some((d, h)) = base.find(n).filter(|d| d.from > 0 && d.from <= l.len()).and_then(|d| Some((d, head(&l[d.from - 1..d.to.min(l.len())].join("\n"))?))) else { continue };
+            for (j, t) in ts.iter().enumerate() { put.push((d.from, i * 10_000 + j, format!("{}set_option maxHeartbeats {beats} in\ntheorem try_{i}_{j}{}{} := by\n{}", h.pre, if h.says.starts_with(char::is_whitespace) { "" } else { " " }, h.says, indent(t)))) }
         }
         put.sort_by_key(|x| (x.0, x.1));
         let (mut out, mut at, mut from) = (vec![], vec![], 0);
@@ -525,9 +577,9 @@ impl Run {
         let c = if side { lean::check_aside(&new, false, &|| self.halt()) } else { self.check(&new, false) }?;
         let mut o: Vec<Vec<Res<String>>> = list.iter().map(|x| x.1.iter().map(|_| Err(String::new())).collect()).collect();
         for (a, b, key) in at {
-            let (i, j) = (key / 100, key % 100);
+            let (i, j) = (key / 10_000, key % 10_000);
             let m: Vec<_> = c.msgs.iter().filter(|m| (a..=b).contains(&m.line)).collect();
-            o[i][j] = match m.iter().find(|m| m.level == "error" || m.text.contains("sorry")) {
+            o[i][j] = match m.iter().find(|m| m.level == "error" || !part && m.text.contains("sorry")) {
                 Some(m) => Err(m.text.clone()),
                 None => match m.iter().find_map(|m| m.text.split_once("Try this:")) { Some((_, s)) => { let s = s.trim(); Ok(s.strip_prefix('[').and_then(|s| s.split_once(']')).map_or(s, |x| x.1).trim().into()) } None => Ok(list[i].1[j].clone()) },
             };
@@ -546,7 +598,7 @@ impl Run {
             if todo.is_empty() { break }
             let (next, got) = (Mutex::new(todo.chunks(match pass { Pass::Quick => 5, Pass::Search => 4, Pass::Chain => 1 })), Mutex::new(vec![]));
             std::thread::scope(|s| for side in [true, false].into_iter().take(if last { 1 } else { 2 }) { let (next, got, code, r) = (&next, &got, &code, &r); s.spawn(move || while let Some(g) = { let x = next.lock().unwrap_or_else(|e| e.into_inner()).next(); x } {
-                match self.probe(code, r, g, match pass { Pass::Quick => 20_000, Pass::Search => 200_000, Pass::Chain => 0 }, side) { Ok(o) => got.lock().unwrap_or_else(|e| e.into_inner()).extend(g.iter().map(|x| x.0.clone()).zip(o)), Err(e) => { if self.halt() { return } self.note("Lean", "lean", &e) } }
+                match self.probe(code, r, g, match pass { Pass::Quick => 20_000, Pass::Search => 200_000, Pass::Chain => 0 }, side, false) { Ok(o) => got.lock().unwrap_or_else(|e| e.into_inner()).extend(g.iter().map(|x| x.0.clone()).zip(o)), Err(e) => { if self.halt() { return } self.note("Lean", "lean", &e) } }
             }); });
             let mut put = vec![];
             for (n, o) in got.into_inner().unwrap_or_default() {
@@ -663,21 +715,201 @@ impl Run {
         if !self.holes()?.is_empty() { return Ok(()) }
         self.edit(|q| { let n = lean::tokens(&p.code); (q.before, q.after) = (if q.before == 0 { n } else { q.before }, n) });
         self.sweep()?;
-        let code = self.get().code;
-        let r = self.raw(&code)?;
-        let long = |n: &str| Slot::new(&code, &r, n).ok().and_then(|s| { let h = head(&s.decl)?; Some((lean::tokens(&s.decl[h.end..]), s, h)) });
-        let list: Vec<(String, Vec<String>)> = self.get().graph.nodes.iter().filter(|n| n.kind == "theorem").filter_map(|n| { let (size, _, h) = long(&n.name)?; let t: Vec<String> = tactics(&h.says).into_iter().filter(|t| t != "plausible" && lean::tokens(t) + 2 < size).collect(); (!t.is_empty()).then(|| (n.name.clone(), t)) }).collect();
-        let mut put = vec![];
-        for g in list.chunks(5) {
-            if self.halt() { return Ok(()) }
-            let Ok(o) = self.probe(&code, &r, g, 20_000, false) else { continue };
-            for ((n, _), o) in g.iter().zip(o) { if let Some((t, (_, s, _))) = o.into_iter().flatten().min_by_key(|t| lean::tokens(t)).zip(long(n)) { if let Some(b) = fit(&s.decl, &t) { put.push((n.clone(), b)) } } }
-        }
-        self.fill(put)?;
-        self.sweep()?;
+        self.squeeze(true)?;
+        if ai::polish() { self.polish()?; self.squeeze(false)? }
         let q = self.get();
         self.note("Lean", "tidy", &format!("{} → {}", q.before, lean::tokens(&q.code)));
         self.edit(|p| p.after = lean::tokens(&p.code));
+        Ok(())
+    }
+    fn insert(&self, code: &str, mut put: Vec<(usize, String)>, full: bool) -> Res<(Vec<bool>, Option<Raw>)> {
+        let l: Vec<&str> = code.lines().collect();
+        let mut order: Vec<usize> = (0..put.len()).collect();
+        order.sort_by_key(|&i| put[i].0);
+        for x in &mut put { x.0 = x.0.min(l.len()) }
+        let (mut out, mut at, mut from) = (vec![], vec![(0, 0); put.len()], 0);
+        for i in order { let (line, s) = &put[i]; out.extend(&l[from..*line]); from = *line; let a = out.len() + 1; out.extend(s.lines()); at[i] = (a, out.len()); out.push(""); }
+        out.extend(&l[from..]);
+        let c = self.check(&out.join("\n"), full)?;
+        Ok((at.iter().map(|a| !c.msgs.iter().any(|m| m.level == "error" && (a.0..=a.1).contains(&m.line))).collect(), c.raw))
+    }
+    fn loosen(&self, p: &Project, r: &Raw) -> Res<HashMap<String, (String, String)>> {
+        let bare = stub(&p.code, r);
+        let work: Vec<(String, usize, String, Vec<Edit>)> = p.graph.live().filter(|&i| p.graph.nodes[i].kind == "theorem" && Some(i) != p.graph.goal).filter_map(|i| {
+            let n = &p.graph.nodes[i].name;
+            let (decl, d) = (Slot::new(&p.code, r, n).ok()?.decl, r.find(n)?);
+            let h = head(&decl).filter(|h| h.pre.is_empty())?;
+            let main = squeeze::colon(&h.says)?;
+            let e = squeeze::casts(&h.says).into_iter().filter(|c| c.2 > 0 || c.0 > main).map(|(from, to, _, x)| Edit { from, to, gain: lean::tokens(&h.says[from..to]).saturating_sub(lean::tokens(&x)), new: vec![x] }).filter(|e| e.gain > 0).collect::<Vec<_>>();
+            (!e.is_empty()).then_some((n.clone(), d.to, h.says, e))
+        }).collect();
+        let says = |s: &str, e: &[Edit]| { let mut e = e.to_vec(); e.sort_by_key(|x| std::cmp::Reverse(x.from)); let mut o = s.to_string(); for x in e { o.replace_range(x.from..x.to, &x.new[0]) } o };
+        let test = |l: &[(usize, Vec<Edit>)]| -> Res<Vec<bool>> {
+            let mut left: Vec<usize> = (0..l.len()).collect();
+            let mut good = vec![false; l.len()];
+            while !left.is_empty() && !self.halt() {
+                let put = left.iter().map(|&k| { let (w, e) = &l[k]; let x = &work[*w]; (x.1, format!("theorem try_{k}{}{} := by sorry", if x.2.starts_with(char::is_whitespace) { "" } else { " " }, says(&x.2, e))) }).collect();
+                let (ok, raw) = self.insert(&bare, put, true)?;
+                if let Some(r) = raw { let same = alike(&r, &left.iter().map(|k| (work[l[*k].0].0.clone(), format!("try_{k}"))).collect::<Vec<_>>()); for (k, s) in left.iter().zip(same) { good[*k] = s } break }
+                let was = left.len();
+                left = left.into_iter().zip(ok).filter(|x| x.1).map(|x| x.0).collect();
+                if left.len() == was { break }
+            }
+            Ok(good)
+        };
+        let one: Vec<(usize, Vec<Edit>)> = work.iter().enumerate().flat_map(|(w, x)| x.3.iter().map(move |e| (w, vec![e.clone()]))).collect();
+        if one.is_empty() { return Ok(HashMap::new()) }
+        let mut good: Vec<Vec<Edit>> = work.iter().map(|_| vec![]).collect();
+        for ((w, e), ok) in one.iter().zip(test(&one)?) { if ok { good[*w].push(e[0].clone()) } }
+        let mut pick: Vec<(usize, Vec<Edit>)> = good.iter().enumerate().filter(|x| !x.1.is_empty()).map(|(w, e)| (w, squeeze::apart(e).into_iter().cloned().collect())).collect();
+        let mut done: Vec<Vec<Edit>> = work.iter().map(|_| vec![]).collect();
+        while !pick.is_empty() && !self.halt() {
+            let mut now: HashSet<usize> = HashSet::new();
+            let (first, later): (Vec<_>, Vec<_>) = pick.into_iter().partition(|x| now.insert(x.0));
+            let ok = test(&first.iter().map(|(w, e)| (*w, done[*w].iter().chain(e).cloned().collect())).collect::<Vec<_>>())?;
+            let mut rest: Vec<(usize, Vec<Edit>)> = later;
+            for ((w, mut e), ok) in first.into_iter().zip(ok) { if ok { done[w].append(&mut e) } else if e.len() > 1 { let b = e.split_off(e.len().div_ceil(2)); rest.push((w, e)); rest.push((w, b)) } }
+            pick = rest;
+        }
+        Ok(done.into_iter().enumerate().filter(|x| !x.1.is_empty()).map(|(w, e)| (work[w].0.clone(), (work[w].2.clone(), says(&work[w].2, &e)))).collect())
+    }
+    fn share(&self, lost: &mut HashSet<String>) -> Res<()> {
+        let p = self.get();
+        let r = self.raw(&p.code)?;
+        let mut work: Vec<(String, usize, String, Vec<String>)> = p.graph.live().filter(|&i| p.graph.nodes[i].kind == "theorem").filter_map(|i| { let n = &p.graph.nodes[i].name; let d = Slot::new(&p.code, &r, n).ok()?.decl; Some((n.clone(), r.find(n)?.from, d.clone(), squeeze::lines(&steps(&d)?))) }).collect();
+        work.sort_by_key(|w| w.1);
+        let mut l: Vec<squeeze::Twin> = squeeze::twins(&work.iter().map(|w| &*w.3).collect::<Vec<_>>());
+        l.retain(|t| !lost.contains(&t.says));
+        if l.is_empty() { return Ok(()) }
+        let mut names: HashSet<String> = HashSet::new();
+        for t in &mut l { let base = format!("{}_shared", t.name); t.name = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}_{i}") }).find(|n| !p.code.contains(&**n) && !names.contains(n)).unwrap(); names.insert(t.name.clone()); }
+        let ok = self.insert(&stub(&p.code, &r), l.iter().map(|t| (work[t.at[0].0].1 - 1, format!("theorem {}{}", t.name, t.says))).collect(), false)?.0;
+        let mut put: HashMap<usize, (Vec<String>, Vec<Edit>)> = HashMap::new();
+        for (t, ok) in l.iter().zip(ok) {
+            lost.insert(t.says.clone());
+            if !ok { continue }
+            put.entry(t.at[0].0).or_default().0.push(format!("theorem {}{}", t.name, t.says));
+            for (w, e) in &t.at { let s = &work[*w].3[e.from]; let i = s.find(" :").unwrap_or(s.len()); put.entry(*w).or_default().1.push(Edit { new: vec![format!("{} := {}", &s[..i], t.name)], ..e.clone() }) }
+        }
+        let put: Vec<(String, String)> = put.into_iter().filter_map(|(w, (mut new, e))| { new.push(fit(&work[w].2, &squeeze::text(&squeeze::apply(&work[w].3, &e.iter().collect::<Vec<_>>())))?); Some((work[w].0.clone(), new.join("\n\n"))) }).collect();
+        self.fill(put)?;
+        self.sweep()
+    }
+    fn squeeze(&self, first: bool) -> Res<()> {
+        let (mut still, mut lost): (HashSet<String>, HashSet<String>) = Default::default();
+        let mut fresh = first;
+        while !self.halt() {
+            self.share(&mut lost)?;
+            let p = self.get();
+            let r = self.raw(&p.code)?;
+            let bare = stub(&p.code, &r);
+            let mut work: Vec<(usize, String, Vec<String>)> = p.graph.live().filter(|&i| p.graph.nodes[i].kind == "theorem").filter_map(|i| { let n = &p.graph.nodes[i].name; Some((i, Slot::new(&p.code, &r, n).ok()?.decl, squeeze::lines(&steps(&Slot::new(&p.code, &r, n).ok()?.decl)?))) }).filter(|w| !still.contains(&w.2.join("\n"))).collect();
+            if work.is_empty() && !fresh { break }
+            work.sort_by_key(|w| std::cmp::Reverse(lean::tokens(&w.2.join("\n"))));
+            let (next, done, loose) = (AtomicUsize::new(0), Mutex::new(vec![]), Mutex::new(HashMap::new()));
+            std::thread::scope(|s| for k in 0..lean::hands() { let (p, r, bare, work, next, done, loose) = (&p, &r, &bare, &work, &next, &done, &loose); s.spawn(move || {
+                if fresh && k == 0 { if let Ok(m) = self.loosen(p, r) { *loose.lock().unwrap_or_else(|e| e.into_inner()) = m } }
+                while let Some((i, decl, l)) = work.get(next.fetch_add(1, SeqCst)) {
+                    if self.halt() { return }
+                    let n = &p.graph.nodes[*i].name;
+                    let new = self.wring(&view(bare, r, &p.graph, *i), r, n, decl, l.clone(), k > 0);
+                    done.lock().unwrap_or_else(|e| e.into_inner()).push((n.clone(), decl.clone(), l.clone(), new));
+                }
+            }); });
+            fresh = false;
+            let mut loose = loose.into_inner().unwrap_or_default();
+            let mut put = vec![];
+            for (n, decl, old, new) in done.into_inner().unwrap_or_default() {
+                still.insert(old.join("\n"));
+                still.insert(squeeze::lines(&squeeze::text(&new)).join("\n"));
+                let says = loose.remove(&n);
+                if new == old && says.is_none() { continue }
+                let decl = says.map_or(decl.clone(), |(a, b)| decl.replacen(&a, &b, 1));
+                if new == old { put.push((n, decl)) } else if let Some(b) = fit(&decl, &squeeze::text(&new)) { put.push((n, b)) }
+            }
+            for (n, (a, b)) in loose { if let Ok(s) = Slot::new(&p.code, &r, &n) { put.push((n, s.decl.replacen(&a, &b, 1))) } }
+            if put.is_empty() { break }
+            self.fill(put)?;
+            self.sweep()?;
+            let q = self.get();
+            if q.code == p.code { break }
+            self.note("Lean", "tidy", &format!("{} → {}", q.before, lean::tokens(&q.code)));
+        }
+        lean::rest();
+        Ok(())
+    }
+    fn wring(&self, code: &str, r: &Raw, name: &str, decl: &str, mut l: Vec<String>, side: bool) -> Vec<String> {
+        let mut lost: HashSet<String> = HashSet::new();
+        let run = |t: Vec<String>, part: bool, beats: usize| -> Vec<bool> { t.chunks(PACK).flat_map(|c| match self.probe(code, r, &[(name.to_string(), c.to_vec())], beats, side, part) { Ok(o) => o[0].iter().map(Res::is_ok).collect(), Err(_) => vec![false; c.len()] }).collect() };
+        let size = lean::tokens(&l.join("\n"));
+        let mut whole: Vec<String> = head(decl).map_or(vec![], |h| tactics(&h.says)).into_iter().filter(|t| t != "plausible" && lean::tokens(t) + 2 < size).collect();
+        whole.sort_by_key(|t| lean::tokens(t));
+        if let Some(k) = run(whole.clone(), false, BEATS).iter().position(|x| *x) { l = squeeze::lines(&indent(&whole[k])) }
+        while !self.halt() {
+            let test = |e: &[Edit], beats: usize| {
+                let mut good = run(e.iter().map(|e| squeeze::text(&squeeze::focus(&l, e))).collect(), true, beats);
+                let left: Vec<usize> = (0..e.len()).filter(|&i| good[i]).collect();
+                for (i, ok) in left.iter().zip(run(left.iter().map(|&i| squeeze::text(&squeeze::apply(&l, &[&e[i]]))).collect(), false, BEATS)) { good[*i] = ok }
+                good
+            };
+            let one: Vec<Edit> = squeeze::edits(&l).into_iter().filter(|e| !lost.contains(&squeeze::key(&l, e))).collect();
+            let mut good = vec![];
+            for (e, ok) in one.iter().zip(test(&one, BEATS)) { if ok { good.push(e.clone()) } else { lost.insert(squeeze::key(&l, e)); } }
+            let any = format!("first {}", squeeze::ENDS.map(|t| format!("| ({t}; done)")).join(" "));
+            let mut at: Vec<(Vec<(usize, usize)>, usize, Option<usize>)> = squeeze::blocks(&l).into_iter().flat_map(|b| { let n = b.len() - 1; let mut o = vec![(b.clone(), n, None)]; if n > 0 { o.push((b, 0, None)) } o }).collect();
+            let mut live: Vec<usize> = (0..at.len()).collect();
+            while !live.is_empty() && !self.halt() {
+                let ahead = (PACK / live.len()).clamp(1, 6);
+                let t: Vec<(usize, usize, Edit)> = live.iter().flat_map(|&i| { let (b, k, _) = &at[i]; (k.saturating_sub(ahead - 1)..=*k).filter_map(|k| Some((i, k, squeeze::tail(&l, b, k, &any)?))).collect::<Vec<_>>() }).filter(|x| !lost.contains(&squeeze::key(&l, &x.2))).collect();
+                let ok = test(&t.iter().map(|x| x.2.clone()).collect::<Vec<_>>(), QUICK);
+                for ((i, k, e), ok) in t.iter().zip(ok) { if ok { let x = &mut at[*i]; x.2 = Some(x.2.map_or(*k, |o| o.min(*k))) } else { lost.insert(squeeze::key(&l, e)); } }
+                for i in std::mem::take(&mut live) { let x = &mut at[i]; let low = x.1.saturating_sub(ahead - 1); if low > 0 && (x.2.is_some_and(|k| k <= x.1) || squeeze::tail(&l, &x.0, low, "x").is_none()) { x.1 = low - 1; live.push(i) } }
+            }
+            let ends: Vec<Edit> = at.iter().filter_map(|(b, _, k)| Some((b, (*k)?))).flat_map(|(b, k)| squeeze::ENDS.iter().filter_map(|t| squeeze::tail(&l, b, k, t)).collect::<Vec<_>>()).collect();
+            for (e, ok) in ends.iter().zip(test(&ends, QUICK)) { if ok && !good.iter().any(|x: &Edit| (x.from, x.to) == (e.from, e.to)) { good.push(e.clone()) } }
+            if self.halt() { break }
+            let mut done: Vec<Edit> = vec![];
+            let mut pick: Vec<Vec<Edit>> = Some(squeeze::apart(&good).into_iter().cloned().collect::<Vec<_>>()).into_iter().filter(|e| !e.is_empty()).collect();
+            while let Some(mut e) = pick.pop() {
+                let all: Vec<&Edit> = done.iter().chain(&e).collect();
+                if run(vec![squeeze::text(&squeeze::apply(&l, &all))], false, BEATS)[0] { done.append(&mut e) } else if e.len() > 1 { let b = e.split_off(e.len().div_ceil(2)); pick.push(b); pick.push(e) }
+                if self.halt() { break }
+            }
+            if done.is_empty() { break }
+            l = squeeze::lines(&squeeze::text(&squeeze::apply(&l, &done.iter().collect::<Vec<_>>())));
+        }
+        l
+    }
+    fn polish(&self) -> Res<()> {
+        let mut s: Option<Session> = None;
+        while !self.halt() {
+            let p = self.get();
+            let r = self.raw(&p.code)?;
+            let was = lean::tokens(&p.code);
+            let long: Vec<(String, usize)> = p.graph.live().filter_map(|i| { let n = &p.graph.nodes[i].name; let d = Slot::new(&p.code, &r, n).ok()?.decl; Some((n.clone(), lean::tokens(&steps(&d)?))) }).filter(|x| x.1 >= LONG).collect();
+            if long.is_empty() { break }
+            let names = long.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+            let q = prompts::polish(&p.code, &names.join(", "));
+            let s = s.get_or_insert_with(|| self.session("polish", &q, &q));
+            if s.owed().is_none() && s.turns().len() > 1 { s.add("user", &q); }
+            let mut who = String::new();
+            let a = match self.with(self.brain(), &mut |ai| { who = format!("Lead · {}", ai.title()); agent::talk(ai, prompts::POLISH, s, "medium", &self.stop) }) { Ok(a) => a, Err(_) if self.halt() => break, Err(e) => { self.note("Lead", "", &e); break } };
+            self.note(&who, "say", &format!("{}\u{1f}{}", a.used.all(), a.text));
+            let mut put = vec![];
+            for (h, t) in tags(&a.text, "proof") {
+                let n = attr(h, "name");
+                let Some((_, size)) = long.iter().find(|x| x.0 == n) else { continue };
+                if lean::guard(t).is_err() || lean::plain(t).contains("sorry") || lean::tokens(t) >= *size || put.iter().any(|x: &(String, String)| x.0 == n) { continue }
+                if let Some(b) = fit(&Slot::new(&p.code, &r, n)?.decl, t) { put.push((n.to_string(), b)) }
+            }
+            let bad = if put.is_empty() { vec![] } else { self.fill(put)? };
+            self.sweep()?;
+            let now = lean::tokens(&self.get().code);
+            self.note("Lean", "tidy", &format!("{was} → {now}"));
+            s.add("result", &prompts::polished(&bad.iter().map(|(n, e)| format!("`{n}`:\n{e}\n\n")).collect::<String>()));
+            if now * 100 > was * 97 { break }
+        }
+        if let Some(s) = s { if !self.halt() { s.close() } }
         Ok(())
     }
     fn sweep(&self) -> Res<()> {
@@ -694,7 +926,7 @@ impl Run {
     fn write(&self) -> Res<()> {
         let p = self.get();
         if !p.geo.is_empty() { return self.words() }
-        let seal: String = hash::sha256(format!("{}\0{}", p.claim, p.code).as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let seal = p.stamp();
         if p.sealed == seal { return self.words() }
         let (base, r) = (self.raw(&p.claim)?, self.raw(&p.code)?);
         self.edit(|p| p.graph = Graph::new(&r, &p.code, &p.goal));
@@ -711,22 +943,28 @@ impl Run {
     }
     fn words(&self) -> Res<()> {
         let p = self.get();
-        let lang = prompts::LANGS[p.lang.min(3)];
-        let clean = |s: &str| if s.contains('\\') || s.contains('$') { Err("no LaTeX: use Unicode".to_string()) } else { Ok(()) };
-        if p.told.iter().any(|t| t.1 == p.text) && !p.text.proof.is_empty() {
-            let good = |s: &str| { clean(s)?; let t = read(s, &p.goal); let same = |a: &[Card], b: &[Card]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.name == b.name && !b.text.is_empty()); if t.title.is_empty() || !same(&p.text.cards, &t.cards) || !same(&p.text.proof, &t.proof) { return Err("some tags are missing or changed".into()) } Ok(t) };
-            let t = self.press(self.clerk(), "Writer", prompts::TURN, &prompts::turn(&write(&p.text, &p.goal), lang), "low", 3, &good)?.ok_or("SHAPE")?;
+        let lang = prompts::LANGS[0];
+        if p.note.is_empty() && (p.text.proof.is_empty() || p.geo.is_empty() && p.explained != OWN && p.explained != p.stamp()) {
+            let turn = std::cell::Cell::new(0);
+            let good = |s: &str| {
+                turn.set(turn.get() + 1);
+                clean(s)?;
+                let t = read(s, &p.goal);
+                if t.title.is_empty() || !s.contains("</proof>") || t.cards.iter().all(|c| c.name != p.goal) { return Err("a tag is missing".into()) }
+                if p.geo.is_empty() && turn.get() + 1 < TELLS { follows(&t, &p.graph, &p.goal)? }
+                Ok(t)
+            };
+            let draft = if p.text.proof.is_empty() { String::new() } else { write(&p.text, &p.goal) };
+            let (sys, ask) = if p.geo.is_empty() { (prompts::TELL, prompts::tell(if p.pasted { "" } else { &p.input }, &p.code, &route(&p.graph), &draft, lang)) } else { (prompts::TELL_GEOMETRY, prompts::tell_geometry(&p.input, &geo::script(&p.geo), lang)) };
+            let t = self.press(self.brain(), "Writer", sys, &ask, if p.geo.is_empty() { "medium" } else { "low" }, TELLS, &good)?.ok_or("SHAPE")?;
             self.tell(t);
-        } else if p.text.proof.is_empty() && p.note.is_empty() {
-            let good = |s: &str| { clean(s)?; let t = read(s, &p.goal); if t.title.is_empty() || !s.contains("</proof>") || t.cards.iter().all(|c| c.name != p.goal) { return Err("a tag is missing".into()) } Ok(t) };
-            let (sys, ask) = if p.geo.is_empty() { (prompts::TELL, prompts::tell(if p.pasted { "" } else { &p.input }, &p.code, lang)) } else { (prompts::TELL_GEOMETRY, prompts::tell_geometry(&p.input, &geo::script(&p.geo), lang)) };
-            let t = self.press(self.brain(), "Writer", sys, &ask, "low", 3, &good)?.ok_or("SHAPE")?;
-            self.tell(t);
+            self.edit(|q| { q.told.clear(); q.explained = p.stamp() });
         }
         self.edit(|p| { let g = &p.graph; for c in p.text.cards.iter_mut().chain(&mut p.text.proof) { let dead: Vec<(String, String)> = links(&c.text).into_iter().filter(|l| !l.0.starts_with("h:") && g.find(l.0).is_none() && !g.ext.iter().any(|e| e.name == l.0)).map(|l| (l.0.into(), l.1.into())).collect(); for (a, b) in dead { c.text = c.text.replace(&format!("[[{a}|{b}]]"), &b).replace(&format!("[[{a}]]"), &b) } } });
         Ok(())
     }
 }
+pub(super) fn clean(s: &str) -> Res<()> { if s.contains('\\') || s.contains('$') { Err("no LaTeX: use Unicode".into()) } else { Ok(()) } }
 pub fn feed(p: &mut Project, step: usize, code: &str, words: &str) -> Res<()> {
     let code = lean::body(code);
     let c = lean::check(&code, true, &|| false)?;
@@ -739,7 +977,7 @@ pub fn feed(p: &mut Project, step: usize, code: &str, words: &str) -> Res<()> {
         let was = lean::check(&p.claim, true, &|| false)?.raw.ok_or("CRASH")?;
         same_claim(&was, &r, &p.goal)?;
     } else { (p.claim, p.checked, p.issues) = (claim_of(&code, &r, &goal, &Stop::default()), false, vec![]); p.goal = goal }
-    if !words.trim().is_empty() { p.text = read(words, &p.goal); p.told.clear() } else if step < 5 { p.text = Text::default(); p.told.clear() }
+    if !words.trim().is_empty() { p.text = read(words, &p.goal); p.told.clear(); p.explained = OWN.into(); p.tongue = p.lang } else if step < 5 { p.text = Text::default(); p.told.clear(); p.explained.clear() }
     if !p.text.title.is_empty() { p.title = p.text.title.clone() }
     if step < 3 { Memory::of(&p.dir()).clear() }
     (p.graph, p.code, p.stage) = (g, code, step);

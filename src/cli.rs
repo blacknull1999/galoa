@@ -15,23 +15,23 @@ const LIST: &[(&str, &str, &[Arg])] = &[
     ("agent_remove", "Remove one agent; the last one cannot be removed.", &[("agent", N, true, "agent number, from 1")]),
     ("agent_login", "Open a window where the USER installs the CLI or signs in to it. Returns at once.", &[("cli", S, true, "claude, codex or hermes")]),
     ("models", "Models that can be chosen for each agent.", &[]),
-    ("solve", "Start a new problem in plain language or Lean code: state it in Lean, solve and cut into lemmas, prove them, shorten, explain. Returns its `id` at once; follow with `wait`.", &[("problem", S, true, "the full problem, with every hypothesis"), ("lang", S, false, "language of the explanation: en, zh, ru or vi"), ("files", L, false, "absolute paths of pictures, PDF or text files to attach"), ("until", S, false, "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on")]),
-    ("feed", "Put your own input into any step and go on from there; the steps before it are skipped, and Lean checks the input at once. Input by step: state = the problem in words; solve = the Lean statement ending in `sorry`; lemmas or split = a Lean file whose lemmas may end in `sorry` and whose main theorem follows from them; shorten or explain = a finished Lean proof. Without `input`, an existing problem goes back to that step with the file it has.", &[("step", S, true, "state, solve, lemmas, split, shorten or explain"), ("input", S, false, "the input of that step, or - for standard input in a terminal"), ("id", S, false, "an existing problem; its statement must stay the same unless step is state or solve. Leave out to begin a new one"), ("problem", S, false, "the problem in words, for a new problem fed with Lean; a reviewer compares the statement with it"), ("words", S, false, "your own solution in words, so that no AI has to write it: plain text, or the tags <title> <abstract> <problem> <theorem> <proof>"), ("lang", S, false, "language of the explanation: en, zh, ru or vi"), ("until", S, false, "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on")]),
+    ("solve", "Start a new problem in plain language or Lean code: state it in Lean, solve and cut into lemmas, prove them, shorten, explain. Returns its `id` at once; follow with `wait`.", &[("problem", S, true, "the full problem, with every hypothesis"), ("lang", S, false, "language the AI talks to you in: en, zh, ru or vi; the explanation is in English, `translate` gives the others"), ("files", L, false, "absolute paths of pictures, PDF or text files to attach"), ("until", S, false, "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on")]),
+    ("feed", "Put your own input into any step and go on from there; the steps before it are skipped, and Lean checks the input at once. Input by step: state = the problem in words; solve = the Lean statement ending in `sorry`; lemmas or split = a Lean file whose lemmas may end in `sorry` and whose main theorem follows from them; shorten or explain = a finished Lean proof. Without `input`, an existing problem goes back to that step with the file it has.", &[("step", S, true, "state, solve, lemmas, split, shorten or explain"), ("input", S, false, "the input of that step, or - for standard input in a terminal"), ("id", S, false, "an existing problem; its statement must stay the same unless step is state or solve. Leave out to begin a new one"), ("problem", S, false, "the problem in words, for a new problem fed with Lean; a reviewer compares the statement with it"), ("words", S, false, "your own solution in words, so that no AI has to write it: plain text, or the tags <title> <abstract> <problem> <theorem> <proof>"), ("lang", S, false, "language of `words`, and the one the AI talks to you in: en, zh, ru or vi"), ("until", S, false, "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on")]),
     ("chat", "Talk with the AI about a problem as in the app; it asks when something is missing and starts solving by itself when the problem is clear. While solving, the message is passed on as a hint.", &[("message", S, true, "what to say"), ("id", S, false, "problem id; leave out to begin a new one"), ("lang", S, false, "en, zh, ru or vi, for a new problem"), ("files", L, false, "absolute paths of files to attach")]),
     ("wait", "Wait until the problem is finished, stopped or needs an answer, or until the time is up, then return its state. Call it again while `running` is true.", &[("id", S, true, "problem id"), ("seconds", N, false, "how long to wait, 1 to 50; default 45")]),
     ("list", "All problems, newest first, with their state.", &[]),
-    ("show", "Read one problem.", &[("id", S, true, "problem id"), ("part", S, false, "state (default), text (the explanation), lean (the checked file), chat, council (what the agents and Lean did) or graph (lemmas and links)")]),
+    ("show", "Read one problem.", &[("id", S, true, "problem id"), ("part", S, false, "state (default), text (the explanation), lean (the checked file), chat, council (what the agents and Lean did) or graph (lemmas and links)"), ("lang", S, false, "a translated text: en, zh, ru or vi")]),
     ("resume", "Continue a stopped, failed or unfinished problem from its last finished step.", &[("id", S, true, "problem id"), ("until", S, false, "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on")]),
     ("stop", "Stop a running problem; `resume` continues it.", &[("id", S, true, "problem id")]),
-    ("translate", "Explain a finished solution again in another language.", &[("id", S, true, "problem id"), ("lang", S, true, "en, zh, ru or vi")]),
-    ("export", "Save the finished solution as a file. Existing files are not overwritten.", &[("id", S, true, "problem id"), ("path", S, true, "absolute path ending in .pdf, .tex or .lean")]),
+    ("translate", "Translate the prose of a finished solution. Only the words go to an AI; a program keeps the formulas and checks the result, which is kept. `show` part text and `export` then take its `lang`.", &[("id", S, true, "problem id"), ("lang", S, true, "en, zh, ru or vi")]),
+    ("export", "Save the finished solution as a file. Existing files are not overwritten.", &[("id", S, true, "problem id"), ("path", S, true, "absolute path ending in .pdf, .tex or .lean"), ("lang", S, false, "a translated version: en, zh, ru or vi; default the original, in English")]),
     ("delete", "Delete a problem for good. Ask the user first.", &[("id", S, true, "problem id")]),
     ("lean_check", "Compile Lean 4 code (Mathlib is imported for you) and return errors and goals.", &[("code", S, true, "Lean code without import lines")]),
     ("lean_search", "Find Mathlib declarations containing all the words.", &[("words", S, true, "words separated by spaces")]),
     ("voices", "Languages of voice input and voices of live chat.", &[]),
     ("voice_input", "Choose the language of voice input in the app window; its model (about 35 MB) downloads now. `no` turns it off.", &[("language", S, true, "language tag from `voices`, such as vi or en, or no")]),
     ("live_chat", "Turn spoken conversation in the app window on or off; turning it on downloads the voice (about 225 MB). Vietnamese speech only.", &[("on", B, true, "true or false"), ("voice", S, false, "voice name from `voices`")]),
-    ("config", "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", &[("language", S, false, "en, zh, ru or vi"), ("dark", B, false, "dark appearance"), ("online", B, false, "let the AI search the internet for a known solution before it plans; off by default")]),
+    ("config", "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", &[("language", S, false, "en, zh, ru or vi"), ("dark", B, false, "dark appearance"), ("online", B, false, "let the AI search the internet for a known solution before it plans; off by default"), ("polish", B, false, "after the program has shortened a proof, let the AI rewrite the long proofs that are left; costs tokens, off by default")]),
     ("log", "The last lines of the app's log.", &[("lines", N, false, "how many, default 50")]),
 ];
 const ONLY: &str = "  agent_key <agent>          store an API key; it is read from standard input, empty removes it\n  mcp                        MCP server on standard input and output\n  serve [--port 8710]        HTTP API and MCP on this computer only\n";
@@ -56,8 +56,8 @@ Steps, and who does them:
 2. solve: Lean's own automation first; otherwise one agent writes the whole solution and cuts it into small lemmas.
 3. lemmas: Lean proves what it can by itself; the lead agent (Claude Code when there is one) proves the easy ones of the rest, in one session that remembers the whole problem.
 4. split: the lead hands over only what is hard, to be proved by another agent with Lean at hand or cut into smaller lemmas, and reads a report after every round, until nothing is left. All agents share the notes of the problem, which survive a restart.
-5. shorten: by program only, no AI.
-6. explain: a fresh Lean process and the kernel check everything again; the words come from step 2.
+5. shorten: by program only: it removes unused and repeated lemmas, deletes every step, argument and type that Lean can do without, joins steps and closes blocks with one tactic, again and again until nothing gives. With `polish` on in `config`, an agent then rewrites the long proofs that are left.
+6. explain: a fresh Lean process and the kernel check everything again; then one agent explains the finished proof, lemma by lemma, and a program compares the lemmas it cites with those that Lean used.
 Plane geometry (points, lines, circles) skips Lean: an agent translates the problem for a geometry prover, whose proof an independent checker verifies step by step; then `explain`. `show` part lean gives those steps. If the prover finds nothing, the problem goes through the steps above.
 Any step can be used alone or as an entry: `feed` puts your own input into a step and goes on from there, `until` stops after a step. Examples: a finished proof into `shorten`; a file with `sorry` into `lemmas`; `solve` with until=state to get only the Lean statement.
 `proven` is true only when the kernel, or the checker of the geometry prover, accepted the whole proof without gaps. If it is false when finished, say so: read `error`, `issues` and `show` part council, then `resume`, or `chat` with a hint.
@@ -90,12 +90,14 @@ fn state(p: &Project) -> V {
     crate::obj! { "id" => &p.id, "title" => crate::engine::paper::flat(&p.title), "running" => running, "finished" => end && !running, "proven" => proven,
         "step" => if end { "done" } else if !p.settled { "chat" } else { STEPS[p.stage] }, "steps_done" => p.stage, "error" => if p.error.is_empty() { String::new() } else { words(p.error.clone()) } }
 }
+fn version(p: Project, a: &V) -> Result<Project, String> { if a.s("lang").is_empty() { return Ok(p) } let l = tongue(a.s("lang"))?; p.version(l).ok_or(format!("there is no {} text yet; `translate` makes it", lang::CODES[l])) }
 fn full(p: &Project) -> V {
     let mut v = state(p);
     let last = p.chat.last().filter(|l| l.who == "ai").map_or("", |l| &l.text);
     v.set("problem", &p.input).set("statement", &p.claim).set("reply", last).set("issues", p.issues.iter().chain(std::iter::once(&p.note.replace(crate::engine::flow::SURE, "Lean: ")).filter(|n| !n.is_empty())).map(V::from).collect::<Vec<_>>())
         .set("open_lemmas", p.graph.open().iter().map(|&i| V::from(&p.graph.nodes[i].name)).collect::<Vec<_>>()).set("agents", &p.model).set("ai_tokens", p.spent.tokens as f64).set("ai_tokens_by_kind", p.spent.used.dump()).set("ai_cost_usd", p.spent.cost).set("ai_tokens_without_price", p.spent.unpriced as f64)
-        .set("proof_tokens", crate::obj! { "before" => p.before, "after" => p.after });
+        .set("proof_tokens", crate::obj! { "before" => p.before, "after" => p.after })
+        .set("texts", if p.text.title.is_empty() { vec![] } else { std::iter::once(p.tongue).chain(p.told.iter().map(|t| t.0)).map(|l| V::from(lang::CODES[l])).collect() });
     let next = if engine::busy(&p.id) { "call `wait` again" } else if !p.settled { "answer with `chat`, or `resume` to solve it as it is" } else if p.stage < STAGES { "`resume` to continue" } else { "`show` part text or lean, or `export`" };
     v.set("next", next);
     v
@@ -231,7 +233,7 @@ impl Desk {
                 let lines = |l: &[engine::project::Line]| l.iter().map(|l| format!("[{}{}] {}", l.who, if l.kind.is_empty() { String::new() } else { format!(" · {}", l.kind) }, l.text)).collect::<Vec<_>>().join("\n\n");
                 match a.s("part") {
                     "" | "state" => full(&p),
-                    "text" => { if p.text.proof.is_empty() && p.text.cards.is_empty() { return Err("not explained yet".into()) } crate::obj! { "text" => lang::within(p.lang, || prose(&p)) } }
+                    "text" => { let p = version(p, a)?; if p.text.proof.is_empty() && p.text.cards.is_empty() { return Err("not explained yet".into()) } crate::obj! { "text" => lang::within(p.tongue, || prose(&p)) } }
                     "lean" => crate::obj! { "text" => if !p.geo.is_empty() { engine::geo::script(&p.geo) } else if p.code.is_empty() { p.claim.clone() } else { p.code.clone() }, "proven" => p.solved() },
                     "chat" => crate::obj! { "text" => lines(&p.chat) },
                     "council" => crate::obj! { "text" => lines(&p.log[p.log.len().saturating_sub(60)..]) },
@@ -241,16 +243,16 @@ impl Desk {
             }
             "resume" => { let mut p = id()?; self.free(&p.id)?; if a.has("until") && !engine::busy(&p.id) { p.until = until(a)?; self.send(Cmd::Put(Box::new(p.clone())))? } else { self.send(Cmd::Go(p.id.clone()))? } full(&open(&p.id)?) }
             "stop" => { let p = id()?; if !engine::busy(&p.id) { return Ok(full(&p)) } self.send(Cmd::Halt(p.id.clone()))?; let t = Instant::now(); while engine::busy(&p.id) && t.elapsed().as_secs() < 30 { std::thread::sleep(Duration::from_millis(200)) } full(&open(&p.id)?) }
-            "translate" => { let p = id()?; if p.stage < STAGES { return Err("not finished yet".into()) } self.free(&p.id)?; self.send(Cmd::Tell(p.id.clone(), tongue(a.s("lang"))?))?; full(&open(&p.id)?) }
+            "translate" => { let p = id()?; if p.stage < STAGES { return Err("not finished yet".into()) } self.free(&p.id)?; let l = tongue(a.s("lang"))?; self.send(Cmd::Tell(p.id.clone(), l))?; let mut v = full(&open(&p.id)?); v.set("lang", lang::CODES[l]); v }
             "export" => {
-                let (p, to) = (id()?, std::path::PathBuf::from(a.s("path")));
+                let (p, to) = (version(id()?, a)?, std::path::PathBuf::from(a.s("path")));
                 if !to.is_absolute() { return Err("path must be absolute".into()) }
                 let b = match to.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
                     "lean" if !p.code.is_empty() => format!("{}\n{}", lean::header(), p.code).into_bytes(),
                     "pdf" | "tex" | "lean" if engine::busy(&p.id) || !paper::ready(&p) => return Err("not finished yet".into()),
                     "lean" => return Err("solved by the geometry prover, so there is no Lean file; `show` part lean gives the checked steps".into()),
-                    "pdf" => lang::within(p.lang, || { let (mut f, l) = (Fonts::default(), paper::blocks(&p)); let (g, c) = pages(&mut f, &tex(&l, p.lang))?; paper::file(&mut f, &l, &g, c) }).ok_or("the page could not be made")?,
-                    "tex" => lang::within(p.lang, || tex(&paper::blocks(&p), p.lang)).into_bytes(),
+                    "pdf" => lang::within(p.tongue, || { let (mut f, l) = (Fonts::default(), paper::blocks(&p)); let (g, c) = pages(&mut f, &tex(&l, p.tongue))?; paper::file(&mut f, &l, &g, c) }).ok_or("the page could not be made")?,
+                    "tex" => lang::within(p.tongue, || tex(&paper::blocks(&p), p.tongue)).into_bytes(),
                     _ => return Err("path must end in .pdf, .tex or .lean".into()),
                 };
                 std::fs::OpenOptions::new().write(true).create_new(true).open(&to).and_then(|mut f| f.write_all(&b)).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -273,7 +275,8 @@ impl Desk {
                 if a.has("dark") { v.set("dark", a.b("dark")); }
                 if a.has("language") || a.has("dark") { self.send(Cmd::Save(v.clone()))? }
                 if a.has("online") { self.send(Cmd::Online(a.b("online")))? }
-                crate::obj! { "online" => ai::online(), "language" => if v.s("lang").is_empty() { lang::CODES[lang::now()] } else { v.s("lang") }, "dark" => v.get("dark").clone() }
+                if a.has("polish") { self.send(Cmd::Polish(a.b("polish")))? }
+                crate::obj! { "online" => ai::online(), "polish" => ai::polish(), "language" => if v.s("lang").is_empty() { lang::CODES[lang::now()] } else { v.s("lang") }, "dark" => v.get("dark").clone() }
             }
             "log" => { let l = log::past(); let n = match a.i("lines") { n if n > 0 => n as usize, _ => 50 }; crate::obj! { "text" => l[l.len().saturating_sub(n)..].iter().map(|r| format!("{} {} {}", r.clock(), r.who, r.text)).collect::<Vec<_>>().join("\n") } }
             _ => return Err(format!("no such command: {name}")),
@@ -416,7 +419,7 @@ fn stay(d: &Desk, name: &str, v: V) -> Res {
         "solve" | "feed" | "chat" | "resume" | "translate" => {
             let id = v.s("id").to_string();
             tell(format!("id {id}"));
-            loop { let p = open(&id)?; if !engine::busy(&id) { return Ok(full(&p)) } tell(format!("{} ({}/{STAGES})", state(&p).s("step"), p.stage)); std::thread::sleep(Duration::from_secs(1)) }
+            loop { let p = open(&id)?; if !engine::busy(&id) { if name == "translate" && !full(&p).get("texts").list().iter().any(|l| l.str() == v.s("lang")) { return Err(p.log.last().map_or("CRASH".into(), |l| words(l.text.clone()))) } return Ok(full(&p)) } tell(format!("{} ({}/{STAGES})", state(&p).s("step"), p.stage)); std::thread::sleep(Duration::from_secs(1)) }
         }
         "install_lean" | "voice_input" | "live_chat" => {
             loop { let n = { let s = d.seen(); if !s.fault.is_empty() { return Err(words(s.fault.clone())) } s.lean.or(s.voice).or(s.live) }; let Some(n) = n else { break }; tell(format!("{n}%")); std::thread::sleep(Duration::from_millis(500)) }

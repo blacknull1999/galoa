@@ -154,6 +154,7 @@ fn plan() -> Vec<String> {
 }
 fn exact(m: &str) -> &str { match m { "haiku" => "claude-haiku-5-5", "sonnet" => "claude-sonnet-5-6", "opus" => "claude-opus-5-6", "fable" => "claude-fable-5-2", m => m } }
 fn claude(m: &str) -> bool { m.contains("claude") || ["haiku", "sonnet", "opus", "fable"].contains(&m) }
+pub fn polish() -> bool { store::load("ai.json").b("polish") }
 pub fn online() -> bool { store::load("ai.json").b("online") }
 pub fn lead(l: &[Arc<Ai>]) -> usize { let find = |f: &dyn Fn(&Ai) -> bool| l.iter().position(|a| f(a)); find(&|a| a.tool == CLAUDE && !a.small()).or_else(|| find(&|a| !a.small())).unwrap_or(0) }
 impl Ai {
@@ -162,6 +163,11 @@ impl Ai {
         let b = if p.base.is_empty() { if p.cli == CODEX || p.cli == HERMES && !claude(&p.model) { "https://api.openai.com" } else { "https://api.anthropic.com" } } else { &p.base };
         Ai { mine: !p.base.is_empty() || !key.is_empty(), tool: p.cli, model: p.model.clone(), lines: Mutex::default(), bill: Mutex::default(), base: b.trim_end_matches('/').trim_end_matches("/v1").into(), key: Some(key).filter(|k| !k.is_empty()).and_then(Secret::unlock) }
     }
+    fn little(&self) -> Option<Ai> {
+        if self.tool != CLAUDE || self.small() || !self.base.contains("anthropic.com") { return None }
+        Some(Ai { mine: self.mine, tool: self.tool, model: "haiku".into(), lines: Mutex::default(), bill: Mutex::default(), base: self.base.clone(), key: self.key.as_ref().map(|k| Secret::new(k.open().into())) })
+    }
+    pub fn clerks(mut l: Vec<Arc<Ai>>) -> Vec<Arc<Ai>> { if !l.iter().any(|a| a.small()) { if let Some(a) = l.iter().find_map(|a| a.little()) { l.insert(0, Arc::new(a)) } } l }
     pub fn all(cfg: &V) -> Vec<Arc<Ai>> { rows(cfg).iter().map(|(p, k)| Arc::new(Ai::new(p, k))).collect() }
     fn own(&self) -> Result<Option<(&Secret, &str)>, String> { match &self.key { _ if !self.mine => Ok(None), Some(k) if net::safe(&self.base) => Ok(Some((k, &self.base))), _ => Err("NO_KEY".into()) } }
     pub fn title(&self) -> String { if self.model.is_empty() || self.tool == HERMES && !self.mine && brain() == CODEX { TOOL_NAMES[self.tool].into() } else { self.model.clone() } }
@@ -372,6 +378,13 @@ mod tests { use super::*;
         NOTES.with_borrow_mut(|n| n.push_str(&"é".repeat(DRAFT + 9)));
         assert_eq!(draft().chars().count(), DRAFT);
         assert!(patience("high", false) > patience("medium", false) && patience("medium", false) > patience("low", false));
+    }
+    #[test] fn gives_easy_work_to_haiku() {
+        let ai = |cli, model: &str, base: &str| Arc::new(Ai::new(&Pick { cli, model: model.into(), base: base.into(), ..Pick::default() }, ""));
+        let names = |l: Vec<Arc<Ai>>| Ai::clerks(l).iter().map(|a| a.model.clone()).collect::<Vec<_>>();
+        assert_eq!(names(vec![ai(CODEX, "x", ""), ai(CLAUDE, "opus", "")]), ["haiku", "x", "opus"]);
+        assert_eq!(names(vec![ai(CLAUDE, "opus", ""), ai(CLAUDE, "haiku", "")]), ["opus", "haiku"]);
+        assert!(names(vec![ai(CODEX, "x", "")]).len() == 1 && names(vec![ai(CLAUDE, "opus", "https://c.d")]).len() == 1);
     }
     #[test] fn exact_names() { assert_eq!((exact("opus"), exact("haiku"), exact("gpt-x")), ("claude-opus-5-6", "claude-haiku-5-5", "gpt-x")) }
     #[test] #[ignore] fn real_cli() {

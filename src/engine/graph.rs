@@ -65,6 +65,10 @@ impl Pool {
         m
     }
 }
+pub fn alike(r: &Raw, l: &[(String, String)]) -> Vec<bool> {
+    let m = Pool::default().load(r, &HashMap::new());
+    l.iter().map(|(a, b)| r.find(a).zip(r.find(b)).is_some_and(|(x, y)| x.levels == y.levels && m[x.ty as usize] == m[y.ty as usize])).collect()
+}
 pub fn same_claim(a: &Raw, b: &Raw, goal: &str) -> Result<(), String> {
     let mut p = Pool::default();
     let none = HashMap::new();
@@ -226,6 +230,7 @@ pub mod tests { use super::*;
     #[test] fn spots_a_changed_claim() {
         let a = Raw::read(OUT).unwrap();
         assert!(same_claim(&a, &a, "goal").is_ok());
+        assert_eq!(alike(&a, &[("a1".into(), "a2".into()), ("a1".into(), "goal".into()), ("a1".into(), "none".into())]), [true, false, false]);
         let mut b = a.clone();
         b.decls.retain(|d| d.name != "Even'");
         assert!(same_claim(&a, &b, "goal").is_err());
