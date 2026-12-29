@@ -1,13 +1,3 @@
-//! The search for auxiliary points.
-//!
-//! When the closure of a figure does not contain the goal, a proof may still exist that talks about
-//! points nobody drew. An attempt adds a handful of constructions at once to the closed figure and
-//! closes it again; points that turn out to be unnecessary are removed afterwards.
-//!
-//! An attempt that misses the goal may still prove something new about the points of the original
-//! figure. The auxiliary points are gone, the fact stays: later attempts start from it. The final
-//! proof contains the auxiliary points of every by-product it relies on.
-
 use super::field::{mix, stream};
 use super::figure::{Figure, USE_SQUARES};
 use super::problem::{Call, Clause, Drawing, Fact, MAXP, Problem, Vec2};
@@ -19,52 +9,36 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::time::Instant;
 
-/// Attempts between two updates of the base figure.
 const BATCH: u64 = 64;
-/// Attempts per episode, and per extension of a fruitful one.
 const EPISODE: u64 = 512;
-/// Extensions of one episode.
 const STAY: u32 = 4;
 pub const ROUNDS: usize = 200;
 
 #[derive(Clone)]
 pub struct Options {
-    /// USE_SINES, USE_SQUARES
     pub rules: u8,
-    /// auxiliary points per attempt
     pub points: usize,
-    /// candidates compared for each point; 1 means uniform choice
     pub contest: usize,
-    /// throw away what failed attempts prove about the original figure
     pub forget: bool,
     pub attempts: u64,
-    /// 0 for no limit
     pub seconds: f64,
-    /// asked now and then: true ends the search
     pub stop: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     pub threads: usize,
     pub seed: u64,
-    /// what the first attempts add, such as "x = foot x a b c; y = ..."
     pub ideas: Vec<String>,
-    /// the proof is to fit this picture; without one, any
     pub picture: Option<Vec<Vec2>>,
 }
 
 #[derive(Default)]
 pub struct Outcome {
-    /// a diagram was found
     pub drawn: bool,
     pub solved: bool,
-    /// number of the attempt that succeeded, or attempts made
     pub attempts: u64,
     pub seconds: f64,
-    /// the problem with the auxiliary points that are needed, and its diagram
     pub drawing: Drawing,
 }
 
-/// The frame of each system of a figure.
 pub type Frames = [Vec<u16>; NSYS];
-/// What a figure knows.
 type Facts = [System; NSYS];
 
 pub fn frames(f: &Figure) -> Frames {
@@ -75,24 +49,20 @@ fn systems(rules: u8) -> impl Iterator<Item = usize> {
     (0..NSYS).filter(move |&s| s != SQR || rules & USE_SQUARES != 0)
 }
 
-/// Independent facts about the points of `base` that `f` knows and `base` does not.
 pub fn gain(base: &Figure, w: &Frames, f: &Facts) -> usize {
     systems(base.rules).map(|s| base.sys[s].gain(&w[s], &f[s])).sum()
 }
 
-/// The same, and adds these facts.
 pub fn learn(base: &mut Figure, w: &Frames, f: &Facts) -> usize {
     systems(base.rules).map(|s| base.sys[s].learn(&w[s], &f[s])).sum()
 }
 
-/// A copy of f with the points and clauses of d beyond its own.
 pub fn extend(f: &Figure, d: &Drawing) -> Figure {
     let mut g = Figure::new(f.rules, 0);
     extend_to(f, d, &mut g);
     g
 }
 
-/// The same, in the memory of a figure that is not needed any more.
 pub fn extend_to(f: &Figure, d: &Drawing, g: &mut Figure) {
     let n = f.n;
     f.copy_to(d.p.npt(), g);
@@ -109,7 +79,6 @@ pub fn closes(d: &Drawing, rules: u8) -> bool {
     f.close(d.p.goal.as_ref(), ROUNDS) && f.bad == 0
 }
 
-/// A figure, what is known about it, and the drawings that taught something.
 struct Ground {
     from: Drawing,
     base: Figure,
@@ -123,7 +92,6 @@ impl Ground {
         Ground { from, base, frame, kept: vec![] }
     }
 
-    /// What the base would learn from d.
     fn worth(&self, d: &Drawing) -> usize {
         let mut f = extend(&self.base, d);
         f.close(None, ROUNDS);
@@ -135,7 +103,6 @@ impl Ground {
         self.frame = frames(&self.base);
     }
 
-    /// Removes the points without which the drawing still teaches the base as much.
     fn trim(&self, d: &mut Drawing, worth: usize) {
         for k in (self.from.p.npt()..d.p.npt()).rev() {
             let mut e = d.clone();
@@ -146,7 +113,6 @@ impl Ground {
     }
 }
 
-/// Adds the points somebody else thought of, except those that cannot be read or drawn.
 fn take_idea(d: &mut Drawing, text: &str, rng: &mut u64) {
     for one in text.split(';').filter(|s| !s.trim().is_empty()) {
         let (n, k) = (d.p.npt(), d.p.clauses.len());
@@ -161,7 +127,6 @@ fn take_idea(d: &mut Drawing, text: &str, rng: &mut u64) {
     }
 }
 
-/// The figure of one attempt: the base and its auxiliary points.
 fn setup(o: &Options, from: &Drawing, attempt: u64) -> Drawing {
     let mut rng = stream(o.seed, 0, attempt);
     let mut d = from.clone();
@@ -169,7 +134,6 @@ fn setup(o: &Options, from: &Drawing, attempt: u64) -> Drawing {
         take_idea(&mut d, idea, &mut rng);
         return d;
     }
-    // one attempt in eight rebuilds a point of the goal, first or last
     let ghost = if attempt % 8 != 7 || o.forget {
         None
     } else if mix(&mut rng) & 1 == 1 {
@@ -202,8 +166,6 @@ impl Clock<'_> {
     }
 }
 
-/// Runs the attempts first..last: the first that succeeded, or what the others know beyond the
-/// base, in order.
 fn run_batch(
     j: &Ground,
     o: &Options,
@@ -248,7 +210,6 @@ fn run_batch(
     }
 }
 
-/// Teaches the base what the useful attempts of a batch found.
 fn study(j: &mut Ground, o: &Options, useful: Vec<(u64, Facts)>) -> bool {
     let mut learned = false;
     for (i, f) in useful {
@@ -268,7 +229,6 @@ fn study(j: &mut Ground, o: &Options, useful: Vec<(u64, Facts)>) -> bool {
     learned
 }
 
-/// Arguments that can be exchanged: `on_line x a b` is `on_line x b a`. First and last position.
 const SYMMETRIC: [(&str, usize, usize); 10] = [
     ("on_line", 1, 2),
     ("on_circum", 1, 3),
@@ -282,7 +242,6 @@ const SYMMETRIC: [(&str, usize, usize); 10] = [
     ("incenter", 1, 3),
 ];
 
-/// The call with point `i` called `j`, and exchangeable arguments in increasing order.
 fn normal_call(q: &Call, i: u8, j: u8) -> Call {
     let mut r = *q;
     r.arg[..r.narg as usize].iter_mut().filter(|a| **a == i).for_each(|a| *a = j);
@@ -292,13 +251,11 @@ fn normal_call(q: &Call, i: u8, j: u8) -> Call {
     r
 }
 
-/// Whether clause c for point i and clause d for point j say the same, in any order.
 fn same_construction(c: &Clause, d: &Clause, i: u8, j: u8) -> bool {
     let has = |q: Call| d.calls().iter().any(|r| q == normal_call(r, j, j));
     c.ncall == d.ncall && c.calls().iter().all(|q| has(normal_call(q, i, j)))
 }
 
-/// Adds the points of q beyond the first n to r, unless they are there; false if there is no room.
 fn append_points(r: &mut Drawing, q: &Drawing, n: usize) -> bool {
     if q.p.npt() == n {
         return true;
@@ -326,12 +283,9 @@ fn append_points(r: &mut Drawing, q: &Drawing, n: usize) -> bool {
     true
 }
 
-/// What some drawings have to achieve together: prove the goal, or teach the ground `worth` facts.
 struct Task<'a> {
     from: &'a Drawing,
-    /// what is known about the figure at the start
     start: &'a Figure,
-    /// the drawing whose points stay in the figure: the others may teach something about them
     own: Option<usize>,
     teach: Option<(&'a Ground, usize)>,
 }
@@ -341,7 +295,6 @@ impl Task<'_> {
         self.from.p.goal.as_ref().filter(|_| self.teach.is_none())
     }
 
-    /// Whether one drawing is enough.
     fn works(&self, d: &Drawing) -> bool {
         match self.teach {
             Some((ground, worth)) => ground.worth(d) >= worth,
@@ -349,7 +302,6 @@ impl Task<'_> {
         }
     }
 
-    /// Learns from the drawings that are on, one after the other, as the search did.
     fn replay(&self, kept: &[Drawing], on: &[bool]) -> bool {
         let n = self.from.p.npt();
         let goal = self.goal();
@@ -390,7 +342,6 @@ impl Task<'_> {
         })
     }
 
-    /// Drops the drawings that are not needed, then the points that are not needed.
     fn sift(&self, all: &[Drawing]) -> Vec<Drawing> {
         let mut kept = all.to_vec();
         let mut on = vec![true; kept.len()];
@@ -424,13 +375,11 @@ impl Task<'_> {
         kept.into_iter().zip(on).filter_map(|(d, on)| on.then_some(d)).collect()
     }
 
-    /// One drawing that achieves on its own what the kept ones achieve together.
     fn distil(&self, all: &[Drawing]) -> Option<Drawing> {
         let n = self.from.p.npt();
         let kept = self.sift(all);
         let mut on = vec![true; kept.len()];
         let mut out = None;
-        // first with everything, then without drawing i
         for i in (0..=kept.len()).rev() {
             if i < kept.len() {
                 on[i] = false;
@@ -454,17 +403,13 @@ impl Task<'_> {
     }
 }
 
-// ---------- the points that open an episode ----------
 
 struct Nominee {
     x: Vec2,
     score: i32,
-    /// different constructions of the same point give different facts to start from
     defs: Vec<Clause>,
 }
 
-/// The most conspicuous points among a few thousand random constructions, in order. They are
-/// examined only when an episode asks for one.
 struct Ballot {
     from: Drawing,
     base: Figure,
@@ -512,7 +457,6 @@ impl Ballot {
         }
     }
 
-    /// Two constructions of one point are both listed if each knows something the other does not.
     fn examine(&self, m: Nominee) -> impl Iterator<Item = (Vec2, Clause)> {
         let mut found: Vec<(Figure, Frames, Clause)> = vec![];
         for c in m.defs {
@@ -542,14 +486,13 @@ impl Iterator for Ballot {
     }
 }
 
-/// The figure as given, on a picture where the goal is true, before anything is derived.
 fn first_figure(p: &Problem, o: &Options, drawn: &mut Drawing) -> Option<Figure> {
     let mut rng = o.seed;
     for tries in 0..10 {
         let near = o.picture.as_ref().filter(|_| tries < 3);
         if let Some(pts) = near.and_then(|at| sketch::near(p, at, NEARBY, &mut rng)) {
             if p.goal.as_ref().is_some_and(|g| !sketch::holds(g, &pts, 1e-7)) {
-                return None; // not true there
+                return None;
             }
             drawn.pts = pts;
         } else {
@@ -563,12 +506,6 @@ fn first_figure(p: &Problem, o: &Options, drawn: &mut Drawing) -> Option<Figure>
     None
 }
 
-/// Looks for a proof of the goal, possibly with auxiliary points. The answer depends on the seed but
-/// not on the number of threads.
-///
-/// The search is a sequence of episodes. The first works on the figure as given. Each of the others
-/// adds one conspicuous point for good and collects by-products about the enlarged figure; it lasts
-/// as long as they keep coming. What it learns about the original figure outlives it.
 pub fn solve(p: &Problem, o: &Options) -> Outcome {
     let clock = Clock { start: Instant::now(), limit: o.seconds, stop: o.stop.as_deref() };
     let mut from = Drawing { p: p.clone(), pts: vec![] };
@@ -587,7 +524,7 @@ pub fn solve(p: &Problem, o: &Options) -> Outcome {
 
     let mut all = Ground::new(from, base);
     let mut list = None;
-    let mut own = None; // the drawing with the last episode's own point
+    let mut own = None;
     let mut over = false;
     let mut episode = 0;
     while !r.solved && !over && r.attempts < o.attempts {
@@ -633,7 +570,7 @@ pub fn solve(p: &Problem, o: &Options) -> Outcome {
         }
         let opened = episode > 0;
         if opened && (r.solved || !j.kept.is_empty()) {
-            j.kept.insert(0, j.from.clone()); // the episode's own point comes first
+            j.kept.insert(0, j.from.clone());
         }
         if r.solved {
             own = opened.then_some(all.kept.len());

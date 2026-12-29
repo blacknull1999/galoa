@@ -1,4 +1,3 @@
-//! Cửa sổ Cocoa: trong suốt, không viền, tự vẽ. Chỉ chuyển sự kiện sang `stage`. Mọi thứ ở đây chạy trên luồng chính.
 use super::objc::*;
 use crate::{engine::json::V, os::unix::{edit::Move, heard, listen, stage::{self, Key}, FRONT, QUIT}, ui::app::{App, M}};
 use std::{cell::Cell, ffi::c_void, ptr::{null, null_mut}};
@@ -8,14 +7,11 @@ const EMPTY: Win = Win { app: null_mut(), w: null_mut(), view: null_mut(), layer
 thread_local! {
     static WIN: Cell<Win> = const { Cell::new(EMPTY) };
     static STOP: Cell<bool> = const { Cell::new(false) };
-    /// Chỗ con trỏ gõ trong cửa sổ, theo điểm ảnh.
     static CARET: Cell<[f32; 4]> = const { Cell::new([0.0; 4]) };
 }
-/// Cao của màn hình chính: macOS tính từ dưới lên, app tính từ trên xuống.
 unsafe fn tall() -> f64 { let s = msg!(class("NSScreen"), "screens" => Id); if msg!(s, "count" => usize) == 0 { return 900.0 } rect(msg!(s, "objectAtIndex:" => Id; 0 => usize), "frame").h }
 unsafe fn screen() -> Id { let s = msg!(WIN.get().w, "screen" => Id); if s.is_null() { msg!(class("NSScreen"), "mainScreen" => Id) } else { s } }
 
-/// Những gì `stage` cần ở cửa sổ.
 pub mod host {
     use super::*;
     pub const ARROW: usize = 0; pub const HAND: usize = 1; pub const TEXT: usize = 2;
@@ -25,11 +21,9 @@ pub mod host {
         let (t, k) = (WIN.get(), scale() as f64);
         let (pw, ph) = (w as f64 / k, h as f64 / k);
         let f = rect(t.w, "frame");
-        // Đổi cỡ thì giữ nguyên góc trên trái.
         if (f.w, f.h) != (pw, ph) { msg!(t.w, "setFrame:display:" => (); Rect { x: f.x, y: f.y + f.h - ph, w: pw, h: ph } => Rect, true => bool) }
         let d = CFDataCreate(null(), px.as_ptr() as _, (px.len() * 4) as isize);
         let p = CGDataProviderCreateWithCFData(d);
-        // 32 bit, độ trong đã nhân sẵn, byte thấp đứng trước.
         let img = CGImageCreate(w as usize, h as usize, 8, 32, w as usize * 4, t.space, 2 | 2 << 12, p, null(), false, 0);
         let c = class("CATransaction");
         msg!(c, "begin" => ()); msg!(c, "setDisableActions:" => (); true => bool);
@@ -41,13 +35,11 @@ pub mod host {
     } }
     pub fn cursor(k: usize) { unsafe { let c = class("NSCursor"); let o = match k { HAND => msg!(c, "pointingHandCursor" => Id), TEXT => msg!(c, "IBeamCursor" => Id), _ => msg!(c, "arrowCursor" => Id) }; msg!(o, "set" => ()) } }
     pub fn small() { unsafe { msg!(WIN.get().w, "miniaturize:" => (); null_mut() => Id) } }
-    /// Kéo cửa sổ: giao cho macOS, nên dính mép và đổi màn hình như mọi app khác.
     pub fn drag() { unsafe { let t = WIN.get(); let e = msg!(t.app, "currentEvent" => Id); if !e.is_null() { msg!(t.w, "performWindowDragWithEvent:" => (); e => Id) } } }
     pub fn copy(s: String) { unsafe { let p = msg!(class("NSPasteboard"), "generalPasteboard" => Id); msg!(p, "clearContents" => isize); msg!(p, "setString:forType:" => bool; cfstr(&s) => Id, NSPasteboardTypeString => Id); } }
     pub fn paste() { let s = unsafe { let p = msg!(class("NSPasteboard"), "generalPasteboard" => Id); string(msg!(p, "stringForType:" => Id; NSPasteboardTypeString => Id)) }; stage::text(&s) }
     pub fn caret(r: [f32; 4]) { CARET.set(r) }
 }
-/// Ngôn ngữ (vị trí trong `lang::CODES`) và sáng tối của máy, dùng cho lần mở đầu tiên.
 pub fn system() -> (usize, bool) { unsafe {
     let pool = objc_autoreleasePoolPush();
     let l = CFLocaleCopyPreferredLanguages();
@@ -58,7 +50,6 @@ pub fn system() -> (usize, bool) { unsafe {
     (match first.get(..2) { Some("zh") => 1, Some("ru") => 2, Some("vi") => 3, _ => 0 }, look == "Dark")
 } }
 
-/// Chỗ chuột trong cửa sổ, theo điểm ảnh từ góc trên trái.
 unsafe fn spot(e: Id) -> (f32, f32) { let (p, k) = (msg!(e, "locationInWindow" => Pt), host::scale()); (p.x as f32 * k, (rect(WIN.get().w, "frame").h - p.y) as f32 * k) }
 unsafe fn flags(e: Id) -> usize { if e.is_null() { 0 } else { msg!(e, "modifierFlags" => usize) } }
 const SHIFT: usize = 1 << 17; const CMD: usize = 1 << 20;
@@ -81,7 +72,6 @@ extern "C" fn k_cmd(_: Id, _: Sel, e: Id) -> bool { unsafe {
         None => false,
     }
 } }
-/// Lệnh soạn thảo mà macOS đã dịch từ phím, theo đúng cài đặt bàn phím của người dùng.
 extern "C" fn t_do(_: Id, _: Sel, s: Sel) {
     let n = sel_name(s);
     let (n, keep) = match n.strip_suffix("AndModifySelection:") { Some(n) => (n.to_string(), true), None => (n.trim_end_matches(':').to_string(), false) };
@@ -100,7 +90,6 @@ extern "C" fn t_do(_: Id, _: Sel, s: Sel) {
         _ => {}
     }
 }
-// Giao tiếp với bộ gõ (NSTextInputClient).
 extern "C" fn t_put(_: Id, _: Sel, s: Id, r: Range) { let s = unsafe { string(s) }; if r.at < NONE { stage::edit(|e| if e.marked().is_empty() { e.select16(r.at, r.n) }); } stage::text(&s) }
 extern "C" fn t_mark(_: Id, _: Sel, s: Id, _: Range, r: Range) { let s = unsafe { string(s) }; if r.at < NONE { stage::edit(|e| if e.marked().is_empty() { e.select16(r.at, r.n) }); } stage::mark(&s) }
 extern "C" fn t_unmark(_: Id, _: Sel) { let s = stage::edit(|e| e.marked()).unwrap_or_default(); if !s.is_empty() { stage::text(&s) } }
@@ -118,24 +107,20 @@ extern "C" fn t_sub(_: Id, _: Sel, r: Range, got: *mut Range) -> Id { unsafe {
     msg!(o, "autorelease" => Id)
 } }
 extern "C" fn t_index(_: Id, _: Sel, _: Pt) -> usize { NONE }
-/// Chỗ con trỏ gõ trên màn hình, để bảng gợi ý hiện ngay dưới nó.
 extern "C" fn t_rect(_: Id, _: Sel, _: Range, _: *mut Range) -> Rect { unsafe { let (f, k, r) = (rect(WIN.get().w, "frame"), host::scale() as f64, CARET.get().map(|v| v as f64)); Rect { x: f.x + r[0] / k, y: f.y + f.h - r[3] / k, w: (r[2] - r[0]) / k, h: (r[3] - r[1]) / k } } }
 
 extern "C" fn w_key(_: Id, _: Sel, _: Id) { stage::active(true) }
 extern "C" fn w_unkey(_: Id, _: Sel, _: Id) { stage::active(false) }
 extern "C" fn w_draw(_: Id, _: Sel, _: Id) { stage::frame() }
-/// Bấm Quit ở Dock hay tắt máy: tự đóng để còn kịp lưu, không cho macOS cắt ngang.
 extern "C" fn a_quit(_: Id, _: Sel, _: Id) -> usize { STOP.set(true); unsafe { nudge(WIN.get().app as usize) }; 0 }
 extern "C" fn a_open(_: Id, _: Sel, _: Id, _: bool) -> bool { unsafe { front() } true }
 unsafe fn front() { let t = WIN.get(); msg!(t.w, "deminiaturize:" => (); null_mut() => Id); msg!(t.w, "makeKeyAndOrderFront:" => (); null_mut() => Id); msg!(t.app, "activateIgnoringOtherApps:" => (); true => bool) }
-/// Đánh thức vòng lặp chính; macOS cho gọi từ luồng khác.
 unsafe fn nudge(app: usize) {
     let pool = objc_autoreleasePoolPush();
     let e = msg!(class("NSEvent"), "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:" => Id; 15 => usize, Pt::default() => Pt, 0 => usize, 0.0 => f64, 0 => isize, null_mut() => Id, 0 => i16, 0 => isize, 0 => isize);
     msg!(app as Id, "postEvent:atStart:" => (); e => Id, false => bool);
     objc_autoreleasePoolPop(pool);
 }
-/// Mở cửa sổ và chạy tới khi đóng. Trả về cấu hình cần lưu.
 pub fn run(make: impl FnOnce() -> App) -> Option<V> { unsafe {
     let pool = objc_autoreleasePoolPush();
     let app = msg!(class("NSApplication"), "sharedApplication" => Id);
@@ -153,19 +138,17 @@ pub fn run(make: impl FnOnce() -> App) -> Option<V> { unsafe {
     let care = subclass("GocCare", "NSObject", None, &[("windowDidBecomeKey:", f!(w_key), "v@:@"), ("windowDidResignKey:", f!(w_unkey), "v@:@"), ("windowDidChangeBackingProperties:", f!(w_draw), "v@:@"), ("applicationShouldTerminate:", f!(a_quit), "Q@:@"), ("applicationShouldHandleReopen:hasVisibleWindows:", f!(a_open), "B@:@B")]);
     let care = msg!(care, "new" => Id);
     msg!(app, "setDelegate:" => (); care => Id);
-    // Không viền, thu nhỏ được.
     let w = msg!(msg!(window, "alloc" => Id), "initWithContentRect:styleMask:backing:defer:" => Id; Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 } => Rect, 4 => usize, 2 => usize, false => bool);
     msg!(w, "setReleasedWhenClosed:" => (); false => bool);
     msg!(w, "setTitle:" => (); cfstr(crate::NAME) => Id);
     msg!(w, "setOpaque:" => (); false => bool);
-    msg!(w, "setHasShadow:" => (); false => bool); // bóng tự vẽ
+    msg!(w, "setHasShadow:" => (); false => bool);
     msg!(w, "setBackgroundColor:" => (); msg!(class("NSColor"), "clearColor" => Id) => Id);
     msg!(w, "setAcceptsMouseMovedEvents:" => (); true => bool);
     msg!(w, "setDelegate:" => (); care => Id);
     let v = msg!(msg!(view, "alloc" => Id), "initWithFrame:" => Id; Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 } => Rect);
     msg!(v, "setWantsLayer:" => (); true => bool);
     msg!(w, "setContentView:" => (); v => Id);
-    // Báo khi chuột rời cửa sổ: vào ra 1, luôn bật 0x80, theo khung nhìn thấy 0x200.
     let track = msg!(msg!(class("NSTrackingArea"), "alloc" => Id), "initWithRect:options:owner:userInfo:" => Id; Rect::default() => Rect, 0x281 => usize, v => Id, null_mut() => Id);
     msg!(v, "addTrackingArea:" => (); track => Id);
     let layer = msg!(msg!(class("CALayer"), "layer" => Id), "retain" => Id);
@@ -177,7 +160,6 @@ pub fn run(make: impl FnOnce() -> App) -> Option<V> { unsafe {
     let (k, area, top) = (host::scale() as f64, rect(screen(), "visibleFrame"), tall());
     let (pw, ph) = { let s = stage::size(); (s.0 as f64 / k, s.1 as f64 / k) };
     let m = M as f64;
-    // Vị trí lưu theo đơn vị màn hình, tính từ góc trên trái.
     let (x, y) = stage::spot().map_or((area.x + (area.w - pw) / 2.0, top - area.y - (area.h + ph) / 2.0), |p| (p.0 as f64, p.1 as f64));
     let fit = |at: f64, n: f64, a: f64, b: f64| at.min(b - n).max(a);
     let (x, y) = (fit(x, pw, area.x - m, area.x + area.w + m), fit(y, ph, top - area.y - area.h - m, top - area.y + m));

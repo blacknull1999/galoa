@@ -1,12 +1,9 @@
-//! Điều khiển cả app không cần cửa sổ: dòng lệnh, máy chủ MCP cho agent khác, và API qua HTTP. Cả ba dùng chung một bảng lệnh (`LIST`) và gọi đúng `Cmd` như giao diện.
 use crate::{engine::{self, ai::{self, Link, Tweak, TOOL_NAMES}, ear, json::{parse, V}, lean, log, paper::{tex, Block, Kind}, flow, project::{Project, STAGES, STEPS}, say, setup, store::{self, Secret}, tools, Cmd, Event}, ui::{font::Fonts, lang, paper, tex::pages}, ID, NAME};
 use std::{io::{BufRead, Read, Write}, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Sender}, Arc, Mutex}, time::{Duration, Instant}};
 
-/// Kiểu của một tham số: chữ, số, có hay không, danh sách chữ.
 #[derive(Clone, Copy, PartialEq)] enum Is { S, N, B, L }
 use Is::*;
-type Arg = (&'static str, Is, bool, &'static str); // tên, kiểu, bắt buộc, ý nghĩa
-/// Tên lệnh, việc làm, tham số theo thứ tự.
+type Arg = (&'static str, Is, bool, &'static str);
 const LIST: &[(&str, &str, &[Arg])] = &[
     ("guide", "How to use this service: first-time setup, the workflow, and every limit. Read it first.", &[]),
     ("status", "What is installed and ready (Lean, Mathlib, agents, voice), downloads in progress, and `next`: the exact steps still missing.", &[]),
@@ -37,7 +34,6 @@ const LIST: &[(&str, &str, &[Arg])] = &[
     ("config", "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", &[("language", S, false, "en, zh, ru or vi"), ("dark", B, false, "dark appearance")]),
     ("log", "The last lines of the app's log.", &[("lines", N, false, "how many, default 50")]),
 ];
-/// Chỉ có ở dòng lệnh: khoá không bao giờ đi qua một agent khác.
 const ONLY: &str = "  agent_key <agent>          store an API key; it is read from standard input, empty removes it\n  mcp                        MCP server on standard input and output\n  serve [--port 8710]        HTTP API and MCP on this computer only\n";
 
 fn guide() -> String {
@@ -70,15 +66,14 @@ Always compare `statement` with what the user meant: the kernel checks the proof
 When this program ends, the problems it was running stop at their last finished step; `resume` continues them. An open app window shows them all live.
 
 CONNECT
-Claude Code: claude mcp add galoa-math -- \"{me}\" mcp
-Codex: codex mcp add galoa-math -- \"{me}\" mcp
+Claude Code: claude mcp add galoa -- \"{me}\" mcp
+Codex: codex mcp add galoa -- \"{me}\" mcp
 Others: {}
 HTTP: \"{me}\" serve prints an address and a token. POST /v1/<command> with a JSON body of arguments, GET /v1 for the list of commands, POST /mcp for MCP. Header: Authorization: Bearer <token>. Set GALOA_TOKEN to choose the token (16 characters or more; a shorter one is ignored). It listens on this computer only.
 Command line: \"{me}\" <command> [arguments]; add --json for JSON. There `solve`, `feed`, `chat`, `resume`, `translate` and downloads stay until finished.",
-        crate::obj! { "mcpServers" => crate::obj! { "galoa-math" => crate::obj! { "command" => me.clone(), "args" => crate::arr!["mcp"] } } }.dump())
+        crate::obj! { "mcpServers" => crate::obj! { "galoa" => crate::obj! { "command" => me.clone(), "args" => crate::arr!["mcp"] } } }.dump())
 }
 
-/// Điều phần xử lý báo về gần nhất.
 #[derive(Default)] struct Seen { lean: Option<u32>, voice: Option<u32>, live: Option<u32>, models: Option<Vec<Vec<String>>>, fault: String }
 struct Desk { tx: Mutex<Sender<Cmd>>, seen: Arc<Mutex<Seen>> }
 type Res = Result<V, String>;
@@ -86,9 +81,7 @@ fn words(e: String) -> String { let (code, s) = (e.split('|').next().unwrap_or("
 fn tongue(s: &str) -> Result<usize, String> { if s.is_empty() { return Ok(lang::now()) } lang::CODES.iter().position(|c| *c == s).ok_or(format!("lang must be one of {}", lang::CODES.join(", "))) }
 fn tool(s: &str) -> Result<usize, String> { ["claude", "codex", "hermes"].iter().position(|t| *t == s.to_lowercase()).ok_or("cli must be claude, codex or hermes".into()) }
 fn step(s: &str) -> Result<usize, String> { STEPS.iter().position(|x| *x == s.trim()).ok_or(format!("the step must be one of {}", STEPS.join(", "))) }
-/// Dừng sau bước đó; không nói gì là làm tới cùng.
 fn until(a: &V) -> Result<usize, String> { if a.s("until").is_empty() { Ok(0) } else { step(a.s("until")).map(|i| if i + 1 == STAGES { 0 } else { i + 1 }) } }
-/// Đường tới bài nào cũng qua đây; mã bài chỉ gồm chữ số hệ 16 nên không lạc ra thư mục khác.
 fn open(id: &str) -> Result<Project, String> { if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) { return Err("bad id; see `list`".into()) } Project::open(id).ok_or("no such problem; see `list`".into()) }
 fn state(p: &Project) -> V {
     let running = engine::busy(&p.id);
@@ -107,7 +100,6 @@ fn full(p: &Project) -> V {
     v.set("next", next);
     v
 }
-/// Chữ của lời giải, đúng những khối có trong bản in.
 fn prose(p: &Project) -> String {
     let at = |s: &str| s.lines().map(|l| l.trim().strip_prefix(":: ").map_or(l.to_string(), |m| format!("    {m}"))).collect::<Vec<_>>().join("\n");
     paper::blocks(p).iter().filter(|b| !matches!(b, Block::Figures(_))).map(|b| match b { Block::Proof(n, l) => format!("**{n}** {} ∎", l.iter().filter_map(|b| if let Block::Text(s) = b { Some(at(s)) } else { None }).collect::<Vec<_>>().join("\n\n")), Block::Side(_, l) => l.iter().map(|s| at(s)).collect::<Vec<_>>().join("\n\n"), Block::Title(s) => format!("# {s}"), Block::Head(s) => format!("## {s}"), Block::Text(s) => at(s), Block::Item(k, n, s) => format!("**{n}** {}{}", at(s), if *k == Kind::Proof { " ∎" } else { "" }), _ => String::new() }).collect::<Vec<_>>().join("\n\n")
@@ -132,7 +124,6 @@ impl Desk {
         Desk { tx: Mutex::new(tx), seen }
     }
     fn seen(&self) -> std::sync::MutexGuard<'_, Seen> { self.seen.lock().unwrap_or_else(|e| e.into_inner()) }
-    /// Gửi việc và đợi phần xử lý nhận xong.
     fn send(&self, c: Cmd) -> Result<(), String> {
         let (a, b) = channel();
         { let t = self.tx.lock().unwrap_or_else(|e| e.into_inner()); self.seen().fault.clear(); let _ = t.send(c); let _ = t.send(Cmd::Sync(a)); }
@@ -169,7 +160,6 @@ impl Desk {
             "running" => Project::all().iter().filter(|p| engine::busy(&p.id)).map(|p| V::from(&p.id)).collect::<Vec<_>>(), "data" => store::dir().display().to_string() }
     }
     fn able(&self) -> Result<(), String> { if engine::ready() { Ok(()) } else { Err("Lean and Mathlib are not on this computer yet: `status` shows what to do".into()) } }
-    /// Làm một lệnh. Lệnh lâu trả về ngay, theo dõi bằng `wait` hoặc `status`.
     fn call(&self, name: &str, a: &V) -> Res {
         let id = || open(a.s("id"));
         let files: Vec<String> = a.get("files").list().iter().map(|f| f.str().to_string()).collect();
@@ -288,10 +278,8 @@ impl Desk {
             _ => return Err(format!("no such command: {name}")),
         })
     }
-    /// Bài đang chạy ở cửa sổ app hay chương trình khác thì để bên đó làm.
     fn free(&self, id: &str) -> Result<(), String> { if engine::elsewhere(id) { Err("this problem is running in another window of the app; `stop` it first".into()) } else { Ok(()) } }
 }
-/// Kiểm tham số theo bảng rồi mới làm.
 fn run(d: &Desk, name: &str, a: &V) -> Res {
     let c = LIST.iter().find(|c| c.0 == name).ok_or(format!("no such command: {name}; see `guide`"))?;
     if let V::Obj(o) = a { for (k, v) in o {
@@ -304,7 +292,6 @@ fn run(d: &Desk, name: &str, a: &V) -> Res {
 }
 fn kind(k: Is) -> &'static str { match k { S => "string", N => "number", B => "boolean", L => "array" } }
 
-// ---- MCP ----
 fn list() -> V {
     LIST.iter().map(|(n, d, l)| {
         let mut p = crate::obj! {};
@@ -313,7 +300,6 @@ fn list() -> V {
         crate::obj! { "name" => *n, "description" => *d, "inputSchema" => crate::obj! { "type" => "object", "properties" => p, "required" => l.iter().filter(|a| a.2).map(|a| V::from(a.0)).collect::<Vec<_>>(), "additionalProperties" => false }, "annotations" => crate::obj! { "readOnlyHint" => read, "destructiveHint" => *n == "delete" } }
     }).collect::<Vec<_>>().into()
 }
-/// Một tin JSON-RPC; tin báo không có `id` thì không trả lời.
 fn rpc(d: &Desk, v: &V) -> Option<V> {
     if !v.has("id") { return None }
     let r = match v.s("method") {
@@ -331,7 +317,6 @@ fn rpc(d: &Desk, v: &V) -> Option<V> {
     };
     Some(crate::obj! { "jsonrpc" => "2.0", "id" => v.get("id").clone(), "result" => r })
 }
-/// Kết quả chỉ có chữ thì đưa thẳng chữ, còn lại là JSON.
 fn plain(v: &V) -> String { match v { V::Obj(o) if o.len() == 1 && o[0].0 == "text" => o[0].1.str().into(), _ => v.dump() } }
 fn mcp() {
     let d = Arc::new(Desk::open());
@@ -340,7 +325,6 @@ fn mcp() {
         let Ok(s) = s else { break };
         if s.trim().is_empty() { continue }
         let Some(v) = parse(&s) else { say_line(&crate::obj! { "jsonrpc" => "2.0", "id" => V::Null, "error" => crate::obj! { "code" => -32700, "message" => "not JSON" } }); continue };
-        // Mỗi yêu cầu một luồng, để `status` không phải đợi `wait`.
         let d = d.clone();
         l.push(std::thread::spawn(move || if let Some(r) = rpc(&d, &v) { say_line(&r) }));
         l.retain(|h| !h.is_finished());
@@ -349,7 +333,6 @@ fn mcp() {
 }
 fn say_line(v: &V) { let mut o = std::io::stdout().lock(); let _ = writeln!(o, "{}", v.dump()); let _ = o.flush(); }
 
-// ---- HTTP, chỉ trên máy này ----
 fn serve(port: u16) -> i32 {
     let l = match std::net::TcpListener::bind(("127.0.0.1", port)) { Ok(l) => l, Err(e) => { eprintln!("port {port}: {e}"); return 1 } };
     let token = std::env::var("GALOA_TOKEN").ok().filter(|t| t.len() >= 16).unwrap_or_else(tools::code);
@@ -375,7 +358,6 @@ fn one(s: &mut std::net::TcpStream, token: &str, d: &Desk) -> Option<()> {
     let (way, path) = (first.next()?, first.next()?);
     let auth = head.lines().filter_map(|l| l.split_once(':')).find(|h| h.0.eq_ignore_ascii_case("authorization")).map_or("", |h| h.1.trim());
     let want = format!("Bearer {token}");
-    // So hết mọi chữ để thời gian trả lời không để lộ mã.
     let good = auth.len() == want.len() && auth.bytes().zip(want.bytes()).fold(0, |a, (x, y)| a | (x ^ y)) == 0;
     let fail = |s: &str| crate::obj! { "error" => s };
     let (code, v) = if !good { ("401 Unauthorized", fail("missing or wrong token")) } else {
@@ -395,12 +377,10 @@ fn one(s: &mut std::net::TcpStream, token: &str, d: &Desk) -> Option<()> {
     s.flush().ok()
 }
 
-// ---- Dòng lệnh ----
 fn help() -> String {
     let l: String = LIST.iter().map(|(n, d, a)| { let a: String = a.iter().map(|p| if p.2 { format!(" <{}>", p.0) } else { format!(" [--{} …]", p.0) }).collect(); format!("  {n}{a}\n      {d}\n") }).collect();
     format!("{NAME} {}\n\n  {ID} <command> [arguments] [--json]\n\n{l}{ONLY}\nA single - reads that argument from standard input.\n", env!("CARGO_PKG_VERSION"))
 }
-/// Chữ sau tên lệnh thành tham số: có tên (`--id x`) hoặc theo thứ tự trong bảng.
 fn args(name: &str, l: &[String]) -> Res {
     let c = LIST.iter().find(|c| c.0 == name).ok_or(format!("no such command: {name}"))?;
     let (mut o, mut it) = (crate::obj! {}, l.iter());
@@ -417,7 +397,6 @@ fn args(name: &str, l: &[String]) -> Res {
         };
         o.set(p.0, v);
     }
-    // Gõ tay thì đường dẫn tính từ thư mục đang đứng.
     if name == "export" && !o.s("path").is_empty() { let p = std::path::absolute(o.s("path")).map_err(|e| e.to_string())?; o.set("path", p.display().to_string()); }
     Ok(o)
 }
@@ -429,7 +408,6 @@ fn human(v: &V, pad: usize) -> String {
         _ => format!("{gap}{}\n", v.as_text()),
     }
 }
-/// Dòng lệnh thì ở lại tới khi xong, báo tiến độ ra luồng lỗi để kết quả vẫn sạch.
 fn stay(d: &Desk, name: &str, v: V) -> Res {
     let mut was = String::new();
     let mut tell = |s: String| if s != was { eprintln!("{s}"); was = s };
@@ -446,12 +424,10 @@ fn stay(d: &Desk, name: &str, v: V) -> Res {
         _ => Ok(v),
     }
 }
-/// None là không có lệnh nào, mở cửa sổ như thường. Có thì trả mã thoát.
 pub fn main() -> Option<i32> {
     let mut l: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let name = l.first()?.trim_start_matches("--").replace('-', "_");
     let known = LIST.iter().any(|c| c.0 == name) || matches!(name.as_str(), "help" | "mcp" | "serve" | "agent_key" | "version");
-    // Cờ của bộ cài (`--portable`, `--uninstall`) đi đường cũ; chữ lạ thì báo chứ không mở cửa sổ.
     if !known && l[0].starts_with("--") { return None }
     crate::os::console();
     l.remove(0);
@@ -467,7 +443,6 @@ pub fn main() -> Option<i32> {
     };
     Some(match r { Ok(v) => { if json { println!("{}", v.dump()) } else { let s = plain(&v); println!("{}", if s.starts_with('{') { human(&v, 0) } else { s }.trim_end()) } 0 } Err(e) => { if json { println!("{}", crate::obj! { "error" => &e }.dump()) } else { eprintln!("{e}") } 1 } })
 }
-/// Khoá chỉ vào qua bàn phím hoặc ống, không nằm trong lịch sử lệnh; được hệ điều hành mã hoá ngay.
 fn key(l: &[String]) -> Res {
     let n = ai::picks(&store::load("ai.json")).len();
     let i = l.first().and_then(|a| a.parse::<usize>().ok()).filter(|i| (1..=n).contains(i)).ok_or(format!("agent_key needs an agent number from 1 to {n}"))?;
@@ -497,7 +472,6 @@ mod tests { use super::*;
         assert!(hi.at("result.instructions").str().contains("FIRST TIME") && hi.at("result.serverInfo.name").str() == ID);
         assert_eq!(ask(r#"{"id":2,"method":"tools/list"}"#).unwrap().at("result.tools").list().len(), LIST.len());
         let call = |n: &str, a: &str| { let r = ask(&format!(r#"{{"id":3,"method":"tools/call","params":{{"name":"{n}","arguments":{a}}}}}"#)).unwrap(); (r.at("result.isError") == &V::Bool(true), r.at("result.content").list()[0].s("text").to_string()) };
-        // Sai tên, thiếu hoặc sai kiểu tham số, mã bài đi lạc ra ngoài: đều là lỗi đọc được, không sập.
         for (n, a) in [("la", "{}"), ("wait", "{}"), ("wait", r#"{"id":"../../x"}"#), ("show", r#"{"id":"abc123def"}"#), ("wait", r#"{"id":7}"#), ("agent_set", r#"{"agent":99}"#), ("export", r#"{"id":"..","path":"x.pdf"}"#), ("list", r#"{"x":1}"#), ("feed", r#"{"step":"sort","input":"x"}"#), ("feed", r#"{"step":"lemmas"}"#), ("feed", r#"{"step":"shorten","input":"theorem a : 1 = 1 := rfl","until":"solve"}"#), ("solve", r#"{"problem":"x","until":"la"}"#)] { let r = call(n, a); assert!(r.0 && !r.1.is_empty(), "{n} {a}: {}", r.1) }
         assert!(!call("guide", "{}").0 && !call("voices", "{}").0);
         assert!(!format!("{}{}", guide(), list().dump()).contains("agent_key\"}"));

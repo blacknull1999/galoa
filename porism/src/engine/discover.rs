@@ -1,16 +1,3 @@
-//! What is always true about a figure?
-//!
-//! Pictures propose: the figure is moved a little, twice, and what holds on both pictures is taken to
-//! hold in general. The closure decides which of these facts follow, and after how many rounds of
-//! theorems.
-//!
-//! What is left is to say it well, because a hundred true facts are usually a few theorems and their
-//! shadows. So facts are collected in their largest form, sorted by how interesting they are likely
-//! to be, and left out if they are a corollary of what has been said before.
-//!
-//! Points whose name starts with an underscore are hidden: they only mark the direction of a line
-//! that was drawn through one point, and no fact is about them.
-
 use super::field::stream;
 use super::figure::Figure;
 use super::findings::{Finder, Finding, Kind, Shape, covered, known};
@@ -23,48 +10,35 @@ use std::fmt::Write;
 const ROUNDS: usize = 60;
 const NKIND: usize = Kind::Corners as usize + 1;
 
-/// What a problem-setter asks for. The score of a fact is linear in its features: its kind, then how
-/// it was found, how much of the figure it needs and how much of it is drawn. The probability that a
-/// true fact is the question that comes with a figure goes with the exponential of its score. No
-/// problem ever asks whether two points are the same, or whether curves touch or meet in a point
-/// without a name; those weights are a guess.
 #[rustfmt::skip]
 const WEIGHT: [f64; NKIND + 14] = [
     8.80, 7.54, 6.34, 8.00, 7.53, 8.64, 8.75, 8.78, 7.75, 7.56, 5.96, 6.88, 5.80, 4.79, 6.53, 6.12,
     6.02, 5.29, 3.79, 3.23, 2.70,
-    3.03,  // true on the pictures, but no theorem gives it: it needs an idea
-    -0.74, // after one round of theorems,
-    0.53,  // two,
-    1.20,  // three,
-    2.23,  // or more
-    -3.21, // a property of one shape, such as the diagonals of a square
-    0.04,  // points on the line or circle beyond the first three or four
-    1.91,  // it is about what was constructed last,
-    0.51,  // or about what came before that
-    1.10,  // how late its points were constructed, 0 to 1
-    1.58,  // how much of it is drawn, 0 to 1
-    1.12,  // two segments with an end in common, or on one line
-    -0.02, // number of points / 4
-    -0.03, // the part of its points that the figure starts from
+    3.03,
+    -0.74,
+    0.53,
+    1.20,
+    2.23,
+    -3.21,
+    0.04,
+    1.91,
+    0.51,
+    1.10,
+    1.58,
+    1.12,
+    -0.02,
+    -0.03,
 ];
 
-/// What does not have to be said any more.
 struct Ledger {
-    /// what the constructions say in so many words, circles and angles aside
     literal: Figure,
-    /// that, and what has been said
     told: Figure,
-    /// everything given or said, and what follows by adding angles
     given: Figure,
-    /// that, and one round of theorems
     near: Option<Figure>,
-    /// circles that are given or have been said
     rounds: Vec<Mask>,
-    /// points without a name about which something has been said
     spots: Vec<Vec2>,
 }
 
-/// All angles over the chords of a circle.
 fn teach_round(f: &mut Figure, on: Mask) {
     let q: Vec<usize> = list(on).collect();
     for j in 3..q.len() {
@@ -74,7 +48,6 @@ fn teach_round(f: &mut Figure, on: Mask) {
     }
 }
 
-/// Two circles with three common points are one.
 fn add_round(rounds: &mut Vec<Mask>, mut on: Mask) {
     while let Some(i) = rounds.iter().position(|r| (r & on).count_ones() > 2) {
         if on & !rounds[i] == 0 {
@@ -110,7 +83,6 @@ impl Ledger {
         literal.tidy();
         let n = p.npt();
         for o in 0..n {
-            // points at the same distance from o
             for a in (0..n).filter(|&a| a != o) {
                 let same = |&b: &usize| b != o && known(&literal, Pred::Cong, &[o, a, o, b]);
                 let on = (a + 1..n).filter(same).fold(1u64 << a, |m, b| m | 1 << b);
@@ -124,7 +96,6 @@ impl Ledger {
         Ledger { told: literal.copy(n), literal, given, near: None, rounds, spots: vec![] }
     }
 
-    /// Whether the constructions already say it.
     fn is_given(&self, g: &Finding) -> bool {
         if !g.extra.is_empty() || g.goals.is_empty() {
             return g.extra.is_empty();
@@ -155,7 +126,7 @@ impl Ledger {
         }
         let near = self.near.get_or_insert_with(|| {
             let mut f = self.given.copy(self.given.n);
-            f.recording = true; // one layer of theorems
+            f.recording = true;
             f.close(None, 1);
             f
         });
@@ -187,22 +158,17 @@ impl Ledger {
 
 #[derive(PartialEq)]
 enum News {
-    /// it has been said in other words
     Old,
     Corollary,
     New,
 }
 
-// ---------- how deep ----------
 
-/// The figure with the points that a finding is about.
 fn with_extra(p: &Problem, g: &Finding) -> Option<Problem> {
     let mut q = p.clone();
     g.extra.iter().all(|(clause, _)| q.append(clause).is_ok()).then_some(q)
 }
 
-/// Rounds of theorems until all that can be known is known; sets the levels. While recording, the
-/// theorems of a round only see what earlier rounds have found, so a level is a depth.
 fn climb(f: &mut Figure, mut open: Vec<&mut Finding>) -> usize {
     f.recording = true;
     let mut round = 0;
@@ -226,7 +192,6 @@ fn climb(f: &mut Figure, mut open: Vec<&mut Finding>) -> usize {
     round
 }
 
-/// The number of rounds, or None if the engine contradicts the picture.
 fn find_levels(w: &View, k: &Ledger, all: &mut [Finding], rules: u8) -> Option<usize> {
     let mut open = vec![];
     let mut bad = 0;
@@ -248,11 +213,9 @@ fn find_levels(w: &View, k: &Ledger, all: &mut [Finding], rules: u8) -> Option<u
     (bad + f.bad == 0).then_some(rounds)
 }
 
-/// The points that each point depends on, and how freely they move.
 #[derive(Clone, Copy, Default)]
 struct Root {
     from: Mask,
-    /// freedom of a point that nothing binds, or of its clause; 0 for the others of a clause
     own: i32,
 }
 
@@ -263,7 +226,6 @@ fn find_roots(w: &View) -> Vec<Root> {
         let own = c.points().fold(0, |m: Mask, i| m | 1 << i);
         let mut from = 0;
         for q in c.calls() {
-            // the last argument may be a number, instead of a point
             let points = q.args().len() - info(q.def).number.is_some() as usize;
             for &a in q.args()[..points].iter().filter(|&&a| !bit(own, a as usize)) {
                 from |= r[a as usize].from;
@@ -280,7 +242,6 @@ fn find_roots(w: &View) -> Vec<Root> {
     r
 }
 
-/// The shapes that the points can take, apart from moving, turning and scaling them all.
 fn freedom(r: &[Root], on: Mask) -> i32 {
     let all = list(on).fold(0, |m, i| m | r[i].from);
     list(all).map(|i| r[i].own).sum::<i32>() - 4
@@ -327,13 +288,11 @@ fn find_scores(w: &View, all: &mut [Finding]) {
     }
 }
 
-// ---------- output ----------
 
 fn quoted<T: std::fmt::Display>(items: impl Iterator<Item = T>) -> String {
     items.map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(",")
 }
 
-/// A finding in JSON, without the closing brace.
 fn show(p: &Problem, g: &Finding) -> String {
     let name = |i: &usize| p.names[*i];
     let sets: Vec<_> = g.sets.iter().map(|s| format!("[{}]", quoted(s.p.iter().map(name)))).collect();
@@ -367,7 +326,6 @@ fn show(p: &Problem, g: &Finding) -> String {
     b
 }
 
-/// Teaches f a fact; returns whether it now knows the goal, by adding angles and ratios.
 fn teach(f: &mut Figure, g: &Finding, goal: &Fact) -> bool {
     if g.kind == Kind::Circle {
         teach_round(f, g.on(0));
@@ -383,7 +341,6 @@ fn joined(items: Vec<String>) -> String {
     items.iter().map(|i| format!("\n{i}")).collect::<Vec<_>>().join(",")
 }
 
-/// Every true fact with its features, and whether it is what the problem asks for.
 fn list_features(p: &Problem, k: &Ledger, all: &[Finding]) -> String {
     let news = |g: &&Finding| {
         g.level != Some(0) && (!g.extra.is_empty() || !all_known(&k.literal, g))
@@ -396,7 +353,6 @@ fn list_features(p: &Problem, k: &Ledger, all: &[Finding]) -> String {
     joined(all.iter().filter(news).map(line).collect())
 }
 
-/// The facts worth telling, and what follows from them at once; where the goal is among them.
 fn list_facts(p: &Problem, k: &mut Ledger, all: &[Finding], limit: usize) -> String {
     let mut ask = p.goal.map(|goal| (k.given.copy(k.given.n), goal));
     let mut asked = ask.as_ref().filter(|(f, goal)| f.knows(goal)).map(|_| 0);
@@ -427,7 +383,6 @@ fn list_facts(p: &Problem, k: &mut Ledger, all: &[Finding], limit: usize) -> Str
             }
         }
     }
-    // corollaries, and what would be too much of one kind
     for (g, left) in all.iter().zip(left) {
         if more.len() >= limit {
             break;
@@ -449,13 +404,11 @@ fn list_facts(p: &Problem, k: &mut Ledger, all: &[Finding], limit: usize) -> Str
     b
 }
 
-/// A picture of the figure, and the figure moved a little, twice.
 fn look(p: &Problem, xy: Option<&[Vec2]>) -> Result<(Vec<Vec2>, [Vec<Vec2>; 2]), &'static str> {
     let mut rng = stream(1, 5, 0);
     let free = Problem { goal: None, ..p.clone() };
     let mut at = xy.map(<[Vec2]>::to_vec);
     if p.goal.is_some() {
-        // a picture that shows the goal
         at = at.or_else(|| sketch::problem(p, &mut rng, 5000, 20));
     }
     let at = at
@@ -469,15 +422,6 @@ fn look(p: &Problem, xy: Option<&[Vec2]>) -> Result<(Vec<Vec2>, [Vec<Vec2>; 2]),
     Ok((at, both))
 }
 
-/// The facts of a figure, as a JSON object. `xy`, if given, is the picture. `drawn` lists what the
-/// picture shows: "a b" is a segment, "a b c" the circle through three points, "o (a)" the circle
-/// around o through a, with commas between them; without it, lines and circles are read off the
-/// constructions.
-///
-/// "picture" is the figure, "facts" are the theorems, the most interesting first, and "more" what
-/// follows from them at once; at most `limit` of each. If the text ends with a goal, "asked" is the
-/// place in this list after which the goal is clear without a theorem: 0 if it is given, -1 if it is
-/// not found. With limit 0, "facts" is every true fact with the features that its score is made of.
 pub fn discover(
     text: &str,
     xy: Option<&[Vec2]>,

@@ -1,14 +1,12 @@
-//! Bảng xem nhanh bản PDF và bản TeX: đọc, bôi đen và chép được, không sửa được.
 use super::{app::*, canvas::*, font::{Fonts, GUEST}, geom::*, kit::*, lang, paper};
 use crate::{engine::{paper::{shrink, tex, A4, PENS}, project::{Mark, Project}}, os};
 
-/// Một chữ trên trang. `pre` là thứ đứng ngay trước nó khi chép: không gì, dấu cách, hay xuống dòng.
 struct Sign { c: char, face: u8, id: u16, size: f32, x: f32, y: f32, wide: f32, grey: bool, bold: bool, pre: &'static str }
 struct Side { signs: std::ops::Range<usize>, boxes: Vec<[f32; 4]>, lines: Vec<Mark>, h: f32 }
-pub struct Sheet { pub pdf: bool, pub name: String, pub bytes: Vec<u8>, pub big: bool, signs: Vec<Sign>, sides: Vec<Side>, wide: f32, /** Chỗ bắt đầu và chỗ kết thúc phần đang bôi đen. */ pick: (usize, usize), /** Khung giấy của lần vẽ gần nhất, và tỉ lệ. */ at: (f32, f32, f32) }
+pub struct Sheet { pub pdf: bool, pub name: String, pub bytes: Vec<u8>, pub big: bool, signs: Vec<Sign>, sides: Vec<Side>, wide: f32, pick: (usize, usize), at: (f32, f32, f32) }
 const GAP: f32 = 14.0;
 const PRE: [&str; 4] = ["", " ", "\n", "\n\n"];
-const SMALL: f32 = 10.0; // cỡ chữ của bản TeX
+const SMALL: f32 = 10.0;
 
 impl Sheet {
     pub fn new(f: &mut Fonts, p: &Project, pdf: bool) -> Option<Sheet> {
@@ -48,12 +46,10 @@ impl Sheet {
                 (x, pre) = (x + w, "");
             }
             y += step;
-            // Dòng trống không có chữ nào để gắn, nên dồn dấu xuống dòng cho chữ kế.
             pre = match pre { "" => "\n", _ => "\n\n" };
         }
         self.sides.push(Side { signs: 0..self.signs.len(), boxes: vec![], lines: vec![], h: y + side });
     }
-    /// Gói bản PDF để gửi cho trình duyệt: chỗ của từng chữ, đúng những hình chữ có trong PDF, rồi tới tệp PDF. Trình duyệt chỉ việc vẽ.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn pack(&self, f: &mut Fonts) -> Option<Vec<u8>> {
         let mut used: std::collections::BTreeMap<u8, std::collections::HashMap<u16, char>> = Default::default();
@@ -76,7 +72,6 @@ impl Sheet {
         o.extend(&self.bytes);
         Some(o)
     }
-    /// Mở gói của `pack`; bản TeX thì gói chính là tệp. Gói cụt hay hỏng thì None.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub fn unpack(f: &mut Fonts, p: &Project, pdf: bool, b: &[u8]) -> Option<Sheet> {
         let mut o = Sheet { pdf, name: paper::name(p, if pdf { "pdf" } else { "tex" }), bytes: vec![], big: false, signs: vec![], sides: vec![], wide: A4.0, pick: (0, 0), at: (0.0, 0.0, 1.0) };
@@ -111,7 +106,6 @@ impl Sheet {
         Some(o)
     }
     fn long(&self, k: f32) -> f32 { self.sides.iter().map(|s| s.h * k + GAP).sum::<f32>() + GAP }
-    /// Chỗ giữa hai chữ gần điểm `p` nhất.
     fn near(&self, p: (f32, f32)) -> usize {
         let (x, mut y, k) = self.at;
         let (mut best, mut far) = (0, f32::MAX);
@@ -130,11 +124,9 @@ impl Sheet {
     pub fn press(&mut self, p: (f32, f32)) { let i = self.near(p); self.pick = (i, i) }
     pub fn drag(&mut self, p: (f32, f32)) { self.pick.1 = self.near(p) }
     pub fn all(&mut self) { self.pick = (0, self.signs.len()) }
-    /// Phần đang bôi đen; không bôi gì thì cả bản.
     pub fn text(&self) -> String {
         let (a, b) = (self.pick.0.min(self.pick.1), self.pick.0.max(self.pick.1));
         let whole = a == b;
-        // Bản TeX chép hết thì lấy đúng tệp gốc.
         if whole && !self.pdf { return String::from_utf8_lossy(&self.bytes).into_owned() }
         let l = if whole { &self.signs[..] } else { &self.signs[a..b] };
         let mut o = String::new();
@@ -149,7 +141,6 @@ impl App {
         let all = rc(0.0, 0.0, self.w, self.h);
         u.c.fill(all, 0.0, fade(0xff00_0000, 0.4));
         u.zone(all, Act::Shut);
-        // Mở rộng thì chiếm cả cửa sổ, trừ thanh trên cùng còn các nút của cửa sổ.
         let w = (self.w - 48.0).min(700.0);
         let b = if s.big { rc(0.0, TOP, self.w, self.h - TOP) } else { rc((self.w - w) / 2.0, TOP + 8.0, w, self.h - TOP - 32.0) };
         let rad = if s.big { 0.0 } else { 14.0 };
@@ -165,7 +156,6 @@ impl App {
         let old = u.c.clip(v);
         let (from, to) = (s.pick.0.min(s.pick.1), s.pick.0.max(s.pick.1));
         let (x, mut y) = (s.at.0, s.at.1);
-        // Bản PDF luôn là giấy trắng chữ đen như khi in; bản TeX theo màu của app.
         let (paper, ink, grey) = if s.pdf { (0xffff_ffff, 0xff11_1111, 0xff66_6666) } else { (th.card, th.ink, th.dim) };
         for p in &s.sides {
             let page = rc(x, y, s.wide * k, p.h * k);
@@ -178,7 +168,6 @@ impl App {
                 let (c, w, p) = (c | 0xff00_0000, (w * k).max(1.0), |i: usize| (page.x + m.at[i] * k, page.y + m.at[i + 1] * k));
                 match m.look { 6 => { let ((x, y), r) = (p(0), m.at[2] * k); u.c.fill(rc(x - r, y - r, r * 2.0, r * 2.0), r, c) } _ => super::figure::trace(u, m, (page.x, page.y), k, c, w) }
             }
-            // Tô hết phần chọn trước, liền tới chữ kế cùng dòng để không hở giữa các từ, rồi mới vẽ chữ lên trên.
             for i in from.max(p.signs.start)..to.min(p.signs.end) {
                 let g = &s.signs[i];
                 if !seen(g) { continue }
@@ -204,18 +193,15 @@ impl App {
             if n == "save" && self.saving { u.c.line("…", med(14), rc(x, b.y + 8.0, 32.0, 32.0), 0.5, th.dim); } else { u.icon(n, rc(x, b.y + 8.0, 32.0, 32.0), if n == "save" { th.accent } else { th.dim }, a) }
             x -= 36.0;
         }
-        // Lưu hỏng thì báo ngay trong bảng.
         if !self.said.is_empty() { let l = u.c.lay(&lang::error(&self.said), text(13), b.w() - 72.0, 3); let q = rc(b.x + 24.0, b.b - l.h - 36.0, l.w + 24.0, l.h + 16.0); u.c.fill(q, 10.0, th.pop); u.c.draw(&l, q.x + 12.0, q.y + 8.0, th.red) }
         self.view = Some(s);
     }
-    /// Phím tắt khi bảng đang mở: Ctrl+C chép, Ctrl+A chọn hết. false là phím không dùng tới.
     pub fn short(&mut self, c: char) -> bool {
         let Some(s) = &mut self.view else { return false };
         match c { 'a' => s.all(), 'c' => os::copy(&s.text()), _ => return false }
         true
     }
 }
-/// Hai nút mở bảng, cạnh tên bài. Trả về bề rộng đã dùng.
 pub fn buttons(u: &mut Ui, r: f32, y: f32) -> f32 {
     let th = u.th;
     let mut x = r;
@@ -233,7 +219,6 @@ pub fn buttons(u: &mut Ui, r: f32, y: f32) -> f32 {
 }
 #[cfg(test)]
 mod tests { use super::*;
-    /// Trình duyệt phải thấy đúng bản máy chủ đã dàn, và gói cụt ở bất kỳ đâu cũng không làm sập trang.
     #[test] fn travels_to_the_browser() {
         let mut p = Project { stage: 6, title: "Tổng".into(), input: "Chứng minh x^2 ≥ 0 với mọi x ∈ ℝ.\n:: x^2 ≥ 0".into(), ..Default::default() };
         p.text.title = "Bình phương không âm".into();

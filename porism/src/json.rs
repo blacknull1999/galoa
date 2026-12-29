@@ -1,5 +1,3 @@
-//! Just enough JSON to read proofs, benchmark runs and what the engine says.
-
 #[derive(Clone)]
 pub enum Json {
     Null,
@@ -17,7 +15,6 @@ struct Reader<'a> {
     at: usize,
 }
 
-/// The values of a text, one after another: a single value, or JSON lines.
 pub fn parse_all(text: &str) -> Result<Vec<Json>, String> {
     let mut r = Reader { s: text.as_bytes(), at: 0 };
     let mut out = vec![];
@@ -204,13 +201,11 @@ impl Json {
             _ => &[],
         }
     }
-    /// The strings of a list.
     pub fn strings(&self) -> Vec<String> {
         self.list().iter().filter_map(|x| x.str().map(String::from)).collect()
     }
 }
 
-/// A string with its quotes.
 pub fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {

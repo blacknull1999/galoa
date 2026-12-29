@@ -1,6 +1,3 @@
-//! Numerical diagrams: a random picture that satisfies the constructions of a problem, and the same
-//! picture moved a little.
-
 use super::field::{mix, unit};
 use super::problem::{Call, Clause, Fact, Pred, Problem, Vec2};
 use crate::defs::{DEFINITIONS, Sketch as S};
@@ -44,7 +41,6 @@ impl Vec2 {
     pub fn dist(self, b: Vec2) -> f64 {
         (self - b).norm()
     }
-    /// The same without overflow, for points from outside.
     pub fn far(self, b: Vec2) -> f64 {
         (self.x - b.x).hypot(self.y - b.y)
     }
@@ -66,7 +62,6 @@ pub fn polar(t: f64) -> Vec2 {
     v2(t.cos(), t.sin())
 }
 
-/// x - n y with n the nearest integer to x / y, even in a tie; exact.
 pub fn remainder(x: f64, y: f64) -> f64 {
     let mut r = x.abs() % (y + y);
     if r + r > y {
@@ -78,10 +73,7 @@ pub fn remainder(x: f64, y: f64) -> f64 {
     if x.is_sign_negative() { -r } else { r }
 }
 
-/// Curves this close to touching do touch. The square root would turn a rounding error of 1e-16 in
-/// the discriminant into an error of 1e-8 in the point.
 const TOUCH: f64 = 1e-10;
-/// A move that ends the accidents of a picture, but does not change its order.
 pub const NEARBY: f64 = 0.004;
 
 fn unif(rng: &mut u64, lo: f64, hi: f64) -> f64 {
@@ -96,7 +88,6 @@ fn in_square(rng: &mut u64) -> Vec2 {
     v2(x, y)
 }
 
-/// What a construction leaves open: a curve, or a choice of two places.
 #[derive(Clone, Copy)]
 pub enum Locus {
     Line(Vec2, Vec2),
@@ -146,7 +137,6 @@ impl Locus {
     }
 }
 
-/// Up to two places.
 #[derive(Clone, Copy)]
 pub struct Places {
     n: usize,
@@ -173,7 +163,6 @@ impl Places {
         self
     }
 
-    /// Number of the place next to p.
     pub fn nearest(&self, p: Vec2) -> usize {
         (self.n > 1 && self.at[1].dist(p) < self.at[0].dist(p)) as usize
     }
@@ -230,7 +219,6 @@ fn meet(a: &Locus, b: &Locus) -> Places {
     }
 }
 
-/// The circle of points that see ab under the directed angle phi.
 fn arc(a: Vec2, b: Vec2, phi: f64) -> Option<Locus> {
     let o = meet_ll(a.mid(b), (b - a).turn90(), a, polar((b - a).arg() - phi + PI / 2.0))?;
     Some(Circle(o, o.dist(a)))
@@ -241,15 +229,11 @@ fn incentre(a: Vec2, b: Vec2, c: Vec2, sa: f64) -> Vec2 {
     (a * la + b * lb + c * lc) * (1.0 / (la + lb + lc))
 }
 
-/// What one construction does.
 pub enum Drawn {
-    /// a locus, or places for the single new point
     On(Locus),
-    /// all new points are where they belong
     Put,
 }
 
-/// Draws one construction; the clause creates its points from number `nold` on.
 pub fn call(q: &Call, pts: &mut [Vec2], nold: usize, scale: f64, rng: &mut u64) -> Option<Drawn> {
     let g = q.arg.map(|i| i as usize);
     let narg = q.narg as usize;
@@ -382,7 +366,6 @@ pub fn call(q: &Call, pts: &mut [Vec2], nold: usize, scale: f64, rng: &mut u64) 
         }
         S::Eqdistance => return on(Circle(a!(1), a!(2).dist(a!(3)))),
         S::Apollonius => {
-            // XA : XC = EF : GH
             let t = a!(3).dist(a!(4)) / a!(5).dist(a!(6));
             return on(if (t - 1.0).abs() < 1e-9 {
                 Line(a!(1).mid(a!(2)), (a!(2) - a!(1)).turn90())
@@ -504,7 +487,6 @@ pub fn call(q: &Call, pts: &mut [Vec2], nold: usize, scale: f64, rng: &mut u64) 
             let bis = bis * (1.0 / bis.norm());
             let k = bis.cross(u).abs() / u.norm();
             let sg = sign(rng);
-            // |c + t bis - o| = R - sg k t
             let e = c - o;
             let (qa, qb, qc) =
                 (1.0 - k * k, 2.0 * (e.dot(bis) + sg * r * k), e.dot(e) - r * r);
@@ -537,7 +519,6 @@ pub fn call(q: &Call, pts: &mut [Vec2], nold: usize, scale: f64, rng: &mut u64) 
             return Some(Drawn::Put);
         }
     }
-    // a shape of its own, turned and put anywhere
     let r = polar(unif(rng, 0.0, 2.0 * PI));
     let flip = sign(rng);
     let at = if nold > 0 { in_square(rng) * scale } else { v2(0.0, 0.0) };
@@ -549,7 +530,6 @@ pub fn call(q: &Call, pts: &mut [Vec2], nold: usize, scale: f64, rng: &mut u64) 
     Some(Drawn::Put)
 }
 
-/// Where the loci of a clause meet, at most in two places.
 pub fn meeting(l: &[Locus], scale: f64) -> Places {
     let near = |l: &Locus, p: Vec2| l.distance(p) < 1e-8 * scale;
     let found = match (l, l[0].places()) {
@@ -564,7 +544,6 @@ pub fn meeting(l: &[Locus], scale: f64) -> Places {
     found.retain(|p| p.finite() && l.iter().skip(2).all(|l| near(l, p)))
 }
 
-/// The same for a new point: it may only lie on those of the points `old` that `twins` names.
 fn places(l: &[Locus], old: &[Vec2], scale: f64, twins: u64) -> Places {
     let apart = |x: Vec2| {
         old.iter().enumerate().all(|(j, &p)| twins >> j & 1 == 1 || x.dist(p) > 1e-6 * scale)
@@ -581,7 +560,6 @@ fn pairs(pts: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
     pts.iter().enumerate().flat_map(|(i, &a)| pts[..i].iter().map(move |&b| (a, b)))
 }
 
-/// The loci of a clause; `Put` if a construction places the points itself, None if there is nothing.
 pub enum Curves {
     Loci([Locus; 4], usize),
     Put,
@@ -627,7 +605,6 @@ fn place(c: &Clause, pts: &mut [Vec2], rng: &mut u64, twins: u64) -> bool {
     }
 }
 
-/// Draws the points of one clause; `pts` has room for them.
 pub fn clause(c: &Clause, pts: &mut [Vec2], rng: &mut u64) -> bool {
     place(c, pts, rng, 0)
 }
@@ -644,11 +621,9 @@ fn zero180(x: f64, tol: f64) -> bool {
     remainder(x, 180.0).abs() < tol * 60.0
 }
 
-/// Whether a fact is true on a picture.
 pub fn holds(f: &Fact, pts: &[Vec2], tol: f64) -> bool {
     let p = f.p.map(|i| pts.get(i as usize).copied().unwrap_or(NOWHERE));
     let d = |i: usize, j: usize| p[i].dist(p[j]);
-    // directed angle from line ab to line cd, in degrees modulo 180
     let between = |a: usize, b: usize, c: usize, e: usize| {
         let (u, v) = (p[b] - p[a], p[e] - p[c]);
         u.cross(v).atan2(u.dot(v)) * 180.0 / PI
@@ -684,7 +659,6 @@ pub fn holds(f: &Fact, pts: &[Vec2], tol: f64) -> bool {
     }
 }
 
-/// A picture in which points may coincide, if they cannot help it.
 pub fn loose(p: &Problem, rng: &mut u64, tries: usize, wanted: usize) -> Option<Vec<Vec2>> {
     let mut pts = vec![Vec2::default(); p.npt()];
     let (mut best, mut top, mut found) = (None, 1e-3, 0);
@@ -712,7 +686,6 @@ pub fn loose(p: &Problem, rng: &mut u64, tries: usize, wanted: usize) -> Option<
     best
 }
 
-/// The best of `wanted` random pictures on which the goal, if there is one, holds.
 pub fn problem(p: &Problem, rng: &mut u64, tries: usize, wanted: usize) -> Option<Vec<Vec2>> {
     let mut pts = vec![Vec2::default(); p.npt()];
     let mut best = vec![];
@@ -740,7 +713,6 @@ pub fn problem(p: &Problem, rng: &mut u64, tries: usize, wanted: usize) -> Optio
     if found == 0 {
         return None;
     }
-    // turn the picture so that no direction sits at the wrap-around 0 = 180 degrees
     let r = polar(unif(rng, 0.0, 2.0 * PI));
     let scale = pairs(&best).fold(0.0, |s: f64, (a, b)| s.max(a.dist(b)));
     for x in &mut best {
@@ -750,12 +722,10 @@ pub fn problem(p: &Problem, rng: &mut u64, tries: usize, wanted: usize) -> Optio
     Some(best)
 }
 
-// ---------- the same figure, moved a little ----------
 
 const MOVERS: usize = 16;
 const MISSES: usize = 40;
 
-/// How far a picture is from the facts of a clause: polynomials that vanish when they hold.
 fn misses(facts: &[Fact], pts: &[Vec2], out: &mut Vec<f64>) {
     let turn = |u: Vec2, v: Vec2| v2(u.dot(v), u.cross(v));
     out.clear();
@@ -799,7 +769,6 @@ fn misses(facts: &[Fact], pts: &[Vec2], out: &mut Vec<f64>) {
     }
 }
 
-/// The equations of a clause at a picture, scaled to unit gradients: j dx = -r.
 struct Linear {
     r: Vec<f64>,
     j: Vec<[f64; MOVERS]>,
@@ -836,7 +805,6 @@ fn linearise(p: &Problem, k: usize, pts: &mut [Vec2]) -> Linear {
     Linear { r, j, nx }
 }
 
-/// In how many ways the points of clause k can move while the points before them stay.
 pub fn freedom(p: &Problem, k: usize, pts: &[Vec2]) -> usize {
     let Linear { mut j, nx, .. } = linearise(p, k, &mut pts.to_vec());
     let mut rank = 0;
@@ -862,7 +830,6 @@ pub fn freedom(p: &Problem, k: usize, pts: &[Vec2]) -> usize {
     nx - rank
 }
 
-/// Moves the points of clause k, as little as possible, to where its facts hold: Newton's method.
 pub fn pull(p: &Problem, k: usize, pts: &mut [Vec2]) -> bool {
     let first = p.clauses[k].first as usize;
     for round in 0..40 {
@@ -880,10 +847,9 @@ pub fn pull(p: &Problem, k: usize, pts: &mut [Vec2]) -> bool {
             }
         }
         for (x, row) in a.iter_mut().enumerate().take(nx) {
-            row[x] += 1e-12; // what the facts leave free stays
+            row[x] += 1e-12;
         }
         for x in 0..nx {
-            // the matrix is positive definite: no pivoting
             if a[x][x].is_nan() || a[x][x] <= 0.0 {
                 return false;
             }
@@ -912,8 +878,6 @@ pub fn pull(p: &Problem, k: usize, pts: &mut [Vec2]) -> bool {
     false
 }
 
-/// Puts the points of clause k back on their loci, as near as possible to where they are. Where two
-/// places are possible, the nearer one has to be clearly nearer.
 fn follow(p: &Problem, k: usize, pts: &mut [Vec2], twins: u64, rng: &mut u64) -> bool {
     let c = &p.clauses[k];
     let first = c.first as usize;
@@ -922,7 +886,6 @@ fn follow(p: &Problem, k: usize, pts: &mut [Vec2], twins: u64, rng: &mut u64) ->
     }
     let scale = size(&pts[..first]);
     let was = pts[first];
-    // this one draws a random point of a curve that is no line or circle
     let odd = c.calls().iter().position(|q| q.sketch() == S::Eqangle2);
     let mut some = c.clone();
     some.ncall = odd.map_or(c.ncall, |i| i as u8);
@@ -952,12 +915,8 @@ fn follow(p: &Problem, k: usize, pts: &mut [Vec2], twins: u64, rng: &mut u64) ->
     }
 }
 
-/// The same figure, moved a little: every point takes small steps in a direction of its own, and
-/// goes back to where its construction wants it. That keeps the choice where a construction has two
-/// solutions. The picture has size about 1; `far` is the length of the way, halved until it works.
 pub fn near(p: &Problem, from: &[Vec2], mut far: f64, rng: &mut u64) -> Option<Vec<Vec2>> {
     const STEPS: usize = 12;
-    // two names for one point are allowed if they were there before
     let twin = |j: usize| {
         let same = |i: &usize| from[*i].dist(from[j]) < 1e-7;
         (0..j).filter(same).fold(0u64, |m, i| m | 1 << i)
@@ -987,17 +946,13 @@ pub fn near(p: &Problem, from: &[Vec2], mut far: f64, rng: &mut u64) -> Option<V
     None
 }
 
-// ---------- a picture from outside ----------
 
-/// The largest distance; but one point far away, where lines meet that are almost parallel, does
-/// not make the rest of the figure small.
 fn extent(at: &[Vec2]) -> f64 {
     let mut d: Vec<f64> = pairs(at).map(|(a, b)| a.far(b)).collect();
     d.sort_by(f64::total_cmp);
     d.last().map_or(0.0, |&m| m.min(5.0 * d[d.len() / 2]))
 }
 
-/// Gives a picture size one and directions that keep away from 0 = 180 degrees.
 pub fn upright(at: &mut [Vec2], rng: &mut u64) {
     const DEG: f64 = 180.0 / PI;
     let size = extent(at);
@@ -1022,12 +977,10 @@ pub fn upright(at: &mut [Vec2], rng: &mut u64) {
     }
 }
 
-/// A clause that stands on nothing: all its arguments are new.
 pub fn own_shape(c: &Clause) -> bool {
     c.ncall == 1 && c.calls[0].narg == c.npt
 }
 
-/// Whether a clause leaves its points free.
 pub fn states_nothing(c: &Clause) -> bool {
     c.ncall == 1 && DEFINITIONS[c.calls[0].def as usize].facts.is_empty()
 }

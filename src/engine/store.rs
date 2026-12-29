@@ -1,4 +1,3 @@
-//! Dữ liệu của app, ở chỗ riêng của từng hệ điều hành. Ghi ra tệp tạm rồi đổi tên, nên mất điện giữa chừng cũng không hỏng tệp cũ.
 use crate::{engine::json::{parse, V}, os};
 use std::{fs, io, path::Path};
 pub use os::data_dir as dir;
@@ -7,13 +6,10 @@ pub fn put(p: &Path, b: &[u8]) -> io::Result<()> { static ONE: std::sync::Mutex<
 pub fn load(name: &str) -> V { fs::read_to_string(dir().join(name)).ok().and_then(|s| parse(&s)).unwrap_or_default() }
 pub fn save(name: &str, v: &V) -> io::Result<()> { put(&dir().join(name), v.dump().as_bytes()) }
 
-/// Mật khẩu, khoá API. Không in ra được (không có Debug, Display), không lưu thẳng ra JSON được, bỏ đi thì xoá khỏi bộ nhớ.
 pub struct Secret(String);
 impl Secret {
     pub fn new(s: String) -> Secret { Secret(s) }
-    /// Chỉ gọi ngay chỗ gửi đi.
     pub fn open(&self) -> &str { &self.0 }
-    /// Dạng cất được vào tệp: Windows dùng DPAPI, macOS dùng Keychain, Linux chỉ có quyền tệp che chở.
     pub fn lock(&self) -> Option<String> { crypt(self.0.as_bytes().to_vec(), false).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()) }
     pub fn unlock(s: &str) -> Option<Secret> { let b: Option<Vec<u8>> = s.as_bytes().chunks(2).map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(); String::from_utf8(crypt(b?, true)?).ok().map(Secret) }
 }

@@ -1,4 +1,3 @@
-//! Khung, cỡ chữ, nét SVG và các biểu tượng.
 #[repr(C)] #[derive(Clone, Copy, Default, PartialEq, Debug)] pub struct R { pub x: f32, pub y: f32, pub r: f32, pub b: f32 }
 pub fn rc(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, r: x + w, b: y + h } }
 impl R {
@@ -7,7 +6,7 @@ impl R {
     pub fn h(&self) -> f32 { self.b - self.y }
     pub fn pad(&self, n: f32) -> R { R { x: self.x + n, y: self.y + n, r: self.r - n, b: self.b - n } }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash)] pub struct Font { pub size: u16, pub face: u8 } // face: 0 thường, 1 đậm vừa, 2 có chân, 3 có chân nghiêng, 4 đều bề rộng
+#[derive(Clone, Copy, PartialEq, Eq, Hash)] pub struct Font { pub size: u16, pub face: u8 }
 pub fn text(size: u16) -> Font { Font { size, face: 0 } }
 pub fn med(size: u16) -> Font { Font { size, face: 1 } }
 pub fn serif(size: u16) -> Font { Font { size, face: 2 } }
@@ -44,9 +43,7 @@ image|M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 
 history|M3 12a9 9 0 1 0 9 -9a9.75 9.75 0 0 0 -6.74 2.74L3 8M3 3v5h5M12 7v5l4 2
 file|M15 2H6a2 2 0 0 0 -2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2V7zM14 2v4a2 2 0 0 0 2 2h4
 gear|M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0";
-/// Nét SVG (khung 24x24) của một biểu tượng.
 pub fn icon_path(name: &str) -> &'static str { ICONS.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('|')).unwrap_or("") }
-/// Các lệnh của một đường SVG, đã đổi hết sang toạ độ tuyệt đối.
 #[derive(Debug, PartialEq)] pub enum Cmd { Move(f32, f32), Line(f32, f32), Curve([f32; 6]), Arc([f32; 7]), Close }
 pub fn svg(d: &str) -> Vec<Cmd> {
     let b = d.as_bytes();
@@ -75,7 +72,6 @@ pub fn svg(d: &str) -> Vec<Cmd> {
         }
     }
 }
-/// Đổi đường SVG thành các đoạn thẳng.
 pub fn lines(d: &[Cmd]) -> Vec<((f32, f32), (f32, f32))> {
     let (mut o, mut p, mut home) = (vec![], (0f32, 0f32), (0f32, 0f32));
     for c in d {
@@ -85,7 +81,6 @@ pub fn lines(d: &[Cmd]) -> Vec<((f32, f32), (f32, f32))> {
             Cmd::Close => { o.push((p, home)); p = home }
             Cmd::Curve(v) => { let a = p; for i in 1..=12 { let t = i as f32 / 12.0; let u = 1.0 - t; let k = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t]; let q = (k[0] * a.0 + k[1] * v[0] + k[2] * v[2] + k[3] * v[4], k[0] * a.1 + k[1] * v[1] + k[2] * v[3] + k[3] * v[5]); o.push((p, q)); p = q } }
             Cmd::Arc([rx, ry, turn, large, sweep, x, y]) => {
-                // Tìm tâm cung theo cách trong chuẩn SVG, rồi chia theo góc.
                 let (sin, cos) = turn.to_radians().sin_cos();
                 let (mx, my) = ((p.0 - x) * 0.5, (p.1 - y) * 0.5);
                 let (a, b) = (cos * mx + sin * my, cos * my - sin * mx);

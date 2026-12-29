@@ -1,11 +1,3 @@
-//! What a theorem did not need.
-//!
-//! AlphaGeometry's proof of IMO 2004 P1 never used that O is the midpoint of BC, and so it proved
-//! more than the problem asked. That was noticed by reading the proof. Here the same is done on
-//! purpose. A point is placed by one or two curves, such as a line and a circle; take one of them
-//! away, draw the figure again, and see whether the theorem survives. What is left at the end is a
-//! statement from which no single hypothesis can be dropped any more, as far as the search can tell.
-
 use crate::check::{check, holds};
 use crate::engine::api::{Answer, solve};
 use crate::engine::search::Options;
@@ -13,7 +5,6 @@ use crate::json;
 use crate::language::{Call, Clause, Fact, Problem, words};
 use crate::show::Proof;
 
-/// A construction of one point, as the curves that meet there.
 const CROSSING: [(&str, &str); 16] = [
     ("midpoint x a b", "on_line x a b, on_bline x a b"),
     ("mirror x a b", "on_line x a b, on_circle x b a"),
@@ -32,7 +23,6 @@ const CROSSING: [(&str, &str); 16] = [
     ("psquare x a b", "on_circle x a b, on_tline x a a b"),
     ("shift x b c d", "eqdistance x b c d, eqdistance x c b d"),
 ];
-/// Here any two of the three curves fix the point and imply the third.
 const ANY_TWO: [(&str, &str); 5] = [
     ("circle x a b c", "on_bline x a b, on_bline x b c, on_bline x a c"),
     ("circumcenter x a b c", "on_bline x a b, on_bline x b c, on_bline x a c"),
@@ -40,7 +30,6 @@ const ANY_TWO: [(&str, &str); 5] = [
     ("incenter x a b c", "angle_bisector x b a c, angle_bisector x a b c, angle_bisector x a c b"),
     ("excenter x a b c", "angle_bisector x b a c, angle_bisector x a b c, angle_bisector x a c b"),
 ];
-/// Several points at once, one after another.
 const ONE_BY_ONE: [(&str, &str); 5] = [
     (
         "incenter2 x y z i a b c",
@@ -64,7 +53,6 @@ const ONE_BY_ONE: [(&str, &str); 5] = [
         "x = on_circle x b a, on_tline x b a b; y = on_pline y x a b, on_pline y a b x",
     ),
 ];
-/// The figure at the beginning.
 const WEAKER_FIGURES: [(&str, &[&str]); 11] = [
     ("iso_triangle a b c", &["triangle a b c"]),
     ("r_triangle a b c", &["triangle a b c"]),
@@ -83,7 +71,6 @@ fn split(text: &str, by: &str) -> Vec<String> {
     text.split(by).map(String::from).collect()
 }
 
-/// The row of a table for a construction, written with the arguments of the call.
 fn row<'t, T>(table: &'t [(&str, T)], call: &Call) -> Option<(&'t T, impl Fn(&str) -> String)> {
     let named = |r: &&(&str, T)| r.0.split(' ').next() == Some(&call.name);
     let (pattern, value) = table.iter().find(named)?;
@@ -100,7 +87,6 @@ fn row<'t, T>(table: &'t [(&str, T)], call: &Call) -> Option<(&'t T, impl Fn(&st
     Some((value, fill))
 }
 
-/// How one clause places its points.
 #[derive(Clone)]
 struct Place {
     points: Vec<String>,
@@ -109,11 +95,8 @@ struct Place {
 
 #[derive(Clone)]
 enum How {
-    /// the curves through a new point
     Curves(Vec<String>),
-    /// three curves, any two of which are enough
     AnyTwo(Vec<String>),
-    /// a starting figure
     Figure(String),
 }
 
@@ -128,7 +111,6 @@ impl Place {
         format!("{} = {how}", self.points.join(" "))
     }
 
-    /// Every way to ask for one thing less.
     fn weaker(&self) -> Vec<Place> {
         let place = |how: How| Place { points: self.points.clone(), how };
         match &self.how {
@@ -150,7 +132,6 @@ impl Place {
     }
 }
 
-/// A clause that mentions points defined elsewhere.
 fn read_clause(text: &str) -> Clause {
     let (left, right) = text.split_once('=').unwrap_or((text, ""));
     let call = |c: &str| {
@@ -190,7 +171,6 @@ fn figure(places: &[Place]) -> String {
     places.iter().map(Place::text).collect::<Vec<_>>().join("; ")
 }
 
-/// Leaves out the points that nothing refers to.
 fn needed(places: &[Place], goal: &Fact) -> Vec<Place> {
     let mut kept = vec![];
     let mut wanted = goal.args.clone();
@@ -207,27 +187,17 @@ fn needed(places: &[Place], goal: &Fact) -> Vec<Place> {
     kept
 }
 
-/// A theorem and a stronger one.
 pub struct Generalization {
-    /// hypotheses that the general theorem does without; on its diagram they are false
     pub dropped: Vec<Fact>,
-    /// points that nothing depends on
     pub unused: Vec<String>,
-    /// weaker statements that look true but were not proved within the budget
     pub open: usize,
-    /// the general theorem
     pub result: Answer,
 }
 
-/// Drops hypotheses one after another for as long as the theorem can still be proved.
-///
-/// The outcome can depend on the order, since a theorem may survive without either of two hypotheses
-/// and not without both. Every proof on the way is verified by the checker.
 pub fn generalize(text: &str, o: &Options, backwards: bool) -> Result<Generalization, String> {
     let prove = |text: &str| -> Result<Answer, String> {
         let mut answer = solve("theorem", text, o, 4)?;
         for again in 1..4 {
-            // a figure can have several shapes, and the theorem can hold on one
             if ["proved", "open"].contains(&answer.status) {
                 break;
             }
@@ -275,7 +245,7 @@ pub fn generalize(text: &str, o: &Options, backwards: bool) -> Result<Generaliza
                     }
                 }
                 if lost.is_empty() {
-                    continue; // the hypothesis followed from the others
+                    continue;
                 }
                 out.dropped.extend(lost);
                 places = trial;

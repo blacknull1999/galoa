@@ -1,5 +1,3 @@
-//! Các thứ tiếng nghe được và gói mô hình của chúng (TinyASR của Telegram). Mỗi gói tải một lần, dùng cho mọi thứ tiếng trong đó.
-/// Tên hiện trong danh sách, mã trong gói, tên gói. Chữ viết phức tạp thì ghi tên tiếng Anh.
 pub const TONGUES: &[(&str, &str, &str)] = &[
     ("English", "en", "en-es-it-pt"),
     ("中文", "zh-Hans", "zh"),
@@ -80,7 +78,6 @@ pub const TONGUES: &[(&str, &str, &str)] = &[
     ("Oʻzbek", "uz-Latn", "uz"),
     ("Ўзбекча", "uz-Cyrl", "uz"),
 ];
-/// Tên gói, cỡ và SHA-256 của tệp nén. Bản cố định.
 pub const PACKS: &[(&str, u64, &str)] = &[
     ("am", 36730123, "51a75b6df8bdc1b1d220015c5a9849499dfe63b8e1c59b7e9d4fa5777f6bb827"),
     ("ar", 31288180, "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3"),

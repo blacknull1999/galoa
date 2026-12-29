@@ -1,4 +1,3 @@
-//! Khai báo tay các hàm X11 dùng tới. Nạp lúc chạy nên build không cần gói phát triển nào. Máy dùng Wayland chạy qua XWayland có sẵn.
 #![allow(non_snake_case, clippy::type_complexity)]
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 pub type P = *mut c_void;
@@ -66,7 +65,6 @@ x11! {
 }
 #[repr(C)] pub struct Visual { pub visual: P, pub id: c_ulong, pub screen: c_int, pub depth: c_int, pub class: c_int, pub masks: [c_ulong; 3], pub size: c_int, pub bits: c_int }
 #[repr(C)] #[derive(Default)] pub struct Attrs { pub back_pix: Id, pub back: c_ulong, pub edge_pix: Id, pub edge: c_ulong, pub bit: c_int, pub win: c_int, pub store: c_int, pub planes: c_ulong, pub pixel: c_ulong, pub under: c_int, pub events: c_long, pub not: c_long, pub free: c_int, pub map: Id, pub cursor: Id }
-/// Mọi loại sự kiện chung một vùng nhớ; đọc trường theo vị trí byte trong Xlib.h (máy 64 bit).
 #[repr(C)] #[derive(Clone, Copy)] pub struct Event(pub [c_long; 24]);
 impl Event {
     pub fn new(kind: i32) -> Event { let mut e = Event([0; 24]); e.put(0, kind); e }

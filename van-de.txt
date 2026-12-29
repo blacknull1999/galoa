@@ -1,4 +1,4 @@
-CÁC VẤN ĐỀ CỦA APP GALOA MATH
+CÁC VẤN ĐỀ CỦA APP GALOA
 Cập nhật: 29/12/2026
 
 Phần hình học chạy ổn: bài 6 IMO 2023 đã được Lean xác nhận.

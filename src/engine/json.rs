@@ -1,4 +1,3 @@
-//! JSON tối giản: giữ thứ tự khoá, đủ cho API và file dữ liệu.
 use std::fmt::Write;
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -32,11 +31,9 @@ impl V {
     pub fn b(&self, k: &str) -> bool { *self.get(k) == Bool(true) }
     pub fn n(&self, k: &str) -> Option<f64> { self.get(k).num() }
     pub fn i(&self, k: &str) -> i64 { self.n(k).unwrap_or(0.0) as i64 }
-    /// Chữ thì để nguyên, thứ khác thì như JSON.
     pub fn as_text(&self) -> String { if let Str(s) = self { s.clone() } else { self.dump() } }
     pub fn num(&self) -> Option<f64> { if let Num(n) = self { Some(*n) } else { None } }
     pub fn list(&self) -> &[V] { if let Arr(a) = self { a } else { &[] } }
-    /// Phần tử con, tạo mới (Null) nếu chưa có.
     pub fn sub(&mut self, k: &str) -> &mut V {
         if !matches!(self, Obj(_)) { *self = Obj(vec![]) }
         let Obj(o) = self else { unreachable!() };
@@ -63,7 +60,6 @@ fn quote(s: &str, o: &mut String) {
     for c in s.chars() {
         match c {
             '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), '\n' => o.push_str("\\n"), '\r' => o.push_str("\\r"), '\t' => o.push_str("\\t"),
-            // U+2028/2029 hợp lệ trong JSON; ký tự điều khiển thì phải thoát.
             c if (c as u32) < 0x20 => { let _ = write!(o, "\\u{:04x}", c as u32); }
             c => o.push(c),
         }
@@ -89,7 +85,6 @@ impl P<'_> {
             b'n' => self.word("null", Null), b't' => self.word("true", Bool(true)), b'f' => self.word("false", Bool(false)),
             b'"' => self.string().map(Str),
             c @ (b'[' | b'{') => {
-                // Chặn dữ liệu lồng quá sâu làm tràn ngăn xếp.
                 self.depth += 1;
                 if self.depth > 128 { return None }
                 self.i += 1;
@@ -161,7 +156,6 @@ mod tests {
         assert_eq!(parse(r#""\ud83d\ude00\ud800x""#).unwrap().str(), "😀\u{fffd}x");
     }
     #[test] fn rejects_bad() { for s in ["", "{", "[1,]", "{\"a\"}", "1 2", "\"abc", "nul"] { assert!(parse(s).is_none(), "{s}") } assert!(parse(&"[".repeat(5000)).is_none()); }
-    /// Dữ liệu hỏng, bị cắt, lồng rất sâu: trả về None, không sập.
     #[test] fn survives_garbage() {
         let good = r#"{"a":[1,-2.5e3,true,null,"xin \u00e0 \n 🔑"],"b":{"c":""}}"#.as_bytes();
         let mut n = 9u32;

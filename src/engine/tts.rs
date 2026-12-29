@@ -1,5 +1,3 @@
-//! Đọc thành tiếng ngay trên máy, tự viết, không thư viện: mở tệp GGUF, chạy mạng 8 bit, dựng âm 48 kHz.
-//! Mỗi khung 80 ms gồm 16 mã: thân mạng 12 lớp nghĩ ra khung kế tiếp, một lớp nhỏ đọc lần lượt 16 mã, rồi bộ dựng âm đổi mã thành sóng.
 use super::voice::{fast, half, par, softmax, unhalf, Mat, Out};
 use crate::os::map_file;
 use std::{collections::{HashMap, VecDeque}, f32::consts::PI, path::Path, sync::Arc};
@@ -8,16 +6,13 @@ pub const RATE: usize = 48000;
 const H: usize = 768;
 const Q: usize = 16;
 const CODES: usize = 1024;
-/// Mã chữ: bắt đầu nói, hết lời, chỗ của khung mẫu.
 const TALK: usize = 5;
 const STOP: usize = 6;
 const REF: usize = 7;
 type Res<T> = Result<T, String>;
 
-// ---- Tệp GGUF ----
 struct Tensor { dims: Vec<usize>, kind: u32, at: usize }
 struct Gguf { map: Arc<Map>, t: HashMap<String, Tensor>, base: usize, files: Vec<Vec<u8>> }
-/// Đọc phần đầu tệp từ bộ nhớ.
 struct Cur<'a>(&'a [u8], usize);
 impl Cur<'_> {
     fn take(&mut self, n: usize) -> Res<&[u8]> { let b = self.1.checked_add(n).and_then(|e| self.0.get(self.1..e)).ok_or("tệp giọng đọc bị hỏng")?; self.1 += n; Ok(b) }
@@ -26,7 +21,6 @@ impl Cur<'_> {
     fn text(&mut self) -> Res<String> { let n = self.u64()?; Ok(String::from_utf8_lossy(self.take(n)?).into_owned()) }
     fn skip(&mut self, kind: u32) -> Res<()> { match kind { 0 | 1 | 7 => self.take(1).map(|_| ()), 2 | 3 => self.take(2).map(|_| ()), 4..=6 => self.take(4).map(|_| ()), 8 => self.text().map(|_| ()), 10..=12 => self.take(8).map(|_| ()), _ => Err("tệp giọng đọc lạ".into()) } }
 }
-/// Tệp mô hình ánh xạ vào bộ nhớ, một lần cho tới khi thoát.
 struct Map(&'static [u8]);
 impl Map {
     fn open(p: &Path) -> Res<Arc<Map>> { static ONE: std::sync::Mutex<Option<&'static [u8]>> = std::sync::Mutex::new(None); let mut o = ONE.lock().unwrap_or_else(|e| e.into_inner()); if o.is_none() { *o = map_file(p) } o.map(|m| Arc::new(Map(m))).ok_or("BAD_FILE".into()) }
@@ -39,7 +33,6 @@ impl Gguf {
         if c.take(4)? != b"GGUF" { return Err("tệp giọng đọc bị hỏng".into()) }
         c.u32()?;
         let (tensors, keys) = (c.u64()?, c.u64()?);
-        // Tên dài nằm riêng trong một danh sách, vì GGUF chỉ cho tên ngắn.
         let (mut names, mut files, mut ends) = (vec![], vec![], vec![]);
         for _ in 0..keys {
             let (k, kind) = (c.text()?, c.u32()?);
@@ -60,7 +53,6 @@ impl Gguf {
         let files = ends.windows(2).filter_map(|w| files.get(w[0]..w[1]).map(<[u8]>::to_vec)).collect();
         Ok(Gguf { map, t, base, files })
     }
-    /// Chỗ nằm của một khối trong tệp và kiểu số, sau khi so đúng số phần tử.
     fn raw(&self, k: &str, n: usize) -> Res<(usize, usize, u32)> {
         let t = self.t.get(k).filter(|t| t.dims.iter().product::<usize>() == n).ok_or_else(|| format!("giọng đọc thiếu {k}"))?;
         let size = match t.kind { 0 => n * 4, 1 | 30 => n * 2, 8 => n / 32 * 34, _ => return Err(format!("giọng đọc: kiểu số lạ ở {k}")) };
@@ -87,14 +79,10 @@ impl Gguf {
     }
 }
 
-// ---- Phép tính ----
-/// Ma trận 8 bit nằm trong tệp: mỗi 32 số là một thang 16 bit rồi tới các số.
 struct Q8 { n: usize, w: usize, at: usize, map: Arc<Map> }
-/// Một nhóm hàng đầu ra mỗi việc, vừa bộ nhớ đệm.
 const ROWS: usize = 32;
 impl Q8 {
     fn row(&self, i: usize) -> &[u8] { let g = self.w / 32 * 34; &self.map.all()[self.at + i * g..self.at + (i + 1) * g] }
-    /// y = x Wᵀ cho mỗi hàng của x; x được làm tròn về 16 bit theo từng 32 số, gần như không mất gì.
     fn mul(&self, x: &[f32]) -> Vec<f32> {
         let (n, w, g) = (self.n, self.w, self.w / 32);
         let m = x.len() / w;
@@ -137,7 +125,6 @@ fn dot8(x: &[i16], sx: &[f32], w: &[u8]) -> f32 {
     #[cfg(target_arch = "x86_64")] if super::voice::avx() { return unsafe { go(x, sx, w) } }
     x.chunks_exact(32).zip(w.chunks_exact(34)).zip(sx).map(|((x, w), a)| x.iter().zip(&w[2..]).map(|(x, w)| *x as i32 * *w as i8 as i32).sum::<i32>() as f32 * a * half(u16::from_le_bytes([w[0], w[1]]))).sum()
 }
-/// Bảng số 16 bit nằm trong tệp, đọc tới hàng nào đổi hàng đó.
 struct Half { at: usize, map: Arc<Map> }
 impl Half {
     fn row(&self, i: usize, o: &mut [f32; H]) {
@@ -153,9 +140,7 @@ impl Half {
     for (x, y) in p.zip(q) { for i in 0..16 { a[i] += x[i] * y[i] } }
     a.iter().sum::<f32>() + rest
 }
-/// Chia từng hàng cho căn trung bình bình phương rồi nhân thang.
 fn rms(x: &mut [f32], g: &[f32]) { fast(|| for r in x.chunks_exact_mut(g.len()) { let k = 1.0 / (dot(r, r) / r.len() as f32 + 1e-6).sqrt(); for (v, g) in r.iter_mut().zip(g) { *v *= k * g } }) }
-/// Trừ trung bình, chia độ lệch, rồi nhân thang và cộng độ dời.
 fn level(x: &mut [f32], g: &[f32], b: &[f32]) {
     for r in x.chunks_exact_mut(g.len()) {
         let n = r.len() as f32;
@@ -174,18 +159,14 @@ fn gelu(x: &mut [f32]) {
 }
 fn add(x: &mut [f32], y: &[f32]) { for (a, b) in x.iter_mut().zip(y) { *a += b } }
 
-/// Khoá và giá trị đã tính của các bước trước; mỗi đầu một dải liền, chỉ giữ `keep` bước cuối.
 #[derive(Default)] struct Past { k: Vec<Vec<f32>>, v: Vec<Vec<f32>> }
 impl Past {
     fn push(&mut self, head: usize, k: &[f32], v: &[f32]) {
         if self.k.len() <= head { self.k.resize(head + 1, vec![]); self.v.resize(head + 1, vec![]) }
-        // Lớn thêm từng phần tư, không gấp đôi, cho đỡ tốn RAM.
         for (o, x) in [(&mut self.k[head], k), (&mut self.v[head], v)] { if o.capacity() - o.len() < x.len() { o.reserve_exact(x.len().max(o.len() / 4)) } o.extend_from_slice(x) }
     }
-    /// Bỏ bớt bước cũ; dồn một lần nhiều cho đỡ chép.
     fn trim(&mut self, d: usize, keep: usize) { for x in self.k.iter_mut().chain(&mut self.v) { let n = x.len() / d; if n > keep * 5 / 4 { x.drain(..(n - keep) * d); } } }
 }
-/// Chú ý nhân quả. `q` là T hàng, mỗi hàng `heads` đầu rộng `d`; khoá mới đã nằm trong `past`. Mỗi bước chỉ nhìn `window` bước gần nhất.
 fn attend(q: &[f32], heads: usize, d: usize, past: &Past, window: usize) -> Vec<f32> {
     let (w, share) = (heads * d, heads / past.k.len());
     let t = q.len() / w;
@@ -208,7 +189,6 @@ fn attend(q: &[f32], heads: usize, d: usize, past: &Past, window: usize) -> Vec<
     }));
     y
 }
-/// Xoay vị trí. `pairs`: cặp số nằm liền nhau, nếu không thì nửa đầu đi với nửa sau.
 fn turn(x: &mut [f32], d: usize, heads: usize, at: usize, pairs: bool) {
     let f: Vec<f32> = (0..d / 2).map(|i| 10000f32.powf(-2.0 * i as f32 / d as f32)).collect();
     for (t, row) in x.chunks_exact_mut(d * heads).enumerate() {
@@ -220,18 +200,15 @@ fn turn(x: &mut [f32], d: usize, heads: usize, at: usize, pairs: bool) {
     }
 }
 
-// ---- Thân mạng ----
 struct Gate { gate: Q8, up: Q8, down: Q8 }
 impl Gate { fn run(&self, x: &[f32]) -> Vec<f32> { let (mut a, b) = (self.gate.mul(x), self.up.mul(x)); super::voice::silu(&mut a); for (a, b) in a.iter_mut().zip(b) { *a *= b } self.down.mul(&a) } }
 struct Layer { n1: Vec<f32>, n2: Vec<f32>, q: Q8, k: Q8, v: Q8, o: Q8, qn: Vec<f32>, kn: Vec<f32>, ff: Gate }
 struct Small { n1: Vec<f32>, n2: Vec<f32>, qkv: Q8, o: Q8, qn: Vec<f32>, kn: Vec<f32>, ff: Gate }
 pub struct Voice { anchor: Vec<f32>, codes: Vec<u16> }
 pub struct Tts { layers: Vec<Layer>, norm: Vec<f32>, small: Small, slot: Vec<f32>, small_norm: Vec<f32>, text: Vec<f32>, audio: Vec<Half>, xw: Vec<f32>, xb: Vec<f32>, xg: Vec<f32>, xo: Vec<f32>, codec: Codec }
-/// Cách chọn mã; `heat` bằng 0 thì luôn lấy mã chắc nhất.
 #[derive(Clone, Copy)] pub struct Pick { pub heat: f32, pub seed: u64 }
 impl Default for Pick { fn default() -> Pick { Pick { heat: 0.8, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) } } }
 
-/// Tệp tokenizer.json nằm trong mô hình.
 pub fn tokenizer(p: &Path) -> Res<String> { Gguf::open(p)?.files.into_iter().filter_map(|f| String::from_utf8(f).ok()).find(|f| f.contains("\"merges\"")).ok_or("tệp giọng đọc bị hỏng".into()) }
 
 impl Tts {
@@ -265,7 +242,6 @@ impl Tts {
             codec: Codec::load(&g)?,
         })
     }
-    /// Giọng mẫu: 192 số tả chất giọng và các khung mã của một câu mẫu.
     pub fn voice(&self, who: &[f32], codes: &[u16]) -> Voice {
         let mut a: Vec<f32> = self.xw.chunks_exact(192).zip(&self.xb).map(|(w, b)| dot(w, who) + b).collect();
         level(&mut a, &self.xg, &self.xo);
@@ -277,7 +253,6 @@ impl Tts {
         add(&mut x, anchor);
         x
     }
-    /// Chạy thân mạng cho các hàng mới, trả về hàng cuối.
     fn step(&self, mut x: Vec<f32>, past: &mut [Past], at: usize) -> Vec<f32> {
         for (l, p) in self.layers.iter().zip(past) {
             let mut a = x.clone();
@@ -297,7 +272,6 @@ impl Tts {
         rms(&mut h, &self.norm);
         h
     }
-    /// Lớp nhỏ: thêm các hàng ở vị trí `at` của khung.
     fn inner(&self, mut x: Vec<f32>, p: &mut Past, at: usize) -> Vec<f32> {
         let l = &self.small;
         add(&mut x, &self.slot[at * H..]);
@@ -319,7 +293,6 @@ impl Tts {
         rms(&mut x, &self.small_norm);
         x
     }
-    /// Đọc một câu. `ids` là phiên âm đã đổi ra số; `cap` là số khung nhiều nhất; `play` nhận từng đoạn sóng và trả về false để dừng.
     pub fn speak(&self, ids: &[u16], voice: &Voice, cap: usize, pick: Pick, mut play: impl FnMut(&[f32]) -> bool) -> Vec<[u16; Q]> {
         let mut x = vec![];
         for id in [16, 3].iter().chain(ids).chain(&[4]) { x.extend(self.row(*id as usize, &[], &voice.anchor)) }
@@ -344,7 +317,6 @@ impl Tts {
             }
             out.push(f);
             let end = end || out.len() >= cap;
-            // Đoạn đầu ngắn để có tiếng sớm, sau đó dài hơn cho nhẹ máy.
             if end || out.len() - sent >= if sent < 12 { 4 } else { 8 } {
                 if !play(&self.codec.wave(&out[sent..], &mut wave)) || end { return out }
                 sent = out.len();
@@ -354,9 +326,7 @@ impl Tts {
         }
     }
 }
-/// Điểm của từng mã: tích của `v` với từng hàng.
 fn heads(w: &[f32], v: &[f32]) -> Vec<f32> { fast(|| w.chunks_exact(H).map(|r| dot(r, v)).collect()) }
-/// Chọn một mã: phạt mã vừa dùng, giữ 25 mã cao nhất và 95% xác suất, rồi rút thăm.
 fn choose(mut y: Vec<f32>, old: &VecDeque<u16>, heat: f32, dice: &mut u64) -> u16 {
     let mut seen: Vec<u16> = old.iter().copied().collect();
     seen.sort_unstable();
@@ -378,14 +348,11 @@ fn choose(mut y: Vec<f32>, old: &VecDeque<u16>, heat: f32, dice: &mut u64) -> u1
     i[0]
 }
 
-// ---- Dựng âm ----
 const D: usize = 256;
 struct Block { g1: Vec<f32>, b1: Vec<f32>, g2: Vec<f32>, b2: Vec<f32>, s1: Vec<f32>, s2: Vec<f32>, qkv: Mat, o: Mat, up: Mat, down: Mat }
-/// Một chặng: chẻ mỗi bước thành `patch` bước ngắn hơn rồi qua vài lớp chú ý nhìn lại `window` bước.
 struct Stage { patch: usize, window: usize, input: Mat, output: Mat, blocks: Vec<Block> }
 struct Codec { books: Vec<(Vec<f32>, Mat)>, bias: Vec<f32>, out: Mat, stages: Vec<Stage> }
 struct Wave { past: Vec<Vec<Past>>, at: usize }
-/// Trọng số dạng hướng nhân độ dài: mỗi hàng đầu ra có một độ dài riêng.
 fn aimed(g: &Gguf, k: &str, n: usize, w: usize) -> Res<Mat> {
     let (len, v, b) = (g.vec(&format!("{k}.parametrizations.weight.original0"), n)?, g.vec(&format!("{k}.parametrizations.weight.original1"), n * w)?, g.vec(&format!("{k}.bias"), n)?);
     let s: Vec<f32> = v.chunks_exact(w).zip(len).map(|(r, l)| l / dot(r, r).sqrt()).collect();
@@ -420,7 +387,6 @@ impl Codec {
         Ok(Codec { books, bias, out: aimed(g, &format!("{m}quantizer.output_proj"), H, 512)?, stages })
     }
     fn start(&self) -> Wave { Wave { past: self.stages.iter().map(|s| s.blocks.iter().map(|_| Past::default()).collect()).collect(), at: 0 } }
-    /// Đổi vài khung mã thành sóng một kênh, nối liền với phần đã dựng.
     fn wave(&self, codes: &[[u16; Q]], s: &mut Wave) -> Vec<f32> {
         let mut z = self.bias.repeat(codes.len());
         for (i, (book, up)) in self.books.iter().enumerate() {
@@ -431,7 +397,6 @@ impl Codec {
         let (mut wide, mut at) = (H, s.at);
         s.at += codes.len();
         for (st, past) in self.stages.iter().zip(&mut s.past) {
-            // Kênh thứ d*patch + h của một bước thành kênh d của bước ngắn thứ h.
             let d = wide / st.patch;
             let y: Vec<f32> = x.chunks_exact(wide).flat_map(|r| (0..st.patch).flat_map(move |h| (0..d).map(move |c| r[c * st.patch + h]))).collect();
             let t = y.len() / d;
@@ -459,9 +424,7 @@ impl Codec {
             x = st.output.mul(&y, t);
             wide = st.output.n;
         }
-        // Hai kênh nằm xen kẽ; loa chỉ cần một.
         x.chunks_exact(2).map(|c| (c[0] + c[1]) / 2.0).collect()
     }
 }
-/// Làm êm đoạn cuối để không có tiếng "bụp".
 pub fn fade(x: &mut [f32]) { let n = x.len().min(RATE / 100); let from = x.len() - n; for (i, v) in x[from..].iter_mut().enumerate() { *v *= 0.5 + 0.5 * (PI * i as f32 / n as f32).cos() } }

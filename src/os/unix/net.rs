@@ -1,18 +1,14 @@
-//! HTTP(S) qua chương trình `curl` của máy: TLS, chứng chỉ và proxy đều của hệ điều hành. Mọi thứ, kể cả khoá, đi qua ống vào nên không lộ trong danh sách tiến trình.
 use crate::engine::net::{loopback, Url};
 use std::{io::{BufRead, BufReader, Read, Write}, process::{Child, ChildStdout, Command, Stdio}};
 
-/// Một lượt hỏi đáp đang mở.
 pub struct Http { pub status: u32, heads: Vec<(String, String)>, out: BufReader<ChildStdout>, curl: Child }
 impl Drop for Http { fn drop(&mut self) { let _ = self.curl.kill(); let _ = self.curl.wait(); } }
-/// Một dòng cấu hình của curl; giá trị trong ngoặc kép.
 fn set(o: &mut Vec<u8>, k: &str, v: &[u8]) {
     o.extend(format!("{k} = \"").bytes());
     for c in v { match c { b'"' | b'\\' => o.extend([b'\\', *c]), b'\n' => o.extend(b"\\n"), b'\r' => o.extend(b"\\r"), b'\t' => o.extend(b"\\t"), 11 => o.extend(b"\\v"), c => o.push(*c) } }
     o.extend(b"\"\n");
 }
 impl Http {
-    /// Gửi và chờ phần đầu của câu trả lời. Không tự chuyển hướng: khoá không được theo sang máy chủ khác.
     pub fn open(method: &str, p: &Url, headers: &[(&str, String)], body: &[u8], timeout_ms: i32) -> Result<Http, String> {
         let mut o = b"silent\ninclude\nno-buffer\ngloboff\ncompressed\ntlsv1.2\nsuppress-connect-headers\n".to_vec();
         set(&mut o, "url", format!("{}://{}:{}{}", if p.https { "https" } else { "http" }, p.host, p.port, p.path).as_bytes());
@@ -29,9 +25,8 @@ impl Http {
         let (mut give, out) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
         let mut r = Http { status: 0, heads: vec![], out: BufReader::new(out), curl: c };
         let sent = give.write_all(&o);
-        o.fill(0); // có thể chứa khoá
+        o.fill(0);
         drop(give);
-        // Phần đầu; bỏ qua các câu trả lời tạm 1xx.
         while sent.is_ok() {
             let mut l = vec![];
             if r.out.read_until(b'\n', &mut l).unwrap_or(0) == 0 { break }
@@ -43,17 +38,14 @@ impl Http {
         let code = r.end();
         Err(match code { 6 => format!("Không tìm thấy máy chủ {}", p.host), 7 => format!("Không kết nối được tới {}", p.host), 28 => "Máy chủ không trả lời kịp".into(), 35 | 51 | 58 | 60 | 77 => "Chứng chỉ TLS không hợp lệ".into(), e => format!("NET|{e}") })
     }
-    /// Chờ curl tự xong để biết mã lỗi.
     fn end(&mut self) -> i32 { self.curl.wait().ok().and_then(|s| s.code()).unwrap_or(-1) }
     pub fn header(&self, k: &str) -> String { self.heads.iter().find(|h| h.0.eq_ignore_ascii_case(k)).map(|h| h.1.clone()).unwrap_or_default() }
-    /// Đọc tiếp phần thân; 0 là hết.
     pub fn read(&mut self, b: &mut [u8]) -> Result<usize, String> {
         match self.out.read(b) { Ok(0) if self.end() == 0 => Ok(0), Ok(n) if n > 0 => Ok(n), _ => Err("NET".into()) }
     }
 }
 #[cfg(test)]
 mod tests { use super::*;
-    /// Máy chủ thử ngay trong bài: xem curl gửi đúng những gì được giao và đọc đúng câu trả lời.
     #[test] fn talks_to_a_server() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();

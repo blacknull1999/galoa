@@ -1,14 +1,9 @@
-//! Đổi câu chữ thành phiên âm cho giọng đọc: đọc số, ngày giờ, đơn vị, viết tắt ra lời, rồi tra phiên âm từng từ.
-//! Bảng phiên âm `assets/phien-am.gz` có mọi tiếng Việt và các từ tiếng Anh hay gặp; cách đọc viết tắt nằm ở `assets/doc-chu.txt`.
 use super::{ear::gunzip, json::parse};
 use std::collections::{HashMap, HashSet};
 
-// ---- Số ra lời ----
 const DIGIT: [&str; 10] = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
 fn dig(c: u8) -> &'static str { DIGIT[(c - b'0') as usize % 10] }
-/// Đọc rời từng chữ số.
 fn singly(n: &str) -> String { n.bytes().filter(u8::is_ascii_digit).map(dig).collect::<Vec<_>>().join(" ") }
-/// Phần sau dấu phẩy: đọc rời, số 5 cuối thành "lăm".
 fn after(n: &str) -> String {
     let b = n.as_bytes();
     b.iter().enumerate().map(|(i, c)| if *c == b'5' && i > 0 && i == b.len() - 1 && b[i - 1] != b'0' { "lăm" } else { dig(*c) }).collect::<Vec<_>>().join(" ")
@@ -23,7 +18,6 @@ fn three(g: &str) -> String {
     match (t, u) { (_, b'0') => {} (b'2'.., b'1') => o.push("mốt"), (b'1'.., b'5') => o.push("lăm"), _ => o.push(dig(u)) }
     o.join(" ")
 }
-/// Số nguyên thành lời.
 fn count(n: &str) -> String {
     let n: String = n.chars().filter(char::is_ascii_digit).collect();
     if n.len() == 2 && n.starts_with('0') { return format!("không {}", dig(n.as_bytes()[1])) }
@@ -39,7 +33,6 @@ fn count(n: &str) -> String {
     o.reverse();
     o.join(" ")
 }
-/// Số có thể kèm dấu chấm, dấu phẩy. `unit`: có đơn vị hay tiền theo sau, nên "1,299" là một nghìn hai trăm chín mươi chín.
 fn number(s: &str, unit: bool) -> String {
     let (dots, commas) = (s.matches('.').count(), s.matches(',').count());
     let groups = |c: char| s.split(c).skip(1).all(|g| g.len() == 3) && s.split(c).next().is_some_and(|g| (1..=3).contains(&g.len()));
@@ -62,9 +55,7 @@ fn number(s: &str, unit: bool) -> String {
     }
 }
 
-// ---- Cắt câu thành mẩu ----
 #[derive(Clone, Copy, PartialEq, Debug)] enum K { Num, Word, Sym }
-/// Một mẩu: số, chữ hoặc dấu; `gap` là có khoảng trắng ngay trước.
 #[derive(Clone, Copy)] struct Tok<'a> { k: K, s: &'a str, gap: bool, at: usize }
 
 const EXCLUDE: &str = " điều khoản chương mục phần điểm tiết tập quyển hồi kỳ kì quý tháng ngày năm tuần từ khoảng trong bài câu trang dòng khóa khoá ";
@@ -84,16 +75,13 @@ fn caps(s: &str) -> bool { s.chars().any(char::is_uppercase) && !s.chars().any(c
 fn is_mark(w: &str) -> bool { matches!(w, "," | "." | "!" | "?") }
 
 pub struct Phones {
-    /// Mỗi dòng: từ, phiên âm tiếng Việt, phiên âm tiếng Anh; xếp theo thứ tự byte. Dấu * là từ tiếng Anh thông dụng.
     dict: String,
-    /// Viết tắt theo chữ đầu, dài trước; tên hãng; đơn vị; ký hiệu; tên chữ cái; tiền.
     abbr: HashMap<char, Vec<(&'static str, &'static str)>>, brand: Vec<(&'static str, &'static str)>, unit: HashMap<&'static str, &'static str>, sign: HashMap<char, &'static str>, letter: HashMap<char, &'static str>, coin: HashMap<char, &'static str>,
     lead: HashSet<&'static str>, kings: HashSet<&'static str>, atoms: HashSet<&'static str>,
     ids: HashMap<String, u16>, merges: HashMap<(String, String), usize>,
 }
 
 impl Phones {
-    /// `tokenizer` là tệp tokenizer.json nằm trong mô hình.
     pub fn load(tokenizer: &str) -> Result<Phones, String> {
         let bad = || "Bảng phiên âm bị hỏng".to_string();
         let dict = gunzip(include_bytes!("../../assets/phien-am.gz")).and_then(|b| String::from_utf8(b).ok()).ok_or_else(bad)?;
@@ -116,7 +104,6 @@ impl Phones {
         Ok(p)
     }
 
-    // ---- Chữ viết ra lời nói ----
     fn cut<'a>(&self, s: &'a str) -> Vec<Tok<'a>> {
         let c: Vec<(usize, char)> = s.char_indices().collect();
         let end = |i: usize| c.get(i).map_or(s.len(), |x| x.0);
@@ -139,7 +126,6 @@ impl Phones {
         o
     }
     fn spell(&self, w: &str) -> String { w.chars().filter_map(|c| if c.is_ascii_digit() { Some(dig(c as u8).to_string()) } else { let l = c.to_lowercase().next()?; Some(self.letter.get(&l).map_or(l.to_string(), |s| s.to_string())) }).collect::<Vec<_>>().join(" ") }
-    /// Công thức hoá học: từ hai ký hiệu nguyên tố trở lên.
     fn formula(&self, w: &str) -> bool {
         let c: Vec<char> = w.chars().collect();
         let (mut i, mut n) = (0, 0);
@@ -152,7 +138,6 @@ impl Phones {
         }
         n > 1
     }
-    /// Một cụm chữ liền, không số.
     fn word(&self, w: &str, english: bool, o: &mut Vec<String>) {
         let low = w.to_lowercase().replace('’', "'");
         let n = w.chars().count();
@@ -164,7 +149,6 @@ impl Phones {
             return;
         }
         if self.formula(w) { o.extend(self.spell(w).split(' ').map(String::from)); return }
-        // Chữ hoa giữa từ: tách ra rồi đọc từng phần.
         let c: Vec<char> = w.chars().collect();
         let mut from = 0;
         for i in 1..=c.len() {
@@ -177,7 +161,6 @@ impl Phones {
     fn part(&self, p: &str, english: bool, o: &mut Vec<String>) {
         if let Some(v) = self.brand.iter().find(|x| x.0.eq_ignore_ascii_case(p)).or_else(|| p.chars().next().and_then(|c| self.abbr.get(&c)).and_then(|l| l.iter().find(|x| x.0 == p))) { o.extend(v.1.split(' ').map(String::from)) } else { self.word(p, english, o) }
     }
-    /// Câu viết thành các từ đọc được; `^` đứng trước từ phải đọc kiểu Anh, dấu câu là từ riêng.
     pub fn words(&self, text: &str) -> Vec<String> {
         let text = &plain(text).replace('℃', "°C").replace('℉', "°F").replace(['‐', '‑', '−'], "-").replace("...", ".").replace(['…', '‥'], ".").replace("->", "→").replace("=>", "→").replace("<>", "≠").replace(['‘', '’'], "'");
         let text = &fold(text);
@@ -196,13 +179,11 @@ impl Phones {
         let dash = |i: usize| sym(i, "-") || sym(i, "–") || sym(i, "—");
         let mut i = 0;
         macro_rules! say { ($s:expr) => { o.extend($s.split(' ').filter(|x| !x.is_empty()).map(String::from)) } }
-        // Đề mục La Mã đầu dòng: "II. Cơ cấu".
         if t.len() > 2 && caps(t[0].s) && sym(1, ".") && at(2).k == K::Word && (1..=30).contains(&roman(t[0].s)) && (t[0].s.len() > 1 || at(2).s.chars().take(2).filter(|c| c.is_uppercase()).count() == 2) { say!(count(&roman(t[0].s).to_string())); i = 1 }
         'next: while i < t.len() {
             let (c, prev) = (t[i], if i > 0 { at(i - 1) } else { none });
             let before = if i > 0 { low(i - 1) } else { String::new() };
             let free = i == 0 || c.gap || prev.k == K::Sym;
-            // Địa chỉ mạng: chỉ đọc tên miền.
             let chunk = text[c.at..].split_whitespace().next().unwrap_or("");
             if c.gap && c.k == K::Word && (chunk.contains("://") || chunk.starts_with("www.") || chunk.contains('@') && chunk.contains('.')) {
                 let host = chunk.split_once("://").map_or(chunk, |x| x.1).trim_start_matches("www.");
@@ -213,7 +194,6 @@ impl Phones {
                 while i < t.len() && t[i].at < end { i += 1 }
                 continue;
             }
-            // Bảng viết tắt và tên hãng, khớp trọn từ.
             if c.k != K::Sym && free {
                 let rest = &text[c.at..];
                 let ends = |n: usize| !rest[n..].chars().next().is_some_and(char::is_alphanumeric);
@@ -221,7 +201,6 @@ impl Phones {
                     .or_else(|| c.s.chars().next().and_then(|f| self.abbr.get(&f)).and_then(|l| l.iter().find(|x| rest.starts_with(x.0) && ends(x.0.len()))).filter(|_| !shout || !self.find(&low(i)).is_some()));
                 if let Some((k, v)) = hit.filter(|x| x.0 != "CN" && !(english && x.1.contains(' ') && !x.1.contains('^'))) {
                     say!(v);
-                    // Dấu chấm của "v.v." khi còn chữ sau thì không phải hết câu.
                     let end = c.at + k.len();
                     while i < t.len() && t[i].at < end { i += 1 }
                     if matches!(*k, "TS" | "GS" | "BS" | "ThS" | "PGS" | "KS") && sym(i, ".") && at(i + 1).k == K::Word { i += 1 }
@@ -242,7 +221,6 @@ impl Phones {
                     else { say!(english_number(c.s)); i += 1; if sym(i, "%") { o.push("percent".into()); i += 1 } }
                 }
                 K::Num => {
-                    // Biển số xe.
                     if whole(i, 2) && c.s.len() == 2 && glued(i + 1) && at(i + 1).k == K::Word && caps(at(i + 1).s) && at(i + 1).s.len() <= 2 {
                         let d = i + 2 + (glued(i + 2) && whole(i + 2, 1)) as usize;
                         let tail = at(d + 1).s;
@@ -254,7 +232,6 @@ impl Phones {
                             continue;
                         }
                     }
-                    // 1.5e-3.
                     if low(i + 1) == "e" && glued(i + 1) && glued(i + 2) && (whole(i + 2, 3) || dash(i + 2) && glued(i + 3) && whole(i + 3, 3)) {
                         let (a, b) = c.s.split_once(['.', ',']).unwrap_or((c.s, ""));
                         say!(count(a));
@@ -266,7 +243,6 @@ impl Phones {
                         i += 1;
                         continue;
                     }
-                    // Số điện thoại, số thẻ: các nhóm cách nhau bằng cùng một dấu.
                     let sep = if at(i + 1).k == K::Num { "" } else if dash(i + 1) && glued(i + 1) { "-" } else { "." };
                     let mut g: Vec<&str> = c.s.split('.').collect();
                     let mut j = i + 1;
@@ -284,7 +260,6 @@ impl Phones {
                         }
                     }
                     if matches!(c.s, "1800" | "1900") && (whole(i + 1, 6) || dash(i + 1) && glued(i + 1) && whole(i + 2, 6)) && at(i + 1 + dash(i + 1) as usize).s.len() >= 3 { let k = i + 1 + dash(i + 1) as usize; say!(singly(c.s)); say!(singly(at(k).s)); i = k + 1; continue }
-                    // Ngày tháng.
                     let split: Vec<&str> = c.s.split('.').collect();
                     let two = |k: usize| glued(i + k) && glued(i + k + 1) && whole(i + k + 1, 4) && (sym(i + k, "/") || dash(i + k));
                     let mut full = None;
@@ -323,7 +298,6 @@ impl Phones {
                             continue;
                         }
                     }
-                    // Giờ.
                     let hour = whole(i, 2) && glued(i + 1) && matches!(&*low(i + 1), "h" | "g");
                     let clock = sym(i + 1, ":") && glued(i + 1) && glued(i + 2) && whole(i + 2, 2) && at(i + 2).s.len() == 2 && whole(i, 2);
                     if (hour && glued(i + 2) && whole(i + 2, 2) && at(i + 2).s.len() == 2 || clock) && at(i + 2).s < "60" {
@@ -339,24 +313,19 @@ impl Phones {
                         continue;
                     }
                     if hour && low(i + 1) == "g" && (within(" sáng trưa chiều tối khuya ", &low(i + 2)) || before == "lúc") { say!(format!("{} giờ", count(c.s))); i += 2; continue }
-                    // Tỉ lệ a:b.
                     if sym(i + 1, ":") && glued(i + 1) && glued(i + 2) && at(i + 2).k == K::Num { say!(number(c.s, false)); o.push(if c.s.len() > 3 || c.s.contains('.') || at(i + 2).s.contains('.') { "," } else { "trên" }.into()); i += 2; continue }
-                    // Tiền nói tắt: 1tr5, 15tr.
                     if glued(i + 1) && at(i + 1).s == "tr" && whole(i, 4) {
                         say!(format!("{} triệu", count(c.s)));
                         i += 2;
                         if glued(i) && whole(i, 1) { say!(format!("{} trăm nghìn", count(at(i).s))); i += 1 }
                         continue;
                     }
-                    // 1m75, 1kg2.
                     if whole(i, 2) && glued(i + 1) && glued(i + 2) && whole(i + 2, 2) && !glued(i + 3) | (at(i + 3).k == K::Sym) && (at(i + 1).s == "kg" || at(i + 1).s == "m" && !matches!(at(i + 2).s, "2" | "3")) { say!(format!("{} {} {}", count(c.s), self.unit[at(i + 1).s], count(at(i + 2).s))); i += 3; continue }
-                    // Lũy thừa: 10^3, 1.5e-3.
                     let mag = within(" tỷ tỉ triệu nghìn ngàn ", &low(i + 1)) as usize;
                     let u = i + 1 + mag;
                     let coin = at(u).s.chars().next().and_then(|c| self.coin.get(&c));
                     let deg = sym(u, "°");
                     let unit = if at(u).k == K::Word { self.measure(&t, u, c.s, &before) } else { None };
-                    // Mã số: đọc rời.
                     let code = within(" đài hotline ", &before) || whole(i, 20) && c.s.len() >= 3 && (within(BY_DIGIT, &before) && before != "số" && before != "mã" || prev.s == "#" || dash(i.wrapping_sub(1)) && glued(i) && i > 1 && caps(at(i - 2).s) && at(i - 2).k == K::Word);
                     if code { say!(singly(c.s)) } else if before == "thứ" || before == "hạng" { say!(match c.s { "1" => "nhất".into(), "4" => "tư".into(), s => count(s) }) }
                     else { say!(number(c.s, unit.is_some() || coin.is_some() || deg || sym(i + 1, "%") || mag > 0)) }
@@ -370,7 +339,6 @@ impl Phones {
                         i += n;
                         if sym(i, "/") && glued(i) && glued(i + 1) && at(i + 1).k == K::Word { o.push("trên".into()); i += 1; if let Some((v, n)) = self.measure(&t, i, "1.0", "") { say!(v); i += n } }
                     } else if glued(i) && at(i).k == K::Word && at(i).s.chars().count() == 1 && !(low(i) == "x" && at(i + 1).k == K::Num) { say!(self.spell(at(i).s)); i += 1; root = true }
-                    // Khoảng, tỉ số, phép trừ.
                     if dash(i) && at(i + 1).k == K::Num && at(i).gap == at(i + 1).gap {
                         let (a, b) = (digits(c.s), digits(at(i + 1).s));
                         let name = |k: usize| at(k).k == K::Word && at(k).s.chars().next().is_some_and(char::is_uppercase) && at(k).s.chars().count() > 1;
@@ -381,8 +349,6 @@ impl Phones {
                     }
                 }
                 K::Word => {
-                    // Chữ và số dính nhau.
-                    // Phép nhân.
                     if matches!(c.s, "x" | "X") && at(i + 1).k == K::Num && i > 0 && (prev.k == K::Num || prev.k == K::Word && !prev.gap && i > 1 && at(i - 2).k == K::Num) { o.push("nhân".into()); i += 1; continue }
                     let mut j = i + 1;
                     while glued(j) && at(j).k != K::Sym && whole(j, 20) | (at(j).k == K::Word) { j += 1 }
@@ -400,7 +366,6 @@ impl Phones {
                         if units >= 2 && (caps(run) || self.formula(run) || run.ends_with(char::is_lowercase) && caps(c.s) | self.formula(c.s) | (c.s == "HbA")) && at(i + 1).s.len() < 3 { say!(self.spell(run)); i = j; continue }
                     }
                     let one = c.s.chars().count() == 1;
-                    // Q.1, P.5, Đ.3.
                     if one && sym(i + 1, ".") && at(i + 2).k == K::Num { if let Some(v) = match c.s { "Q" => Some("quận"), "P" => Some("phường"), "Đ" => Some("đường"), _ => None } { o.push(v.into()); i += 2; continue } }
                     if matches!(c.s, "P" | "Q") && sym(i + 1, ".") && glued(i + 2) && at(i + 2).s.chars().nth(1).is_some_and(char::is_lowercase) { o.push(if c.s == "P" { "phường" } else { "quận" }.into()); i += 2; continue }
                     if c.s == "CN" { say!(if within(WEEK, &before) || within(" và ", &before) && o.iter().any(|w| w == "thứ") { "chủ nhật".into() } else { self.spell("CN") }); i += 1; continue }
@@ -408,13 +373,10 @@ impl Phones {
                     if one && !english && within(" size cỡ ", &before) { o.push(self.spell(c.s)); i += 1; continue }
                     if shout { o.push(low(i)); i += 1; continue }
                     if within(" km cm mm kg mg usd vnd ph mmhg ", &low(i)) { say!(self.unit[&*low(i)]); i += 1; continue }
-                    // Hệ số trong công thức: 4ac, bx.
                     if sums && (2..=3).contains(&c.s.len()) && c.s.bytes().all(|b| b.is_ascii_lowercase()) && (prev.k == K::Num && !c.gap || matches!(at(i + 1).s, "²" | "³") || c.s.bytes().all(|b| !b"aeiouy".contains(&b))) && !within(" sin cos tan log lim ", c.s) { say!(self.spell(c.s)); i += 1; continue }
                     self.word(c.s, english, &mut o);
                     i += 1;
-                    // Chữ cái viết tắt tên người: dấu chấm không hết câu.
                     if one && caps(c.s) && sym(i, ".") && glued(i) && i + 1 < t.len() { i += 1; continue }
-                    // main.rs, node.js, galoa.vn.
                     if sym(i, ".") && glued(i) && glued(i + 1) && at(i + 1).k == K::Word { o.push(if english { "dot" } else { "chấm" }.into()); i += 1; if !english { if let Some(v) = suffix(&low(i)) { say!(v); i += 1 } } }
                 }
                 K::Sym => {
@@ -454,7 +416,6 @@ impl Phones {
                         '#' if at(i).k == K::Num && at(i).s.len() >= 3 => {}
                         '|' | '_' | '\\' | '\'' | '"' | '`' => {}
                         _ => if let (Some(v), K::Num) = (self.coin.get(&s), at(i).k) {
-                            // Tiền viết trước số.
                             say!(number(at(i).s, true));
                             i += 1;
                             if within(" tỷ tỉ triệu nghìn ngàn ", &low(i)) { o.push(low(i)); i += 1 } else if glued(i) { if let Some(m) = match at(i).s { "M" => Some("triệu"), "B" => Some("tỷ"), "K" | "k" => Some("nghìn"), _ => None } { o.push(m.into()); i += 1 } }
@@ -464,7 +425,6 @@ impl Phones {
                 }
             }
         }
-        // Nhiều dấu câu liền nhau thì giữ dấu mạnh nhất; bỏ dấu ở đầu.
         let mut r: Vec<String> = vec![];
         for w in o {
             if is_mark(&w) {
@@ -477,12 +437,10 @@ impl Phones {
         if r.last().is_some_and(|w| w == ",") { r.pop(); }
         r
     }
-    /// Đơn vị ở mẩu `i` sau số `n`: cách đọc và số mẩu đã dùng.
     fn measure(&self, t: &[Tok], i: usize, n: &str, lead: &str) -> Option<(&'static str, usize)> {
         let w = t.get(i).filter(|x| x.k == K::Word)?;
         let l = w.s.to_lowercase();
         let next = t.get(i + 1).filter(|x| !x.gap);
-        // m2, km², m³.
         if let Some(p) = next.and_then(|x| match x.s { "2" | "²" => Some("2"), "3" | "³" => Some("3"), _ => None }) { if let Some(v) = self.unit.get(&*format!("{l}{p}")) { return Some((v, 2)) } }
         if next.is_some_and(|x| x.k != K::Sym) { return None }
         if w.s.len() == 1 && w.s.as_bytes()[0].is_ascii_uppercase() && w.s != "W" && (matches!(w.s, "G" | "M" | "B" | "K") || !(n.contains(['.', ',']) || w.s == "L" && within(VESSEL, lead))) { return None }
@@ -499,8 +457,6 @@ impl Phones {
         }
     }
 
-    // ---- Lời ra phiên âm ----
-    /// Phiên âm Việt và Anh của một từ viết thường.
     fn find(&self, w: &str) -> Option<(&str, &str)> { self.line(w).map(|(a, b)| (a, b.trim_end_matches('*'))) }
     fn line(&self, w: &str) -> Option<(&str, &str)> {
         let b = self.dict.as_bytes();
@@ -521,7 +477,6 @@ impl Phones {
         Some(if english && !e.is_empty() || v.is_empty() { e } else { v }.into())
     }
     fn letters(&self, w: &str, english: bool) -> String { w.chars().map(|c| { let c = c.to_string(); self.pick(&c, english).unwrap_or(c) }).collect() }
-    /// Từ lạ: chẻ thành ít mẩu có trong bảng nhất.
     fn split(&self, w: &str, english: bool) -> String {
         let c: Vec<char> = w.chars().collect();
         type Way = (u32, u32, Vec<usize>, Vec<String>);
@@ -550,7 +505,6 @@ impl Phones {
         }
         best[c.len()].take().map_or_else(|| self.letters(w, english), |b| b.3.join(" "))
     }
-    /// Các từ đọc được thành chuỗi phiên âm. Từ vừa Việt vừa Anh thì theo từ gần nó nhất.
     pub fn phones(&self, words: &[String]) -> String {
         #[derive(Clone, Copy, PartialEq)] enum L { Vi, En, Both, Mark }
         let mut lang: Vec<L> = words.iter().map(|w| {
@@ -583,7 +537,6 @@ impl Phones {
         }
         o
     }
-    /// Phiên âm thành số cho mô hình: chẻ theo cụm rồi ghép cặp byte.
     pub fn encode(&self, s: &str) -> Vec<u16> {
         let c: Vec<char> = s.chars().collect();
         let (mut o, mut i) = (vec![], 0);
@@ -601,14 +554,11 @@ impl Phones {
         o
     }
 }
-/// Byte viết thành chữ theo cách của bộ mã GPT-2.
 fn letter(b: u8) -> char {
     if matches!(b, 33..=126 | 161..=172 | 174..) { return b as char }
     char::from_u32(256 + (0..b).filter(|b| !matches!(b, 33..=126 | 161..=172 | 174..)).count() as u32).unwrap()
 }
-/// Chữ có dấu của tiếng khác về chữ gần nhất.
 fn fold(s: &str) -> String { s.chars().map(|c| match c { 'ä' | 'å' => 'a', 'ö' | 'ø' | 'ő' => 'o', 'ü' | 'ű' => 'u', 'ë' => 'e', 'ï' => 'i', 'ç' | 'č' => 'c', 'ñ' => 'n', 'š' => 's', 'ž' => 'z', 'Ä' | 'Å' => 'A', 'Ö' | 'Ø' => 'O', 'Ü' => 'U', 'Š' => 'S', 'Ž' => 'Z', c => c }).collect() }
-/// Số nguyên tiếng Anh.
 fn english_count(n: u64) -> String {
     const S: [&str; 20] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
     const T: [&str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
@@ -628,7 +578,6 @@ fn english_number(s: &str) -> String {
 }
 fn digits(s: &str) -> usize { s.bytes().filter(u8::is_ascii_digit).count() }
 fn suffix(s: &str) -> Option<&'static str> { Some(match s { "com" => "com", "vn" => "vê nờ", "net" => "nét", "org" => "o rờ gờ", "edu" => "ê đu", "gov" => "gờ o vê", "io" => "i ô", _ => return None }) }
-/// Có dạng một tiếng Việt không.
 fn syllable(s: &str) -> bool {
     let vowel = |c: char| "aáàảãạăắằẳẵặâấầẩẫậeéèẻẽẹêếềểễệiíìỉĩịoóòỏõọôốồổỗộơớờởỡợuúùủũụưứừửữựyýỳỷỹỵ".contains(c);
     let on = ["ngh", "ng", "nh", "ch", "gh", "gi", "kh", "ph", "th", "tr", "qu", "b", "c", "d", "đ", "g", "h", "k", "l", "m", "n", "p", "q", "r", "s", "t", "v", "x"];
@@ -636,7 +585,6 @@ fn syllable(s: &str) -> bool {
     let coda = r.trim_start_matches(vowel);
     coda.len() < r.len() && matches!(coda, "" | "c" | "ch" | "m" | "n" | "ng" | "nh" | "p" | "t")
 }
-/// Bỏ dấu Markdown: tiêu đề, gạch đầu dòng, đậm nghiêng, mã, liên kết.
 fn plain(t: &str) -> String {
     let l = t.trim_start();
     let l = Some(l.trim_start_matches(['#', '>'])).filter(|r| r.starts_with(' ')).map_or(l, str::trim_start);
@@ -646,7 +594,6 @@ fn plain(t: &str) -> String {
         let (Some(a), Some(b)) = (s[..m].rfind('['), s[m..].find(')')) else { break };
         s = format!("{}{}{}", &s[..a], &s[a + 1..m], &s[m + b + 1..]);
     }
-    // *nghiêng*
     let mut o = String::new();
     let c: Vec<char> = s.chars().collect();
     for (i, x) in c.iter().enumerate() {
@@ -656,15 +603,12 @@ fn plain(t: &str) -> String {
     }
     o
 }
-/// Chốt dấu cuối: câu ngắn luôn hết bằng dấu chấm, câu dài thì chỉ thêm khi thiếu.
 pub fn finish(w: &mut Vec<String>) {
-    // Mẩu một hai từ ở giữa ("3.") chỉ nghỉ nhẹ.
     let mut n = 0;
     for i in 0..w.len() { if w[i] == "." { if (1..=2).contains(&n) && i + 1 < w.len() { w[i] = ",".into() } n = 0 } else if !is_mark(&w[i]) { n += 1 } }
     if w.iter().filter(|x| !is_mark(x)).count() <= 4 { while w.last().is_some_and(|x| is_mark(x)) { w.pop(); } }
     if w.last().is_some_and(|x| !is_mark(x)) { w.push(".".into()) }
 }
-/// Số khung nhiều nhất hợp lý cho chuỗi phiên âm, để giọng không nói thêm.
 pub fn longest(p: &str) -> usize {
     let n = p.chars().count();
     let cap = 24 + 2 * n;
@@ -684,7 +628,6 @@ pub fn longest(p: &str) -> usize {
 
 #[cfg(test)]
 mod tests { use super::*;
-    /// Đọc từng dòng của `PHONE_IN`, ghi từ, phiên âm, mã và trần khung ra `PHONE_OUT` để so với bản gốc.
     #[test] #[ignore] fn dumps() {
         let p = Phones::load(&std::fs::read_to_string(std::env::var("PHONE_TOK").unwrap()).unwrap()).unwrap();
         let o: Vec<String> = std::fs::read_to_string(std::env::var("PHONE_IN").unwrap()).unwrap().lines().map(|l| {

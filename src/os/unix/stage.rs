@@ -1,31 +1,25 @@
-//! Nối App với cửa sổ: vẽ khi có gì đổi, chuyển chuột và phím vào App hay ô nhập. Cửa sổ thật nằm sau `host`, mỗi hệ tự viết.
 use super::edit::Move;
 use crate::{os::host, ui::{app::{Act, App}, canvas::Canvas, font::Fonts, geom::R}};
 use std::{cell::RefCell, time::{Duration, Instant}};
 
 const BLINK: Duration = Duration::from_millis(530);
-struct Stage { app: App, px: Vec<u32>, fonts: Fonts, next: Option<Instant>, active: bool, beat: Instant, on: bool, picking: bool, /** Đang kéo nội dung bên trong. */ pan: Option<(f32, f32)>, click: (Instant, (f32, f32), u32) }
+struct Stage { app: App, px: Vec<u32>, fonts: Fonts, next: Option<Instant>, active: bool, beat: Instant, on: bool, picking: bool, pan: Option<(f32, f32)>, click: (Instant, (f32, f32), u32) }
 thread_local! { static STAGE: RefCell<Option<Stage>> = const { RefCell::new(None) }; }
-/// None khi App đang bận: hệ điều hành hay gọi lồng vào ngay trong lúc ta gọi nó.
 fn with<T>(f: impl FnOnce(&mut Stage) -> T) -> Option<T> { STAGE.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f)) }
 
 #[derive(Clone, Copy, PartialEq, Debug)] pub enum Key { Enter, Tab, Esc, Space, Back, Delete, Go(Move) }
 
 pub fn start(app: App) { let now = Instant::now(); STAGE.with(|s| *s.borrow_mut() = Some(Stage { app, px: vec![], fonts: Fonts::default(), next: None, active: true, beat: now, on: true, picking: false, pan: None, click: (now, (-9.0, -9.0), 0) })) }
-/// Lấy lại cấu hình khi đóng app. `at` là chỗ cửa sổ đang đứng.
 pub fn finish(at: (i32, i32)) -> Option<crate::engine::json::V> { STAGE.with(|s| s.borrow_mut().take()).map(|mut s| { s.app.stay(at); s.app.config() }) }
 pub fn spot() -> Option<(i32, i32)> { with(|s| s.app.spot()).flatten() }
-/// Cỡ cửa sổ theo điểm ảnh.
 pub fn size() -> (i32, i32) { let (s, room) = (host::scale(), host::room()); with(|x| { let (w, h) = x.app.size(s, (room.0 as f32 / s, room.1 as f32 / s)); ((w * s).round() as i32, (h * s).round() as i32) }).unwrap_or((10, 10)) }
 
-/// Vẽ lại cả cửa sổ. Chỉ gọi khi có gì đổi.
 pub fn frame() {
     let (w, h) = size();
     let Some((px, caret)) = with(|x| {
         x.px.resize((w * h) as usize, 0);
         let mut later = None;
         let mut caret = None;
-        // Lượt hai chỉ khi ô nhập vừa đổi bề rộng, vì chiều cao tính theo bề rộng cũ.
         for _ in 0..2 {
             let before = x.app.edit.height(1, 99);
             later = x.app.paint(&mut x.px, w, h);
@@ -44,20 +38,15 @@ pub fn frame() {
     if let Some((r, s)) = caret { host::caret([r.x * s, r.y * s, r.r * s, r.b * s]) }
     with(|x| x.px = px);
 }
-/// Còn bao lâu nữa thì phải vẽ; None là đứng yên và không tốn CPU.
 pub fn wait() -> Option<Duration> { with(|x| x.next).flatten().map(|t| t.saturating_duration_since(Instant::now())) }
-/// Tới giờ thì vẽ.
 pub fn tick() { if wait() != Some(Duration::ZERO) { return } with(|x| if x.beat.elapsed() >= BLINK { x.on ^= true; x.beat = Instant::now() }); frame() }
-/// Gõ hay dời thì con trỏ hiện ngay.
 fn touched() { with(|x| (x.on, x.beat) = (true, Instant::now())); frame() }
 
-/// Có tin từ phần xử lý. true là phải đóng app.
 pub fn drain() -> bool { let quit = with(|x| { x.app.drain(); x.app.quit }) == Some(true); if !quit { frame() } quit }
 pub fn quitting() -> bool { with(|x| x.app.quit) == Some(true) }
 pub fn active(on: bool) { with(|x| (x.active, x.picking) = (on, false)); frame() }
 
 fn act(a: Act) { match a { Act::Nothing => {} Act::Small => host::small(), Act::Pan => { with(|x| x.pan = Some(x.app.mouse)); } Act::Text => { with(|x| { x.app.act(Act::Text); x.pan = Some(x.app.mouse) }); frame() } Act::Grip => host::drag(), a => { with(|x| x.app.act(a)); if !quitting() { frame() } } } }
-/// Chuột, theo điểm ảnh tính từ góc cửa sổ.
 pub fn moved(x: f32, y: f32) {
     if with(|t| { let Some(d) = t.pan else { return false }; let p = (x / t.app.s, y / t.app.s); t.pan = Some(p); t.app.mouse = p; t.app.pan(p.0 - d.0, p.1 - d.1); true }) == Some(true) { return frame() }
     let Some((was, now, over, pick)) = with(|t| {
@@ -83,13 +72,10 @@ pub fn down(x: f32, y: f32, keep: bool) {
     match a { Some(a) => act(a), None => touched() }
 }
 pub fn up() { with(|t| (t.picking, t.pan) = (false, None)); }
-/// Chép chữ vào bộ nhớ tạm.
 pub fn copy(s: &str) { host::copy(s.into()) }
-/// Lăn chuột, `d` dương là lên, tính theo đơn vị giao diện.
 pub fn wheel(d: f32) { with(|t| { if !(t.app.place.is_some_and(|r| r.has(t.app.mouse)) && t.app.edit.wheel(d)) { t.app.wheel(d) } }); frame() }
 
 fn typing() -> bool { with(|t| t.app.edit.focused() && t.app.place.is_some()) == Some(true) }
-/// Phím điều khiển. `hold` là đang giữ Shift. Trả về false nếu phím này không dùng tới.
 pub fn key(k: Key, hold: bool) -> bool {
     let busy = typing();
     match k {
@@ -104,9 +90,7 @@ pub fn key(k: Key, hold: bool) -> bool {
     true
 }
 pub fn erase(m: Move) { if typing() { with(|t| t.app.edit.erase(m)); touched() } }
-/// Chữ gõ được hoặc dán vào.
 pub fn text(s: &str) { if typing() { with(|t| t.app.edit.insert(s)); touched() } else if s == " " { key(Key::Space, false); } }
-/// Ctrl (hoặc Cmd) cùng một chữ cái. false nếu không phải phím tắt của ô nhập.
 pub fn shortcut(c: char) -> bool {
     if with(|t| t.app.short(c)) == Some(true) { frame(); return true }
     if !typing() { return false }
@@ -120,7 +104,7 @@ pub fn shortcut(c: char) -> bool {
     touched();
     true
 }
-#[allow(dead_code)] // chỉ bộ gõ của macOS dùng
+#[allow(dead_code)]
 pub fn edit<T>(f: impl FnOnce(&super::edit::Edit) -> T) -> Option<T> { with(|t| f(&t.app.edit)) }
-#[allow(dead_code)] // chỉ bộ gõ của macOS dùng
+#[allow(dead_code)]
 pub fn mark(s: &str) { if typing() { with(|t| t.app.edit.mark(s)); touched() } }

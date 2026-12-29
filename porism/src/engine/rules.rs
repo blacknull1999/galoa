@@ -1,6 +1,3 @@
-//! The rules. Each one looks at candidate facts from the diagram, asks the systems which sides of a
-//! theorem already follow, and adds the other side.
-
 use super::field::{self as fp, Fe};
 use super::figure::{Figure, NONE, Rule, Triple, Trips, USE_SINES, USE_SQUARES, rel_equal, rel_ratio, rel_scale, var};
 use super::problem::Fact;
@@ -8,7 +5,6 @@ use super::sketch::remainder;
 use super::system::{DIR, LEN, LOG, NSYS, Rel, SQR};
 use std::mem::take;
 
-/// Goes through a list of candidates; those for which the body returns true are done with.
 macro_rules! sift {
     ($f:ident . $list:ident, |$x:ident| $body:block) => {
         let mut list = take(&mut $f.l.$list);
@@ -36,18 +32,14 @@ fn rel(sys: usize, terms: &[(i16, i32)]) -> Rel {
     r
 }
 
-/// AM + MB = AB
 fn parts(t: Triple) -> Rel {
     rel(LEN, &[(var(t.a, t.m), 1), (var(t.m, t.b), 1), (var(t.a, t.b), -1)])
 }
 
-/// PA^2 - PB^2 = QA^2 - QB^2
 fn squares(p: u8, q: u8, a: u8, b: u8) -> Rel {
     rel(SQR, &[(var(p, a), 1), (var(p, b), -1), (var(q, a), -1), (var(q, b), 1)])
 }
 
-/// M divides AB as p : q. For every point X,
-/// (p + q)^2 XM^2 = q (p + q) XA^2 + p (p + q) XB^2 - p q AB^2.
 fn stewart([a, m, b]: [u8; 3], x: u8, p: i32, q: i32) -> Rel {
     let o = p + q;
     let t = [(var(x, m), o * o), (var(x, a), -q * o), (var(x, b), -p * o), (var(a, b), p * q)];
@@ -80,7 +72,6 @@ impl Figure {
         if i == j { 0 } else { self.x(SQR, i, j) }
     }
 
-    // ---------- lines, circles, isosceles triangles ----------
 
     fn rule_line(&mut self) {
         for i in 0..self.l.triples.len() {
@@ -112,7 +103,6 @@ impl Figure {
         }
     }
 
-    /// angle ACB = angle ADB, hence angle BAC = angle BDC
     fn add_circle(&mut self, a: u8, b: u8, c: u8, d: u8) {
         let r = self.corner([a, b, c], [d, b, c], 1);
         self.derive(&r, Rule::Circle, &[a, b, c, d], |f| vec![f.corner([c, a, b], [d, a, b], 1)]);
@@ -226,7 +216,6 @@ impl Figure {
         });
     }
 
-    // ---------- similar triangles ----------
 
     fn rule_twin(&mut self) {
         sift!(self.twins, |w| {
@@ -236,7 +225,6 @@ impl Figure {
                 fp::sub(self.log(t[g], t[h]), self.log(u[g], u[h]))
             };
             let d = [side(0), side(1), side(2)];
-            // sides that meet at vertex e
             let eq = [d[1] == d[2], d[2] == d[0], d[0] == d[1]];
             let (k0, k1) = (w.k0 as i32, w.k1 as i32);
             let turns = [k0, k1, -k0 - k1];
@@ -304,9 +292,7 @@ impl Figure {
         });
     }
 
-    // ---------- ratios on lines ----------
 
-    /// AB : BC = PQ : QR on two lines gives AB : AC = PQ : PR
     fn add_split(&mut self, [a, b, c]: [u8; 3], [p, q, r]: [u8; 3]) {
         let x = rel_ratio([a, b, a, c, p, q, p, r]);
         self.derive(&x, Rule::Split, &[a, b, c, p, q, r], |f| {
@@ -314,7 +300,6 @@ impl Figure {
         });
     }
 
-    /// Which of AM, MB, AB are in the same ratio on both lines: AM and MB, AM and AB, MB and AB.
     fn ratios(&self, w: &Trips) -> [bool; 3] {
         let (t, u) = (w.t, w.u);
         let r = |i: usize, j: usize| fp::sub(self.log(t[i], t[j]), self.log(u[i], u[j]));
@@ -338,7 +323,6 @@ impl Figure {
             }
             false
         });
-        // the same with a rational ratio
         for i in 0..self.l.shares.len() {
             let s = self.l.shares[i];
             let [a, m, b] = s.t;
@@ -411,7 +395,6 @@ impl Figure {
         });
     }
 
-    // ---------- lengths and squares ----------
 
     fn rule_between(&mut self) {
         for i in 0..self.l.triples.len() {
@@ -431,7 +414,6 @@ impl Figure {
     fn rule_gauge(&mut self) {
         let systems = if self.rules & USE_SQUARES != 0 { &[LOG, LEN, SQR][..] } else { &[LOG, LEN] };
         sift!(self.gauges, |g| {
-            // which systems can say it, and which of them know it?
             let (mut can, mut known) = (0, 0);
             for &s in systems {
                 if let Some(known_here) = self.scaled(s, g.s, g.p as i32, g.q as i32) {
@@ -455,7 +437,6 @@ impl Figure {
         });
     }
 
-    /// Whether system s knows that AB^2 : CD^2 = p : q; None if it cannot say so.
     fn scaled(&self, s: usize, [a, b, c, d]: [u8; 4], p: i32, q: i32) -> Option<bool> {
         if p == 1 && q == 1 {
             return Some(self.x(s, a, b) == self.x(s, c, d));
@@ -509,9 +490,6 @@ impl Figure {
         }
     }
 
-    /// M divides AB in the ratio p : q. Squared distances that say so: one relation between MA, MB
-    /// and AB, whatever its coefficients, or the distance of M to any point X. The values at the
-    /// random solution betray the coefficients.
     fn rule_place(&mut self) {
         for i in 0..self.l.shares.len() {
             let s = self.l.shares[i];
@@ -531,7 +509,6 @@ impl Figure {
             if x == 0 || y == 0 || !self.on_line(a, m, b) {
                 continue;
             }
-            // v * ma = u * mb
             let found = fp::to_frac(fp::mul(x, fp::inv(y))).filter(|&(u, v)| {
                 u.abs() < 1000 && v < 1000 && v * p as i64 + u * q as i64 != 0
             });
@@ -548,7 +525,6 @@ impl Figure {
                 }
                 let r = stewart(s.t, z, p, q);
                 let t = self.dir(z, m) - self.dir(a, b);
-                // two places?
                 if !self.implies(&r) || remainder(t - 90.0, 180.0).abs() < 1e-5 {
                     continue;
                 }
@@ -595,11 +571,7 @@ impl Figure {
         });
     }
 
-    // ---------- one place, two names ----------
 
-    /// X and K are at the same place on the diagram. If both lie on a line through A, or on a circle
-    /// around A, and the same for B, they are the same point, because the two curves cross there.
-    /// Curves that touch need more care: that they touch must be known.
     fn rule_same(&mut self) {
         let n = self.n as u8;
         for k in 1..n {
@@ -626,8 +598,6 @@ impl Figure {
         }
     }
 
-    /// Two curves on which both X and K are known to lie. `how`: bit 0 for a line through a, bit 1
-    /// for a line through b.
     fn crossing(&self, x: u8, k: u8, others: &[u8]) -> Option<(u8, u8, u8, Vec<Rel>)> {
         for (i, &b) in others.iter().enumerate() {
             for &a in &others[..=i] {
@@ -648,12 +618,11 @@ impl Figure {
                     };
                     let mut premises = vec![say(la, a), say(lb, b)];
                     if a != b {
-                        // do the curves touch?
                         let turn = if la != lb { 90.0 } else { 0.0 };
                         let t = remainder(self.dir(a, k) - self.dir(b, k) - turn, 180.0);
                         if t.abs() < 1e-5 {
                             if la && lb {
-                                continue; // one line
+                                continue;
                             }
                             let r = if la != lb { self.perp(a, k, b, k) } else { self.parallel(a, k, b, k) };
                             if !self.implies(&r) {
@@ -669,10 +638,7 @@ impl Figure {
         None
     }
 
-    // ---------- closure ----------
 
-    /// What the facts say without any theorem: a line has one direction, parts add up, and equal
-    /// lengths are equal in every system.
     pub fn tidy(&mut self) {
         loop {
             let before = self.added;
@@ -686,7 +652,6 @@ impl Figure {
         }
     }
 
-    /// Applies the rules until the goal follows (returns true) or nothing new does.
     pub fn close(&mut self, goal: Option<&Fact>, max_rounds: usize) -> bool {
         if self.recording {
             self.apply_level();

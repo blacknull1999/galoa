@@ -1,12 +1,8 @@
-//! Dây chuyền của một bài: phát biểu → lời giải và khung bổ đề → chứng minh bổ đề → tách chỗ kẹt → rút gọn → kiểm lại và kể bằng lời. Bước nào xong thì lưu ngay, nên dừng rồi làm tiếp được.
-//! Bài hình đi đường ngắn hơn: dịch đề → bộ giải hình → kể bằng lời; bộ giải bó tay thì quay về đường của Lean.
-//! Việc nào máy và Lean làm được thì không hỏi AI. Chỉ nhân Lean quyết định một chứng minh có đúng không; mô hình chỉ đề xuất.
 use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop, Turn}, geo, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
 use std::{collections::HashSet, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
 
-pub struct Run { /** Các agent, ít nhất một. */ pub ais: Vec<Arc<Ai>>, /** Agent từng lỗi: việc sau đưa cho agent khác trước. */ pub down: AtomicUsize, pub room: Arc<Room>, pub stop: Stop, pub mail: Mail }
+pub struct Run { pub ais: Vec<Arc<Ai>>, pub down: AtomicUsize, pub room: Arc<Room>, pub stop: Stop, pub mail: Mail }
 type Res<T> = Result<T, String>;
-/// Chỗ của một khai báo trong tệp: phần trước, chính nó, phần sau.
 struct Slot { before: String, decl: String, after: String }
 impl Slot {
     fn new(code: &str, raw: &Raw, name: &str) -> Res<Slot> {
@@ -18,20 +14,15 @@ impl Slot {
     }
     fn with(&self, block: &str) -> String { [&self.before, block, &self.after].into_iter().filter(|s| !s.trim().is_empty()).map(|s| s.trim_matches('\n')).collect::<Vec<_>>().join("\n\n") }
 }
-/// Mở đầu ghi chú "đề sai" đã được Lean xác nhận. Bài cũ không có dấu này vì khi đó chỉ là lời AI.
 pub const SURE: &str = "LEAN|";
-/// Phát biểu do app viết, AI chỉ được viết phần chứng minh.
 fn denial(code: &str, name: &str, body: &str) -> String { format!("{}\n\ntheorem goal_is_false : ¬ (type_of% @{name}) := by\n{}\n", code.trim_end(), body.lines().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n")) }
 fn denied(r: &Raw) -> Res<()> {
     let d = r.find("goal_is_false").ok_or("the theorem goal_is_false is missing")?;
     if d.axioms.iter().any(|a| !SOUND.contains(&&**a)) { return Err("the proof of the negation must be complete, without `sorry`".into()) }
     Ok(())
 }
-/// Tên một định lý dùng làm tên tệp.
 fn tag(name: &str) -> String { short(name).chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect() }
-/// Những khai báo còn bỏ trống, theo thứ tự trong tệp.
 fn open(r: &Raw) -> Vec<String> { Graph::new(r, "", "goal").nodes.into_iter().filter(|n| n.state == State::Open).map(|n| n.name).collect() }
-/// Ba phần của một định lý trong mã: những gì đứng trước từ khoá, phát biểu sau tên, và vị trí của `:=`.
 struct Head { pre: String, says: String, end: usize }
 fn head(decl: &str) -> Option<Head> {
     let p = lean::plain(decl);
@@ -40,14 +31,11 @@ fn head(decl: &str) -> Option<Head> {
     let name = from + p[from..].find(|c: char| c.is_whitespace() || "([{⦃:".contains(c))?;
     let mut deep = 0;
     let end = p[name..].char_indices().find(|(i, c)| { match c { '(' | '[' | '{' | '⟨' | '⦃' => deep += 1, ')' | ']' | '}' | '⟩' | '⦄' => deep -= 1, _ => {} } deep == 0 && p[name + i..].starts_with(":=") })?.0 + name;
-    // Chỉ giữ những lệnh dạng `… in`, vì phát biểu có thể cần chúng.
     let pre = p[..key.0].trim();
     let pre = pre.rfind(" in").map_or(String::new(), |i| pre[..i + 3].to_string() + "\n");
     Some(Head { pre, says: decl[name..end].trim_end().into(), end })
 }
-/// Đặt khối tactic `t` làm chứng minh của khai báo.
 fn fit(decl: &str, t: &str) -> Option<String> { Some(format!("{} := by\n{}", decl[..head(decl)?.end].trim_end(), indent(t))) }
-/// Lùi đều khối tactic hai khoảng trắng, bỏ chữ `by` thừa ở đầu.
 fn indent(t: &str) -> String {
     let t = t.trim_matches('\n').trim_end();
     let s = t.trim_start();
@@ -55,12 +43,10 @@ fn indent(t: &str) -> String {
     let l: Vec<&str> = t.lines().collect();
     let far = |s: &&str| s.len() - s.trim_start().len();
     let gap = l.iter().filter(|s| !s.trim().is_empty()).map(far).min().unwrap_or(0);
-    // Dòng đầu dính ngay sau thẻ thì phần còn lại lùi theo chính nó.
     let rest = l.iter().skip(1).filter(|s| !s.trim().is_empty()).map(far).min().unwrap_or(0);
     let gap = if gap == 0 && l.len() > 1 && s.starts_with("by") { rest } else { gap };
     l.iter().enumerate().map(|(i, s)| if s.trim().is_empty() { String::new() } else { format!("  {}", if i == 0 { s.trim_start() } else { &s[gap.min(far(s))..] }) }).collect::<Vec<_>>().join("\n")
 }
-/// Mọi đoạn `<k …>…</k>`: phần thuộc tính và phần thân.
 fn tags<'a>(s: &'a str, k: &str) -> Vec<(&'a str, &'a str)> {
     let (a, b, mut o, mut r) = (format!("<{k}"), format!("</{k}>"), vec![], s);
     while let Some(i) = r.find(&a) {
@@ -74,9 +60,7 @@ fn tags<'a>(s: &'a str, k: &str) -> Vec<(&'a str, &'a str)> {
 }
 fn one<'a>(s: &'a str, k: &str) -> &'a str { tags(s, k).first().map_or("", |x| x.1.trim()) }
 fn attr<'a>(s: &'a str, k: &str) -> &'a str { s.split_once(&format!("{k}=\"")).and_then(|x| x.1.split_once('"')).map_or("", |x| x.0) }
-/// Mã Lean trong câu trả lời.
 fn code_in(s: &str) -> Res<String> { let c = lean::body(tags(s, "lean").last().map_or("", |x| x.1)); if c.trim().is_empty() { Err("your answer has no <lean> part".into()) } else { Ok(c) } }
-/// Lời giải thành chữ có thẻ, và ngược lại. Người dùng cũng đưa lời giải của mình vào bằng dạng này.
 fn write(t: &Text, goal: &str) -> String {
     let mut o = format!("<title>{}</title>\n<abstract>{}</abstract>\n<problem>{}</problem>\n", t.title, t.subtitle, t.intro);
     for c in &t.cards { o += &if c.name == goal { format!("<theorem>{}</theorem>\n", c.text) } else { format!("<def name=\"{}\" title=\"{}\">\n{}\n</def>\n", c.name, c.title, c.text) } }
@@ -88,11 +72,9 @@ pub fn read(s: &str, goal: &str) -> Text {
     let card = |name: &str, title: &str, text: &str| Card { name: name.into(), title: ok(title), text: ok(text) };
     let many = |k: &str| tags(s, k).into_iter().map(|(a, b)| card(attr(a, "name"), attr(a, "title"), b)).collect::<Vec<_>>();
     let main = |k: &str| Some(one(s, k)).filter(|x| !x.is_empty()).map(|x| card(goal, "", x));
-    // Không có thẻ nào thì cả đoạn là lời giải.
     let all = if s.contains("</proof>") { main("proof") } else { Some(card(goal, "", s)).filter(|c| !c.text.is_empty()) };
     Text { title: ok(one(s, "title")), subtitle: ok(one(s, "abstract")), intro: ok(one(s, "problem")), cards: many("def").into_iter().chain(main("theorem")).collect(), proof: many("lemma").into_iter().chain(all).collect() }
 }
-/// Tệp mã với chứng minh của các định lý được bỏ đi, dừng sau khai báo `last`: đủ để biết dùng được gì mà ngắn.
 fn brief(code: &str, r: &Raw, last: &str) -> String {
     let l: Vec<&str> = code.lines().collect();
     let end = r.find(last).map_or(l.len(), |d| d.to.min(l.len()));
@@ -108,7 +90,6 @@ fn brief(code: &str, r: &Raw, last: &str) -> String {
     while s.contains("\n\n\n") { s = s.replace("\n\n\n", "\n\n") }
     s.trim_matches('\n').into()
 }
-/// Riêng phát biểu chính và những định nghĩa nó dựa vào. Tách ra không được nguyên vẹn thì giữ cả tệp.
 fn claim_of(code: &str, r: &Raw, goal: &str, stop: &Stop) -> String {
     let go = || -> Option<String> {
         let l: Vec<&str> = code.lines().collect();
@@ -125,10 +106,8 @@ fn claim_of(code: &str, r: &Raw, goal: &str, stop: &Stop) -> String {
     };
     go().unwrap_or_else(|| code.into())
 }
-/// Các cách tự động thử cho một phát biểu.
 fn tactics(says: &str) -> Vec<String> {
     let mut o: Vec<String> = ["intros; first | omega | positivity | linarith | nlinarith", "grind", "simp_all", "norm_num at *", "aesop", "plausible"].map(String::from).into();
-    // Bất đẳng thức trên số thực hay cần bình phương của các hiệu.
     let mut v: Vec<&str> = vec![];
     for (i, _) in says.match_indices(" : ℝ") { if let Some(j) = says[..i].rfind(['(', '{']) { v.extend(says[j + 1..i].split_whitespace().filter(|w| w.chars().all(char::is_alphanumeric))) } }
     v.truncate(4);
@@ -137,7 +116,6 @@ fn tactics(says: &str) -> Vec<String> {
     if !v.is_empty() && says.contains('/') { o.insert(2, "first | (rw [div_lt_iff₀ (by linarith)] at *; nlinarith) | (rw [lt_div_iff₀ (by linarith)] at *; nlinarith) | (field_simp; nlinarith)".into()) }
     o
 }
-/// Cách trả lời của người lập khung cho một định lý.
 enum Plan { Cut(String, String), False(String) }
 
 fn need(lean: bool) -> Res<()> { if lean { Ok(()) } else { Err("NO_LEAN".into()) } }
@@ -145,13 +123,11 @@ impl Run {
     pub fn edit<T>(&self, f: impl FnOnce(&mut Project) -> T) -> T { self.room.edit(f) }
     fn get(&self) -> Project { self.room.get() }
     fn note(&self, who: &str, kind: &str, text: &str) {
-        // Lượt nói của mô hình kèm số token đã dùng ở đầu.
         let (n, text) = text.split_once('\u{1f}').map_or((0, text), |(n, t)| (n.parse().unwrap_or(0), t));
         let id = self.edit(|p| { p.spent += n; p.say(who, kind, text); p.id.clone() });
         super::log::add(&format!("{id} · {who}"), &format!("{kind} {text}"))
     }
     fn halt(&self) -> bool { self.stop.on() }
-    /// Đưa một việc cho agent `first`; nó lỗi thì agent kế tiếp làm thay, đến khi hết agent. Mô hình nhỏ chỉ thay khi không còn ai.
     fn with<'a, T>(&'a self, first: usize, go: &mut dyn FnMut(&'a Ai) -> Res<T>) -> Res<T> {
         let n = self.ais.len();
         let mut l: Vec<usize> = (0..n).map(|i| (first + i) % n).collect();
@@ -163,17 +139,11 @@ impl Run {
         }
         why
     }
-    /// Agent giỏi nhất: phát biểu, giải và chia nhỏ.
     fn brain(&self) -> usize { ai::lead(&self.ais) }
-    /// Bài hình khó còn sót lại: Opus qua Claude Code, không có thì agent giỏi nhất.
     fn deep(&self) -> usize { self.ais.iter().position(|a| a.tool == ai::CLAUDE && a.model.contains("opus")).unwrap_or(self.brain()) }
-    /// Các agent chứng minh bổ đề, người lập khung đứng đầu.
     fn team(&self) -> Vec<usize> { let b = self.brain(); std::iter::once(b).chain((0..self.ais.len()).filter(|&i| i != b && !self.ais[i].small())).collect() }
-    /// Người so phát biểu với đề: không phải người đã viết nó, khi có từ hai agent.
     fn judge_seat(&self) -> usize { let b = self.brain(); self.team().get(1).copied().or((0..self.ais.len()).find(|&i| i != b)).unwrap_or(b) }
-    /// Việc chữ nghĩa thì mô hình nhỏ làm là đủ.
     fn clerk(&self) -> usize { self.ais.iter().position(|a| a.small()).unwrap_or(self.brain()) }
-    /// Hỏi bằng chữ, máy chấm ngay; sai thì gửi đúng lỗi đó vào cùng cuộc nói chuyện. None là hết lượt mà chưa được.
     #[allow(clippy::too_many_arguments)]
     fn press<T>(&self, first: usize, who: &str, system: &str, q: &str, effort: &str, tries: usize, good: &dyn Fn(&str) -> Res<T>) -> Res<Option<T>> {
         self.with(first, &mut |ai| {
@@ -195,17 +165,13 @@ impl Run {
 
     pub fn go(&self) {
         self.edit(|p| { p.running = true; p.error.clear(); if p.stage >= p.until { p.until = 0 } p.model = { let mut l: Vec<String> = self.ais.iter().map(|a| a.title()).collect(); l.dedup(); l.join(", ") } });
-        // Nạp Mathlib ngay từ đầu, trong lúc AI còn đang đọc đề.
         if super::ready() && self.get().stage < STAGES - 1 && self.get().geometry != Some(true) { for side in [false, true] { let stop = self.stop.clone(); std::thread::spawn(move || { let _ = lean::open(side, &|| stop.on()); }); } }
         let r = (|| loop {
             let p = self.get();
             if self.halt() || p.stage >= STAGES || p.until > 0 && p.stage >= p.until { return Ok(()) }
-            // Bài hình không cần Lean. Bài khác mà máy chưa có Lean thì dừng ở đây, cài xong bấm làm tiếp.
             if p.geo.is_empty() && (p.pasted || p.stage > 0 || p.geometry == Some(false)) { need(super::ready())? }
-            // Đề sai thì các bước giữa không còn gì để làm.
             if p.note.is_empty() || p.stage == 5 { match p.stage { 0 => self.formal()?, 1 => self.solve()?, 2..=4 if !p.geo.is_empty() => {} 2 => self.lemmas()?, 3 => self.branch()?, 4 => self.shorten()?, _ => self.write()? } }
             if self.halt() { return Ok(()) }
-            // Bộ giải hình bó tay thì bài quay về bước đầu, đi luồng Lean.
             if self.get().stage >= p.stage { self.edit(|q| q.stage = p.stage + 1) }
         })();
         lean::rest();
@@ -213,7 +179,6 @@ impl Run {
         self.edit(|p| { p.running = false; if let Err(e) = r { if !stopped { p.error = e } } });
     }
 
-    /// Đã biên dịch, giữ nguyên phát biểu của `keep`, không dùng tiên đề lạ.
     fn sound(&self, base: &Raw, c: lean::Check, keep: &[&str]) -> Res<Raw> {
         let r = match (c.ok, c.raw.clone()) { (true, Some(r)) => r, _ => return Err(c.say(5000)) };
         for k in keep { same_claim(base, &r, k)? }
@@ -221,21 +186,17 @@ impl Run {
         Ok(r)
     }
     fn raw(&self, code: &str) -> Res<Raw> { let c = self.check(code, true)?; match (c.ok, c.raw.clone()) { (true, Some(r)) => Ok(r), _ => Err(c.say(1500)) } }
-    /// Các định lý còn trống của bản đang có.
     fn holes(&self) -> Res<Vec<String>> { Ok(open(&self.raw(&self.get().code)?)) }
     fn keep(&self, code: &str) -> Res<()> { let r = self.raw(code)?; self.edit(|p| { p.graph = Graph::new(&r, code, &p.goal); p.code = code.into() }); Ok(()) }
-    /// Điều để lại về một định lý, qua cả những lần dừng rồi chạy tiếp: phản ví dụ của nó (`false`).
     fn left(&self, name: &str) -> Option<String> { std::fs::read_to_string(self.get().dir().join(format!("{}.false", tag(name)))).ok() }
     fn refute(&self, name: &str, why: &str) {
         self.note("Lean", "wrong", &format!("{}: {why}", short(name)));
         if name == self.get().goal {
-            // Nói cả đề sai là chuyện lớn: chỉ nhận khi Lean chứng minh được phủ định. Không được thì coi như chưa giải ra, và không hỏi lại lần nữa.
             if self.get().log.iter().any(|l| l.text == "DOUBT|") { return }
             match self.disprove(name, why) { Ok(true) => self.edit(|p| p.note = format!("{SURE}{}", cut(why, 600))), _ if self.halt() => {} _ => self.note("Lean", "", "DOUBT|") }
         } else { let _ = std::fs::write(self.get().dir().join(format!("{}.false", tag(name))), cut(why, 1500)); }
     }
 
-    /// Biến phản ví dụ của AI thành chứng minh Lean cho phủ định của `name`.
     fn disprove(&self, name: &str, why: &str) -> Res<bool> {
         let code = self.get().code;
         let good = |s: &str| {
@@ -246,7 +207,6 @@ impl Run {
         Ok(self.press(self.brain(), "Prover", prompts::PROVE, &prompts::disprove(&code, name, why), "medium", 3, &good)?.is_some())
     }
 
-    // 1. Đề bài thành phát biểu Lean, rồi người khác dịch ngược để so với đề.
     fn formal(&self) -> Res<()> {
         let p = self.get();
         if p.pasted {
@@ -278,15 +238,12 @@ impl Run {
             if r.decls.iter().flat_map(|d| &d.axioms).any(|a| !SOUND.contains(&&**a) && a != "sorryAx") { return Err("extra axioms are not allowed".into()) }
             Ok((code, r))
         };
-        // Một mình agent dẫn đầu dịch: đo trên 186 đề ProofNet# không câu nào lệch, nên không tốn lượt đối chiếu. Agent khác chỉ thay khi nó bí.
         let mut got = None;
         for who in [self.brain(), self.judge_seat()] { if got.is_none() { got = self.press(who, "Statement", prompts::STATE, &ask, "medium", 6, &good)? } }
         let (code, r) = got.ok_or("NO_STATEMENT")?;
-        // Điều kiện AI thêm vì đề thiếu hoặc sai thì phải cho người dùng thấy.
         let more = code.lines().filter_map(|l| l.trim().strip_prefix("-- added:")).map(|l| l.trim().to_string()).collect();
         Ok(self.edit(|p| { p.graph = Graph::new(&r, &code, "goal"); p.claim = code.clone(); p.code = code; p.issues = more; p.checked = true }))
     }
-    /// Bài hình thì dịch sang ngôn ngữ dựng hình, vẽ thử ngay để bắt lỗi dịch. `false` là bài này đi luồng Lean.
     fn figure(&self) -> Res<bool> {
         let p = self.get();
         if p.geometry == Some(false) { return Ok(false) }
@@ -295,16 +252,13 @@ impl Run {
         self.edit(|p| { p.geometry = Some(on); if on { p.claim = l.iter().map(|g| &*g.state).collect::<Vec<_>>().join("\n"); p.checked = true } p.geo = l });
         Ok(on)
     }
-    /// Tìm chứng minh cho từng ý của bài hình. Có ý không ra thì cả bài quay lại luồng Lean.
     fn prove(&self) -> Res<()> {
         for (i, mut g) in self.get().geo.into_iter().enumerate() {
             if g.checked > 0 { continue }
             let t = std::time::Instant::now();
-            // Bộ kiểm không đồng ý cũng coi như chưa chứng minh được.
             let try_with = |g: &mut _, step| geo::prove(g, step, &self.stop).unwrap_or_else(|e| { self.note("Geometry", "", &e); false });
             let mut r = false;
             for step in geo::STEPS { if !r && !self.halt() { r = try_with(&mut g, step) } }
-            // Tự tìm không ra thì AI đoán điểm phụ từ đề, chứng minh vẫn là việc của máy.
             if !r && !self.halt() {
                 self.note("Geometry", "", &format!("NO_POINTS|{} ({} s)", g.goal, t.elapsed().as_secs()));
                 let p = self.get();
@@ -320,7 +274,6 @@ impl Run {
         }
         Ok(())
     }
-    /// Phát biểu có đúng là đề không. Trả về các chỗ lệch.
     fn judge(&self) -> Res<Vec<String>> {
         let p = self.get();
         let good = |v: &V| if matches!(v.get("ok"), V::Bool(_)) { Ok(()) } else { Err("`ok` is missing".into()) };
@@ -331,18 +284,15 @@ impl Run {
         Ok(bad)
     }
 
-    // 2. Lời giải bằng lời và khung bổ đề, trong một lượt hỏi. Bài dễ thì các cách tự động của Lean làm xong mà không tốn lượt nào.
     fn solve(&self) -> Res<()> {
         if !self.get().geo.is_empty() { return self.prove() }
         let goal = self.get().goal;
         if !self.holes()?.contains(&goal) { return Ok(()) }
         self.auto(false)?;
         if self.halt() || !self.get().note.is_empty() || !self.holes()?.contains(&goal) { return Ok(()) }
-        // Cả hai agent đều chưa lập được khung thì bước tách nhánh sẽ thử tiếp trên chính định lý chính.
         for who in self.team().into_iter().take(2) { if let Some(x) = self.plan(who, &goal, "", 6)? { return self.apply(vec![(goal, x)]) } }
         Ok(())
     }
-    /// Lập khung cho định lý `name`: các bổ đề nhỏ và chứng minh của nó từ các bổ đề đó.
     fn plan(&self, who: usize, name: &str, more: &str, tries: usize) -> Res<Option<Plan>> {
         let p = self.get();
         let base = self.raw(&p.code)?;
@@ -365,16 +315,13 @@ impl Run {
         let ask = prompts::outline(if top && !p.pasted { &p.input } else { "" }, &brief(&p.code, &base, name), name, top.then(|| prompts::LANGS[p.lang.min(3)]), more);
         self.press(who, &format!("{} · {}", if top { "Planner" } else { "Splitter" }, short(name)), prompts::PLAN, &ask, if top { "high" } else { "medium" }, tries, &good)
     }
-    /// Đặt các khung vừa lập vào tệp. Khung của cả bài mang theo lời giải bằng lời.
     fn apply(&self, l: Vec<(String, Plan)>) -> Res<()> {
         let mut put = vec![];
         for (n, x) in l { match x { Plan::False(w) => self.refute(&n, &w), Plan::Cut(b, s) => { if n == self.get().goal { self.tell(read(&s, &n)) } put.push((n, b)) } } }
         self.fill(put).map(|_| ())
     }
-    /// Nhận lời giải bằng lời.
     fn tell(&self, t: Text) { self.edit(|p| { if !t.title.is_empty() { p.title = t.title.clone() } p.text = t }) }
 
-    /// Thay các khai báo bằng khối mới rồi biên dịch một lần cho tất cả; khối nào có lỗi thì bỏ riêng khối đó. Trả về lỗi của những khối bị bỏ.
     fn fill(&self, mut put: Vec<(String, String)>) -> Res<Vec<(String, String)>> {
         let mut bad = vec![];
         let p = self.get();
@@ -396,7 +343,6 @@ impl Run {
             };
             let hit: HashSet<usize> = err.iter().filter_map(|e| e.0).collect();
             if hit.is_empty() {
-                // Không rõ lỗi của ai: đặt từng khối một.
                 if put.len() == 1 { let (n, _) = put.remove(0); bad.push((n, cut(&err.into_iter().map(|e| e.1).collect::<Vec<_>>().join("\n"), 2500))); break }
                 for x in put { bad.extend(self.fill(vec![x])?) }
                 return Ok(bad)
@@ -405,7 +351,6 @@ impl Run {
         }
         Ok(bad)
     }
-    /// Thử nhiều cách cho nhiều khai báo trong một lần biên dịch: mỗi cách là một bản sao đổi tên đặt ngay trước bản gốc. Mỗi kết quả là chứng minh dùng được, hoặc lỗi.
     fn probe(&self, code: &str, base: &Raw, list: &[(String, Vec<String>)], beats: usize, side: bool) -> Res<Vec<Vec<Res<String>>>> {
         let l: Vec<&str> = code.lines().collect();
         let mut put: Vec<(usize, usize, String)> = vec![];
@@ -425,13 +370,11 @@ impl Run {
             let m: Vec<_> = c.msgs.iter().filter(|m| (a..=b).contains(&m.line)).collect();
             o[i][j] = match m.iter().find(|m| m.level == "error" || m.text.contains("sorry")) {
                 Some(m) => Err(m.text.clone()),
-                // `exact?` trả lời bằng câu nên dùng.
                 None => match m.iter().find_map(|m| m.text.split_once("Try this:")) { Some((_, s)) => { let s = s.trim(); Ok(s.strip_prefix('[').and_then(|s| s.split_once(']')).map_or(s, |x| x.1).trim().into()) } None => Ok(list[i].1[j].clone()) },
             };
         }
         Ok(o)
     }
-    /// Lean tự chứng minh những định lý còn trống. `deep` thì chỗ nào chưa xong được tra thêm trong Mathlib. Bắt được phản ví dụ thì ghi lại.
     fn auto(&self, deep: bool) -> Res<()> {
         for last in [false, true] {
             if last && !deep || self.halt() { break }
@@ -440,7 +383,6 @@ impl Run {
             let l: Vec<&str> = code.lines().collect();
             let todo: Vec<(String, Vec<String>)> = open(&r).into_iter().filter(|n| self.left(n).is_none()).filter_map(|n| { let d = r.find(&n)?; let h = head(&l.get(d.from.max(1) - 1..d.to)?.join("\n"))?; Some((n, if last { vec!["exact?".into()] } else { tactics(&h.says) })) }).collect();
             if todo.is_empty() { break }
-            // Hai Lean cùng làm, mỗi lần vài bổ đề. Riêng `exact?` rất tốn bộ nhớ nên chỉ một Lean chạy.
             let (next, got) = (Mutex::new(todo.chunks(if last { 4 } else { 5 })), Mutex::new(vec![]));
             std::thread::scope(|s| for side in [true, false].into_iter().take(if last { 1 } else { 2 }) { let (next, got, code, r) = (&next, &got, &code, &r); s.spawn(move || while let Some(g) = { let x = next.lock().unwrap_or_else(|e| e.into_inner()).next(); x } {
                 match self.probe(code, r, g, if last { 200_000 } else { 20_000 }, side) { Ok(o) => got.lock().unwrap_or_else(|e| e.into_inner()).extend(g.iter().map(|x| x.0.clone()).zip(o)), Err(e) => { if self.halt() { return } self.note("Lean", "lean", &e) } }
@@ -458,9 +400,7 @@ impl Run {
         lean::rest();
         Ok(())
     }
-    // 3. Chứng minh các bổ đề: Lean tự làm trước, phần còn lại chia cho các agent.
     fn lemmas(&self) -> Res<()> { self.auto(true)?; self.batch() }
-    /// Chia các bổ đề còn trống cho các agent, hỏi cùng lúc, mỗi agent một lượt cho cả phần của mình; Lean chấm chung, chỉ bài sai mới gửi lại kèm lỗi.
     fn batch(&self) -> Res<()> {
         let todo: Vec<String> = self.holes()?.into_iter().filter(|n| self.left(n).is_none()).collect();
         if todo.is_empty() || self.halt() { return Ok(()) }
@@ -493,7 +433,6 @@ impl Run {
             for (n, t) in got {
                 let word = |w: &str| lean::plain(&t).split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
                 if !todo.contains(&n) || put.iter().any(|x: &(String, String)| x.0 == n) || !open(&r).contains(&n) { continue }
-                // Mã bị chặn hay còn bỏ trống thì trả lại ngay, để không làm hỏng cả lượt.
                 if word("sorry") { bad.push((n, "`sorry` is not allowed".into())) } else if let Err(e) = lean::guard(&t) { bad.push((n, e)) } else if let Some(b) = fit(&Slot::new(&code, &r, &n)?.decl, &t) { put.push((n, b)) }
             }
             bad.extend(self.fill(put)?);
@@ -511,14 +450,12 @@ impl Run {
         }
         Ok(())
     }
-    // 4. Chỗ nào còn kẹt thì tách thành nhánh nhỏ, làm xong nhánh rồi quay lên. Bổ đề sai thì lập lại khung của định lý dùng nó.
     fn branch(&self) -> Res<()> {
         for depth in 0..6 {
             self.mend()?;
             if self.halt() || !self.get().note.is_empty() { return Ok(()) }
             let todo: Vec<String> = self.holes()?.into_iter().filter(|n| self.left(n).is_none()).collect();
             if todo.is_empty() { break }
-            // Tách hai lần mà vẫn kẹt thì cho agent tự thử với Lean, rồi mới tách tiếp.
             let hand = depth % 3 == 2;
             let (next, got, fail) = (AtomicUsize::new(0), Mutex::new(vec![]), Mutex::new(None));
             std::thread::scope(|s| for who in self.team() { let (next, got, fail, todo) = (&next, &got, &fail, &todo); s.spawn(move || while let Some(n) = todo.get(next.fetch_add(1, SeqCst)) {
@@ -534,7 +471,6 @@ impl Run {
         self.mend()?;
         if self.halt() || !self.get().note.is_empty() || self.holes()?.is_empty() { Ok(()) } else { Err("OPEN".into()) }
     }
-    /// Bổ đề có phản ví dụ thì bỏ đi, và định lý dùng nó được lập khung lại.
     fn mend(&self) -> Res<()> {
         for _ in 0..4 {
             let p = self.get();
@@ -550,7 +486,6 @@ impl Run {
                 match self.plan(self.brain(), n, &format!("\nAn earlier attempt used lemmas that are false; do not use them and do not repeat their mistake:{why}"), 6)? { Some(x) => self.apply(vec![(n.clone(), x)])?, None => return Err("OPEN".into()) }
                 if !self.get().note.is_empty() { return Ok(()) }
             }
-            // Không còn ai dùng thì bổ đề sai được bỏ khỏi tệp.
             let p = self.get();
             let mut g = Graph::new(&self.raw(&p.code)?, &p.code, &p.goal);
             for n in &mut g.nodes { n.same = None; n.used = n.used || self.left(&n.name).is_none() }
@@ -559,7 +494,6 @@ impl Run {
         }
         Ok(())
     }
-    /// Một agent có công cụ tự thử với Lean cho tới khi xong.
     fn craft(&self, who: usize, name: &str) -> Res<Option<Plan>> {
         let p = self.get();
         let base = self.raw(&p.code)?;
@@ -578,7 +512,6 @@ impl Run {
         Ok(match end { End::Done(b) => Some(Plan::Cut(b, String::new())), End::Wrong(w) => Some(Plan::False(w)), _ => None })
     }
 
-    // 5. Rút gọn, chỉ khi cả bài đã xong, bài nào cũng vậy và không cần AI: bỏ mã chết, bản trùng, rồi thay chứng minh dài bằng một lệnh tự động ngắn hơn.
     fn shorten(&self) -> Res<()> {
         let p = self.get();
         if !self.holes()?.is_empty() { return Ok(()) }
@@ -601,7 +534,6 @@ impl Run {
         self.edit(|p| p.after = lean::tokens(&p.code));
         Ok(())
     }
-    /// Bỏ mã chết và gộp bản trùng cho tới khi không còn gì để bỏ.
     fn sweep(&self) -> Res<()> {
         for _ in 0..4 {
             let p = self.get();
@@ -613,7 +545,6 @@ impl Run {
         Ok(())
     }
 
-    // 6. Một tiến trình Lean mới hoàn toàn kiểm lại kết quả; chưa qua lần kiểm đó thì bài chưa xong. Cùng lúc lo phần lời nếu còn thiếu.
     fn write(&self) -> Res<()> {
         let p = self.get();
         if !p.geo.is_empty() { return self.words() }
@@ -632,7 +563,6 @@ impl Run {
         if let Some(bad) = same { let bad = bad?; self.edit(|p| { p.issues = bad; p.checked = true }) }
         told
     }
-    /// Lời giải thường đã viết cùng lúc với khung. Đổi thứ tiếng thì dịch; chưa có lời (dán mã Lean, hoặc Lean tự giải) thì mới nhờ kể.
     fn words(&self) -> Res<()> {
         let p = self.get();
         let lang = prompts::LANGS[p.lang.min(3)];
@@ -647,13 +577,10 @@ impl Run {
             let t = self.press(self.brain(), "Writer", sys, &ask, "low", 3, &good)?.ok_or("SHAPE")?;
             self.tell(t);
         }
-        // Liên kết tới bổ đề đã được rút gọn mất thì chỉ giữ chữ.
         self.edit(|p| { let g = &p.graph; for c in p.text.cards.iter_mut().chain(&mut p.text.proof) { let dead: Vec<(String, String)> = links(&c.text).into_iter().filter(|l| !l.0.starts_with("h:") && g.find(l.0).is_none() && !g.ext.iter().any(|e| e.name == l.0)).map(|l| (l.0.into(), l.1.into())).collect(); for (a, b) in dead { c.text = c.text.replace(&format!("[[{a}|{b}]]"), &b).replace(&format!("[[{a}]]"), &b) } } });
         Ok(())
     }
 }
-/// Đưa đầu vào của người dùng vào thẳng bước `step`: phát biểu cho bước giải, khung bổ đề cho hai bước giữa, chứng minh hoàn chỉnh cho hai bước cuối. Lean kiểm ngay, sai thì báo và không đổi gì.
-/// Bài đã có phát biểu thì mã mới phải chứng minh đúng phát biểu đó.
 pub fn feed(p: &mut Project, step: usize, code: &str, words: &str) -> Res<()> {
     let code = lean::body(code);
     let c = lean::check(&code, true, &|| false)?;
@@ -674,7 +601,6 @@ pub fn feed(p: &mut Project, step: usize, code: &str, words: &str) -> Res<()> {
     p.error.clear(); p.note.clear(); p.sealed.clear();
     Ok(())
 }
-/// Bỏ khai báo không ai dùng và gộp bản trùng ngay trong mã. Kết quả luôn phải được biên dịch lại.
 fn tidy(code: &str, g: &Graph, dead: bool) -> String {
     let mut l: Vec<Option<String>> = code.lines().map(|s| Some(s.to_string())).collect();
     let mut to = vec![];

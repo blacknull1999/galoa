@@ -1,26 +1,18 @@
-//! Luồng riêng của bài hình: nối app với bộ giải `porism`. AI chỉ dịch đề sang ngôn ngữ dựng hình; máy vẽ thử, tìm chứng minh, rồi một bộ kiểm độc lập soát lại từng suy luận. Không cần Lean.
 use super::{ai::Stop, place::{self, Rule}, project::{Dot, Mark, Part, Row}};
 use porism::{check, defs::DEFINITIONS, engine::{api::{self, Answer}, problem::Vec2, search::Options}, json, language::Problem, show::{draw, prose, Proof}};
 use std::sync::Arc;
 
-/// Cạnh của khung chứa hình; giao diện tự phóng theo chỗ có.
 pub const SIDE: f32 = 400.0;
-/// Máy tự quét từ dưới lên: số điểm phụ mỗi lần thử, và số giây; ra là dừng. Hết nấc cuối thì mới nhờ AI đoán điểm phụ.
 #[cfg(not(test))] pub const STEPS: [(usize, f64); 9] = [(4, 5.0), (5, 5.0), (6, 5.0), (7, 5.0), (8, 5.0), (9, 8.0), (10, 10.0), (11, 15.0), (12, 40.0)];
 #[cfg(test)] pub const STEPS: [(usize, f64); 3] = [(4, 4.0), (8, 2.0), (12, 2.0)];
-/// Nấc dùng khi đã có điểm phụ của AI.
 const NEAR: (usize, f64) = (4, 20.0);
 
-/// Mọi phép dựng, để đưa vào lời dặn.
 pub fn words() -> String { DEFINITIONS.iter().map(|d| format!("{} = {} {}{}{}\n", d.made, d.name, d.params, if d.facts.is_empty() { "" } else { " : " }, d.facts)).collect() }
-/// `points` điểm phụ mỗi lần thử, tìm trong `seconds` giây; 0 giây là chỉ suy từ hình có sẵn. `at` là chỗ các điểm của đề, điểm thêm sau thì máy tự đặt.
 fn run(text: &str, (points, seconds): (usize, f64), ideas: Vec<String>, at: &[[f64; 2]], draft: bool, stop: &Stop) -> Result<Answer, String> {
     let (s, cores) = (stop.clone(), std::thread::available_parallelism().map_or(4, |n| n.get()));
     let picture = if at.is_empty() { None } else { let n = Problem::parse(text)?.points.len(); Some((0..n).map(|i| at.get(i).map_or(Vec2 { x: f64::NAN, y: f64::NAN }, |a| Vec2 { x: a[0], y: a[1] })).collect()) };
-    // Chừa hai nhân cho phần còn lại của máy.
     api::solve("", text, &Options { rules: 3, points, contest: 64, forget: false, attempts: if seconds > 0.0 { 1 << 40 } else { 0 }, seconds, stop: Some(Arc::new(move || s.on())), threads: cores.saturating_sub(2).max(1), seed: 1, ideas, picture }, if draft { 4 } else { 0 })
 }
-/// Đọc câu trả lời của AI: `<geo>` mỗi ý một dòng, `<where>` các điều kiện vị trí. `<no>` thì không có ý nào. Hình vẽ thử không ra, hoặc điều phải chứng minh sai trên hình, thì báo lại để AI sửa.
 pub fn read(s: &str, stop: &Stop) -> Result<Vec<Part>, String> {
     let part = |k: &str| s.split_once(&format!("<{k}>")).and_then(|x| x.1.split_once(&format!("</{k}>"))).map(|x| x.0);
     let lines = |s: &str| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>();
@@ -30,7 +22,6 @@ pub fn read(s: &str, stop: &Stop) -> Result<Vec<Part>, String> {
     let rules = place.iter().map(|l| Rule::read(l)).collect::<Result<Vec<_>, _>>()?;
     let all = list.iter().map(|s| Problem::parse(s).map_err(|e| format!("{s}\n{e}"))).collect::<Result<Vec<_>, _>>()?;
     if let Some(r) = rules.iter().find(|r| !all.iter().any(|p| r.fits(p))) { return Err(format!("<where> `{}`: no statement has all these points", r.text)) }
-    // Các ý chung một đề thì dùng chung một hình.
     let mut seen: Vec<(String, Vec<[f64; 2]>)> = vec![];
     list.into_iter().map(|state| {
         let p = Problem::parse(&state).map_err(|e| format!("{state}\n{e}"))?;
@@ -53,7 +44,6 @@ pub fn read(s: &str, stop: &Stop) -> Result<Vec<Part>, String> {
     }).collect()
 }
 fn mark(m: &draw::Mark) -> Mark { Mark { look: m.look, at: m.at.iter().map(|x| *x as f32).collect() } }
-/// Tìm chứng minh cho một ý. `Ok(false)` là chưa tìm ra. Chứng minh chỉ được nhận khi bộ kiểm độc lập đồng ý.
 pub fn prove(p: &mut Part, step: (usize, f64), stop: &Stop) -> Result<bool, String> {
     let r = run(&p.state, step, p.hints.clone(), &p.at, true, stop)?;
     let Some(text) = r.proof else { return Ok(false) };
@@ -61,7 +51,6 @@ pub fn prove(p: &mut Part, step: (usize, f64), stop: &Stop) -> Result<bool, Stri
     let ok = check::check(&j, Some(&p.state), 1)?;
     let mut proof = Proof::read(&j).ok_or("CRASH")?;
     let problem = Problem::parse(&proof.problem)?;
-    // Chứng minh chỉ chắc chắn cho thế hình của nó, nên hình ấy phải đúng là hình của đề. Hình cho người đọc cũng là hình ấy.
     let rules = p.place.iter().map(|l| Rule::read(l)).collect::<Result<Vec<_>, _>>()?;
     let bad = place::wrong(&Problem::parse(&p.state)?, &rules, &proof.points);
     if !bad.is_empty() { return Err(format!("the proof is about another figure: {}", bad.join("; "))) }
@@ -73,12 +62,10 @@ pub fn prove(p: &mut Part, step: (usize, f64), stop: &Stop) -> Result<bool, Stri
     p.marks = o.marks.iter().map(mark).collect();
     p.extra = problem.clauses.iter().filter(|c| c.points.iter().any(|x| new.contains(x))).map(|c| (c.points.iter().map(|x| prose::point(x)).collect::<Vec<_>>().join(", "), c.facts().iter().map(prose::hypothesis).collect::<Vec<_>>().join("; "))).collect();
     p.rows = prose::lines(&proof).into_iter().map(|r| Row { marks: r.step.and_then(|i| o.steps.get(i)).map_or(vec![], |l| l.iter().map(mark).collect()), no: r.number, claim: r.claim, rule: r.rule, uses: r.uses }).collect();
-    // Điều kiện của điểm phụ là do máy dựng, không phải đề cho.
     for r in &mut p.rows { if r.rule == "given" && p.extra.iter().any(|e| e.1.split("; ").any(|f| f == r.claim)) { r.rule = "made".into() } }
     (p.checked, p.hints) = (ok.hypotheses + ok.deductions, vec![]);
     Ok(true)
 }
-/// Thử các điểm phụ AI đoán: mỗi dòng trong `<steps>` là điểm thêm vào, và ở lượt sau có thể kèm `?` với một điều cần máy đo thử. Chứng minh là việc của máy. Chưa được thì trả lại kết quả từng dòng để AI đoán tiếp.
 pub fn plan(s: &str, p: &Part, stop: &Stop) -> Result<Part, String> {
     let steps = s.split_once("<steps>").and_then(|x| x.1.split_once("</steps>")).ok_or("your answer has no <steps> part")?.0;
     let (head, goal) = p.state.split_once('?').ok_or("CRASH")?;
@@ -89,7 +76,6 @@ pub fn plan(s: &str, p: &Part, stop: &Stop) -> Result<Part, String> {
         let (new, claim) = l.split_once('?').map_or((l, ""), |x| (x.0, x.1.trim()));
         let kept = all.len();
         all.extend(new.split(';').map(str::trim).filter(|c| !c.is_empty()).map(String::from));
-        // Không có điều phải chứng minh thì chỉ xem có dựng được không.
         let t = if claim.is_empty() { text(&all, "").trim_end_matches([' ', '?']).to_string() } else { text(&all, claim) };
         let says = match Problem::parse(&t) {
             Err(e) => { all.truncate(kept); format!("not read, its points were dropped: {e}") }
@@ -112,7 +98,6 @@ pub fn plan(s: &str, p: &Part, stop: &Stop) -> Result<Part, String> {
     }
     Err(format!("What the prover says about your points:\n{told}The goal itself: not reached from all these points together, even with a few more. Some points are still missing. Send the full list again with more points, or with others. To have a fact tested, write it after the points of a line, for example `d = midpoint d b c ? cyclic a b d e` (also coll, para, perp, cong a b c d; eqangle and eqratio with 8 points; simtri a b c d e f)."))
 }
-/// Các chứng minh viết ra chữ, để AI kể lại.
 pub fn script(l: &[Part]) -> String {
     l.iter().enumerate().map(|(i, p)| {
         let mut o = format!("Part {}\nfigure: {}\ngiven: {}\n", i + 1, p.state, p.given.join("; "));
@@ -135,7 +120,6 @@ pub mod tests { use super::*;
             assert!(p.dots.iter().all(|d| d.at.iter().all(|x| (0.0..SIDE).contains(x))) && p.marks.iter().all(|m| matches!(m.at.len(), 3 | 4 | 6)));
         }
         assert!(l[0].extra.is_empty() && !l[1].extra.is_empty() && l[1].dots.iter().any(|d| d.new));
-        // Tìm song song nên mỗi lần có thể ra một chứng minh khác, số dòng dựng điểm không cố định.
         assert!(script(&l).contains("auxiliary point") && l[1].rows.iter().filter(|r| r.rule == "made").count() > 0);
     }
     #[test] fn sends_mistakes_back() {
@@ -146,7 +130,6 @@ pub mod tests { use super::*;
         assert!(bad("a b = segment a b; c = midpoint c a b; d = circle d a b c ? cong d a d b").contains("No diagram"));
         assert!(bad("a b c = triangle a b c").contains("no goal") && bad("a b c = tamgiac a b c ? coll a b c").contains("unknown construction"));
     }
-    /// Bước của AI được kiểm từng dòng; đủ điểm thì ra chứng minh của đúng đề gốc.
     #[test] fn follows_a_plan() {
         let stop = Stop::default();
         let p = read(&format!("<geo>{IMO}</geo><where>\norder c x d\n</where>"), &stop).unwrap().remove(0);
@@ -157,7 +140,6 @@ pub mod tests { use super::*;
     }
     #[test] fn stops_at_once() {
         let stop = Stop::default(); stop.now();
-        // Không thêm được điểm phụ nào thì bài này chưa giải được.
         let t = std::time::Instant::now();
         assert!(!prove(&mut Part { state: IMO.into(), ..Default::default() }, STEPS[0], &stop).unwrap() && t.elapsed().as_secs() < 10);
     }

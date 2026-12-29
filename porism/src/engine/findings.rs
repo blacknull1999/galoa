@@ -1,6 +1,3 @@
-//! What is true on the pictures of a figure, in its largest form: all points on a circle, all equal
-//! lengths.
-
 use super::figure::Figure;
 use super::problem::{Fact, Pred, Problem, Vec2};
 use super::sketch::{holds, remainder, v2};
@@ -8,14 +5,11 @@ use super::view::{MOVES, Mask, Ring, TOL, View, area2, bit, gap180, list, v};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// two names for one point
     Same,
     Line,
     Circle,
-    /// lines and circles through a point that has no name
     Meet,
     Tangent,
-    /// two circles that touch
     Touch,
     Equilateral,
     Square,
@@ -24,23 +18,17 @@ pub enum Kind {
     Parallelogram,
     Midpoint,
     Bisector,
-    /// two lines that are mirror images in the bisector of an angle
     Isogonal,
     Perpendicular,
     Parallel,
-    /// equal lengths
     Equal,
-    /// an angle that is always the same
     Angle,
-    /// lengths in a ratio of small numbers
     Ratio,
     Similar,
-    /// equal angles
     Corners,
 }
 
 impl Kind {
-    /// Name; how many to mention; whether a list of them is seldom what one wants to read.
     fn row(self) -> (&'static str, usize, bool) {
         const KINDS: [(&str, usize, bool); 21] = [
             ("same", 8, false),
@@ -75,8 +63,6 @@ impl Kind {
     }
 }
 
-/// How a set of points names a curve: a line or a circle through them, or the circle around the
-/// first through the second.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Shape {
     #[default]
@@ -85,7 +71,6 @@ pub enum Shape {
     Round,
 }
 
-/// Compared by size first.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Set {
     size: usize,
@@ -93,31 +78,20 @@ pub struct Set {
     pub shape: Shape,
 }
 
-/// Point sets in one finding.
 const SETS: usize = 6;
 const GOALS: usize = 24;
 
 pub struct Finding {
     pub kind: Kind,
-    /// the points of a line or circle; the pairs of equal lengths; ...
     pub sets: Vec<Set>,
-    /// of a circle
     pub centre: Option<usize>,
-    /// where a line or circle touches it
     pub touch: Option<usize>,
-    /// ratio, or degrees
     pub num: [i16; 2],
-    /// what has to be proved
     pub goals: Vec<Fact>,
-    /// constructions of points that the goals need, and where they are on the first picture
     pub extra: Vec<(String, Vec2)>,
-    /// 0: given; n: after n rounds of theorems; None: never
     pub level: Option<usize>,
-    /// say it only if one round of theorems does not give it away
     pub minor: bool,
-    /// how much of it is drawn: 0 to 1
     pub sight: f64,
-    /// two segments that have an end in common, or lie on one line
     pub joined: bool,
     pub features: Vec<f64>,
     pub score: f64,
@@ -166,18 +140,15 @@ impl Finding {
             self.points(&[a.min(b), a.max(b)]);
         }
     }
-    /// The points of set i.
     pub fn on(&self, i: usize) -> Mask {
         super::view::mask(&self.sets[i].p)
     }
 }
 
-/// A name that no point has yet, the k-th of them.
 fn fresh_name(p: &Problem, k: usize) -> String {
     (1..).map(|i| format!("z{i}")).filter(|z| p.find(z).is_none()).nth(k).unwrap_or_default()
 }
 
-/// The name of a point of the figure, or of one that a finding adds.
 fn name(p: &Problem, i: usize) -> String {
     match p.names.get(i) {
         Some(n) => n.to_string(),
@@ -185,7 +156,6 @@ fn name(p: &Problem, i: usize) -> String {
     }
 }
 
-/// One more point, which has no name in the figure; returns its number.
 fn put_extra(p: &Problem, g: &mut Finding, at: Vec2, how: &str, q: &[usize]) -> usize {
     let z = fresh_name(p, g.extra.len());
     let q: Vec<String> = q.iter().map(|&i| name(p, i)).collect();
@@ -193,8 +163,6 @@ fn put_extra(p: &Problem, g: &mut Finding, at: Vec2, how: &str, q: &[usize]) -> 
     p.npt() + g.extra.len() - 1
 }
 
-/// What the finders know: the pictures, what the constructions say in so many words, and the circles
-/// that are given.
 pub struct Finder<'a> {
     pub w: View<'a>,
     pub literal: &'a Figure,
@@ -203,19 +171,16 @@ pub struct Finder<'a> {
     classes: Lengths,
 }
 
-/// Whether the points are on one of these circles.
 pub fn covered(rounds: &[Mask], m: Mask) -> bool {
     rounds.iter().any(|r| m & !r == 0)
 }
 
-/// Pairs by length.
 #[derive(Default)]
 struct Lengths {
     list: Vec<Vec<[usize; 2]>>,
     of: Vec<Option<usize>>,
 }
 
-/// A circle or a line, by number.
 #[derive(Clone, Copy, PartialEq)]
 enum Curve {
     Ring(usize),
@@ -260,7 +225,6 @@ impl<'a> Finder<'a> {
         known(self.literal, pred, p)
     }
 
-    // ---------- two names for one point ----------
 
     fn find_same(&mut self) {
         let n = self.w.n;
@@ -274,7 +238,6 @@ impl<'a> Finder<'a> {
                 if bit(w.hidden, p) || !(0..MOVES).all(near) {
                     continue;
                 }
-                // two lines through both: one that is given, if there is one, and a visible one
                 let line = |i: usize| w.line_of(i, p);
                 let given = |i: usize| self.given(Pred::Para, &[i, p, i, q]);
                 let mut a = (0..n).find(|&i| line(i).is_some() && given(i));
@@ -302,12 +265,11 @@ impl<'a> Finder<'a> {
                     g.goal(Pred::Para, &[b, p, b, q]);
                 }
                 self.out.push(g);
-                self.w.hidden |= 1 << q; // all other facts are about p
+                self.w.hidden |= 1 << q;
             }
         }
     }
 
-    // ---------- points on lines and circles ----------
 
     fn find_lines(&mut self) {
         for l in &self.w.lines {
@@ -315,7 +277,6 @@ impl<'a> Finder<'a> {
             if q.len() < 3 {
                 continue;
             }
-            // the pair that most points are given to be in line with
             let (mut a, mut b, mut most) = (0, 1, -1);
             for i in 0..q.len() {
                 for j in i + 1..q.len() {
@@ -358,7 +319,6 @@ impl<'a> Finder<'a> {
     fn circle_goals(&self, g: &mut Finding, r: &Ring, q: &[usize]) {
         let equal = |c: usize, a: usize, b: usize| self.given(Pred::Cong, &[c, a, c, b]);
         if let Some(c) = r.centre {
-            // points at the distance that defines the circle
             let (mut a, mut most) = (0, 0);
             for &i in q {
                 let s = q.iter().filter(|&&x| x != i && equal(c, i, x)).count();
@@ -373,7 +333,6 @@ impl<'a> Finder<'a> {
                 return;
             }
         }
-        // three points of the largest part that is given to be on a circle
         let (mut base, mut most) = (7, -1);
         for i in 0..q.len() {
             for j in i + 1..q.len() {
@@ -393,7 +352,6 @@ impl<'a> Finder<'a> {
                 g.goal(Pred::Cyclic, &[t[0], t[1], t[2], e]);
             }
         }
-        // that a point is its centre has to be proved, too
         if let Some(c) = r.centre {
             for &e in t[1..].iter().filter(|&&e| !equal(c, t[0], e)) {
                 g.goal(Pred::Cong, &[c, t[0], c, e]);
@@ -401,9 +359,7 @@ impl<'a> Finder<'a> {
         }
     }
 
-    // ---------- lines and circles that meet or touch where no point is ----------
 
-    /// Where two curves cross, first or second time.
     fn crossing(&self, d: usize, a: Curve, b: Curve, second: bool) -> Option<Vec2> {
         let w = &self.w;
         let ends = |l: usize| w.lines[l].end.map(|i| w.at[d][i]);
@@ -459,7 +415,6 @@ impl<'a> Finder<'a> {
         })
     }
 
-    /// A curve as a set of points: two of a line, three or more of a circle, or the centre and one.
     fn put_curve(&self, g: &mut Finding, a: Curve) {
         if g.sets.len() == SETS {
             return;
@@ -522,7 +477,6 @@ impl<'a> Finder<'a> {
                     }
                     old.push(x[0]);
                     let mut g = Finding::new(Kind::Meet);
-                    // lines first: they cross only once
                     let line = |c: &&Curve| matches!(c, Curve::Line(_));
                     through.iter().filter(line).for_each(|&c| self.put_curve(&mut g, c));
                     let ring = |c: &&Curve| !line(c);
@@ -538,7 +492,6 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// The centre of a circle, with a name of its own if the figure has none.
     fn centre_of(&self, g: &mut Finding, o: &Ring) -> usize {
         o.centre.unwrap_or_else(|| {
             let q: Vec<usize> = list(o.on).take(3).collect();
@@ -608,8 +561,6 @@ impl<'a> Finder<'a> {
                     self.out.push(g);
                     continue;
                 }
-                // the point of the first circle on the line of centres, towards or away from the
-                // second
                 let (p, q, r, s) = (o.c[0], e.c[0], o.r[0], e.r[0]);
                 let d = p.far(q);
                 let outside = (d - r - s).abs() < (d - (r - s).abs()).abs();
@@ -626,13 +577,11 @@ impl<'a> Finder<'a> {
         }
     }
 
-    // ---------- directions ----------
 
     fn find_parallels(&mut self) {
         const MOST: usize = 16;
         let w = &self.w;
         for way in 0..w.ways.len() {
-            // lines of this direction, one for each group that is given to be parallel
             let mut best: Vec<((f64, usize, usize), usize)> = vec![];
             for (l, line) in w.lines.iter().enumerate().filter(|(_, l)| l.way == way) {
                 let name = w.name_line(l, None);
@@ -669,7 +618,7 @@ impl<'a> Finder<'a> {
 
     fn find_perpendiculars(&mut self) {
         let w = &self.w;
-        let mut from = 0; // classes are in order of direction, so the partner moves along
+        let mut from = 0;
         for x in 0..w.ways.len() {
             let want = w.way_of(0, w.ways[x]) + 90.0;
             if want > 180.0 {
@@ -689,8 +638,6 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// Two visible lines that cross at a point of the figure say best that two directions are
-    /// perpendicular.
     fn right_angle(&self, x: usize, y: usize) -> Option<Finding> {
         let w = &self.w;
         let (mut best, mut s) = (-1.0, [0; 4]);
@@ -700,7 +647,7 @@ impl<'a> Finder<'a> {
                 let at = list(l.on & m.on & !w.hidden).next();
                 let ((v1, a, b), (v2, c, d)) = (w.name_line(i, at), w.name_line(j, at));
                 if self.given(Pred::Perp, &[a, b, c, d]) {
-                    return None; // nothing new
+                    return None;
                 }
                 let value = (v1 + v2) / 2.0 + if at.is_some() { 0.12 } else { 0.0 };
                 if value > best {
@@ -747,7 +694,6 @@ impl<'a> Finder<'a> {
                             }
                         }
                         if let Some([s, y, t]) = pick {
-                            // the vertex, the bisector, the sides
                             let mut g = Finding::new(Kind::Bisector);
                             g.points(&[p, y, s, t]);
                             g.goal(Pred::Eqangle, &[p, s, p, y, p, y, p, t]);
@@ -760,7 +706,6 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// Two pairs of lines through p with the same bisectors: equal angles at p.
     fn find_isogonals(&mut self) {
         let w = &self.w;
         for p in 0..w.n {
@@ -783,14 +728,12 @@ impl<'a> Finder<'a> {
                             }
                             let names = q.map(|l| w.name_line(l, Some(p)));
                             let x = names.map(|(_, x, y)| if x == p { y } else { x });
-                            // one of the pairs has to be an angle that one sees
                             let (one, two) = (names[0].0 + names[1].0, names[2].0 + names[3].0);
                             if w.hides(&x) || one.max(two) < 1.8 {
                                 continue;
                             }
                             let [a, b, c, d] =
                                 if one >= two { x } else { [x[2], x[3], x[0], x[1]] };
-                            // the vertex, the sides, the two lines
                             let mut g = Finding::new(Kind::Isogonal);
                             g.points(&[p, a, b, c, d]);
                             g.goal(Pred::Eqangle, &[p, a, p, c, p, d, p, b]);
@@ -803,7 +746,6 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// An angle of a whole number of degrees on every picture.
     fn find_constants(&mut self) {
         let w = &self.w;
         for p in 0..w.n {
@@ -833,9 +775,7 @@ impl<'a> Finder<'a> {
         }
     }
 
-    // ---------- lengths ----------
 
-    /// Whether ab is k times as long as cd.
     fn same_length(&self, [a, b]: [usize; 2], [c, e]: [usize; 2], k: f64) -> bool {
         let w = &self.w;
         (0..MOVES).all(|d| {
@@ -876,7 +816,6 @@ impl<'a> Finder<'a> {
         const MOST: usize = 16;
         let w = &self.w;
         for class in &self.classes.list {
-            // one segment for each group that is given to be equal
             let mut best: Vec<(f64, [usize; 2])> = vec![];
             for &q in class {
                 let worth = w.sight(q[0], q[1]) - 1e-3 * (q[0] + q[1]) as f64 / w.n as f64;
@@ -896,7 +835,7 @@ impl<'a> Finder<'a> {
             let ((s, a), (t, e)) = (best[0], best[1]);
             let joined = a.contains(&e[0]) || a.contains(&e[1]);
             if best.len() == 2 && joined && w.line_of(a[0], a[1]) == w.line_of(e[0], e[1]) {
-                continue; // a midpoint
+                continue;
             }
             let mut g = Finding::new(Kind::Equal);
             g.joined = joined;
@@ -935,9 +874,7 @@ impl<'a> Finder<'a> {
                     g.num = [p, q];
                     g.goal(Pred::Rconst, &[a[0], a[1], b[0], b[1]]);
                     g.goals[0].num = g.num;
-                    // halves are what one looks for
                     g.sight = (s + t) / 2.0 - if [p, q] == RATIO[0] { 0.0 } else { 0.3 };
-                    // parts of a segment
                     g.joined = w.line_of(a[0], a[1]) == w.line_of(b[0], b[1]);
                     g.minor &= !g.joined;
                     self.out.push(g);
@@ -972,7 +909,6 @@ impl<'a> Finder<'a> {
         }
     }
 
-    // ---------- shapes ----------
 
     fn find_shapes(&mut self) {
         let w = &self.w;
@@ -996,7 +932,6 @@ impl<'a> Finder<'a> {
                 }
             }
         }
-        // a is the first corner, b and d its neighbours, e the corner across
         for a in 0..n {
             for b in a + 1..n {
                 for d in b + 1..n {
@@ -1049,7 +984,6 @@ impl<'a> Finder<'a> {
         struct Trio {
             small: f64,
             middle: f64,
-            /// by size of the angle
             p: [usize; 3],
         }
         let w = &self.w;
@@ -1062,7 +996,7 @@ impl<'a> Finder<'a> {
                         continue;
                     }
                     if self.sides([a, b, c]) < 2.0 {
-                        continue; // sides that nobody sees
+                        continue;
                     }
                     let open = |p, x, y| (w.opening(0, p, x, y), p);
                     let mut s = [open(a, b, c), open(b, c, a), open(c, a, b)];
@@ -1097,11 +1031,9 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// Equal angles between visible sides.
     fn find_corners(&mut self) {
         const MOST: usize = 300;
         struct Corner {
-            /// from the first side to the second, 0 to 180
             turn: f64,
             p: [usize; 3],
         }
@@ -1113,7 +1045,6 @@ impl<'a> Finder<'a> {
                 for &j in at.iter().filter(|&&j| j != i) {
                     for &y in &w.arms(j, p) {
                         for &x in &w.arms(i, p) {
-                            // counterclockwise, less than half a turn
                             if area2(w.at[0][p], w.at[0][x], w.at[0][y]) > 0.0 {
                                 c.push(Corner { turn: w.opening(0, p, x, y), p: [p, x, y] });
                             }
@@ -1146,7 +1077,6 @@ impl<'a> Finder<'a> {
     }
 }
 
-/// "z is on this curve", as a construction.
 fn say_curve(p: &Problem, s: &Set, z: &str) -> String {
     let (how, n) = match s.shape {
         Shape::Line => ("on_line", 2),
@@ -1157,7 +1087,6 @@ fn say_curve(p: &Problem, s: &Set, z: &str) -> String {
     format!("{how} {z} {}", q.join(" "))
 }
 
-/// The same as a fact.
 fn goal_curve(s: &Set, z: usize) -> (Pred, Vec<usize>) {
     match s.shape {
         Shape::Line => (Pred::Coll, vec![z, s.p[0], s.p[1]]),

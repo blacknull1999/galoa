@@ -1,6 +1,3 @@
-//! The constructions of the AlphaGeometry problem language, a table shared by the engine and by the
-//! checker, which each read it in their own way. A parameter in capitals is a number.
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sketch {
     Free, Quadrangle, Pentagon, Iso, Right, Risos, Equilateral, Triangle12, Trapezoid, Eqtrapezoid,
@@ -15,7 +12,6 @@ pub enum Sketch {
 pub struct Definition {
     pub name: &'static str,
     pub params: &'static str,
-    /// the parameters that are new points
     pub made: &'static str,
     pub facts: &'static str,
     pub sketch: Sketch,

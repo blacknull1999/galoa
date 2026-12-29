@@ -1,22 +1,19 @@
-//! Kiểu mô hình thứ hai của TinyASR (Anh, Nga, Trung, Pháp…): Zipformer. Viết lại theo icefall của k2-fsa (Apache-2.0).
 use super::*;
 
 const LAG: usize = 2 * MAX_T - 1;
 const PE: usize = 48;
 const QK: usize = 32;
 const POS: usize = 4;
-struct Conv { inp: Mat, /** Phần chỉ nhìn lại, rồi phần nhìn hai phía; mỗi khung một hàng `d` số. */ back: Vec<f32>, both: Vec<f32>, bias: Vec<f32>, edge: Vec<f32>, k: usize, out: Mat }
+struct Conv { inp: Mat, back: Vec<f32>, both: Vec<f32>, bias: Vec<f32>, edge: Vec<f32>, k: usize, out: Mat }
 struct Layer { heads: usize, qkp: Mat, rel: Vec<f32>, attn: [[Mat; 2]; 2], ff: [[Mat; 2]; 3], gate: [Mat; 2], conv: [Conv; 2], mid: Vec<f32>, skip: Vec<f32>, norm: (f32, Vec<f32>) }
-struct Stack { dim: usize, /** Trọng số gộp khung và tỉ lệ trộn lại, nếu tầng này chạy thưa hơn. */ down: Option<(Vec<f32>, Vec<f32>)>, layers: Vec<Layer> }
+struct Stack { dim: usize, down: Option<(Vec<f32>, Vec<f32>)>, layers: Vec<Layer> }
 pub struct Net { front: Front, first: (f32, Vec<f32>), lang: Vec<f32>, stacks: Vec<Stack>, last: Vec<f32>, emb: Vec<f32>, conv: Vec<f32>, tag: Vec<f32>, lstm: Option<([Mat; 2], Mat, f32)>, proj: Mat }
 
 fn soft(y: f32) -> f32 { y.max(0.0) + ln1(exp(-y.abs())) }
 pub fn left(x: &mut [f32]) { fast(|| for v in x { *v = soft(*v - 4.0) - 0.08 * *v - 0.035 }) }
 pub fn right(x: &mut [f32]) { fast(|| for v in x { *v = soft(*v - 1.0) - 0.08 * *v - 0.313_261_7 }) }
 fn norm(x: &mut [f32], (s, b): &(f32, Vec<f32>)) { fast(|| for r in x.chunks_exact_mut(b.len()) { let m = r.iter().zip(b).map(|(x, b)| (x - b) * (x - b)).sum::<f32>() / b.len() as f32; let m = s / m.max(1e-12).sqrt(); for v in r { *v *= m } }) }
-/// Trộn: `x = a + (x - a) * s`.
 fn blend(x: &mut [f32], a: &[f32], s: &[f32]) { fast(|| for (x, a) in x.chunks_exact_mut(s.len()).zip(a.chunks_exact(s.len())) { for ((x, a), s) in x.iter_mut().zip(a).zip(s) { *x = a + (*x - a) * s } }) }
-/// Vị trí tương đối, 48 số cho mỗi khoảng cách.
 fn places() -> Mat {
     let (c, l) = ((PE as f32).sqrt(), PE as f32 / std::f32::consts::TAU);
     Mat::new(LAG, PE, vec![], |o, i| {
@@ -26,7 +23,6 @@ fn places() -> Mat {
         if x == 0.0 { (i % 2 == 0) as u8 as f32 } else if i % 2 == 0 { a.cos() } else { a.sin() }
     })
 }
-/// Gộp `w.len()` khung thành một; thiếu thì lặp khung cuối.
 fn pool(x: &[f32], d: usize, w: &[f32]) -> Vec<f32> {
     let t = x.len() / d;
     let mut o = vec![0f32; t.div_ceil(w.len()) * d];
@@ -35,7 +31,6 @@ fn pool(x: &[f32], d: usize, w: &[f32]) -> Vec<f32> {
 }
 fn sized(b: &Bin, k: &str) -> usize { b.0.get(&format!("{k}.weight")).map_or(0, |r| r.dims[0]) }
 fn pair(b: &mut Bin, k: &str, d: usize, back: usize) -> Res<[Mat; 2]> { let h = sized(b, &format!("{k}.in_proj")); Ok([b.mat(&format!("{k}.in_proj"), h, d)?, b.mat(&format!("{k}.out_proj"), d, h / back)?]) }
-/// Một ma trận `d` hàng `k` cột, xếp lại thành `k` hàng `d` cột.
 fn turn(w: &[f32], d: usize, k: usize) -> Vec<f32> { (0..d * k).map(|i| w[i % d * k + i / d]).collect() }
 
 impl Net {
@@ -90,17 +85,14 @@ impl Net {
         for r in x.chunks_exact_mut(self.lang.len()) { add(r, &self.lang) }
         let (mut d, mut all) = (self.lang.len(), vec![0f32; t * DD]);
         for s in &self.stacks {
-            // Đổi số kênh: cắt bớt hoặc thêm số 0.
             if s.dim != d { let mut y = vec![0f32; t * s.dim]; for (y, x) in y.chunks_exact_mut(s.dim).zip(x.chunks_exact(d)) { let n = d.min(s.dim); y[..n].copy_from_slice(&x[..n]) } (x, d) = (y, s.dim) }
             s.run(&mut x, t);
-            // Mỗi kênh lấy từ tầng sau cùng còn có nó.
             for (a, x) in all.chunks_exact_mut(DD).zip(x.chunks_exact(d)) { a[..d].copy_from_slice(x) }
         }
         let e = pool(&all, DD, &self.last);
         let n = e.len() / DD;
         (e, n)
     }
-    /// Đưa mảnh chữ mới nhất vào; trả về trạng thái để ghép với tiếng.
     pub fn step(&self, past: &[usize], mem: &mut Vec<f32>) -> Vec<f32> {
         let mut h = vec![0f32; DD];
         for k in 0..2 { let e = &self.emb[past[past.len() - 2 + k] * DD..][..DD]; for o in 0..DD { for i in 0..4 { h[o] += self.conv[(o * 4 + i) * 2 + k] * e[o / 4 * 4 + i] } } }
@@ -125,7 +117,6 @@ impl Stack {
         for (i, x) in x.chunks_exact_mut(self.dim).enumerate() { let y = &y[i / w.len() * self.dim..]; for ((x, y), s) in x.iter_mut().zip(y).zip(s) { *x += (y - *x) * s } }
     }
 }
-/// Trộn các khung của `v` (mỗi khung `heads` phần) theo trọng số chú ý.
 fn mix(w: &[f32], v: &[f32], t: usize, heads: usize) -> Vec<f32> {
     let (d, mut y) = (v.len() / t, vec![0f32; v.len()]);
     let (n, o) = (d / heads, Out(y.as_mut_ptr()));
@@ -146,7 +137,6 @@ impl Conv {
             y.copy_from_slice(&self.bias[..d]);
             for q in half.saturating_sub(i)..=half { sum(y, &self.back[q * d..(q + 1) * d], i + q - half) }
             for q in half.saturating_sub(i)..k.min(t + half - i) { sum(&mut two, &self.both[q * d..(q + 1) * d], i + q - half) }
-            // Hai đầu đoạn có hệ số bù riêng.
             for c in 0..d { let mut s = 1.0; if i < k { s += self.edge[i * d + c] } if i + k >= t { s += self.edge[(k + i + k - t) * d + c] } y[c] += two[c] * s }
         }));
         right(&mut h);

@@ -1,6 +1,3 @@
-//! Numbers as text, the way C and Python print them.
-
-/// %.{digits}g
 pub fn general(x: f64, digits: usize) -> String {
     if !x.is_finite() {
         return if x.is_nan() { "nan" } else if x > 0.0 { "inf" } else { "-inf" }.into();
@@ -20,7 +17,6 @@ pub fn general(x: f64, digits: usize) -> String {
     short(&format!("{:.*}", (digits as i32 - 1 - exponent) as usize, x))
 }
 
-/// Enough digits to read the same number back.
 pub fn g17(x: f64) -> String {
     general(x, 17)
 }

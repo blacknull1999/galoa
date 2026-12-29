@@ -1,10 +1,9 @@
-//! Đọc phông TTF/TTC, biến nét chữ thành khuôn độ phủ và dàn dòng. Phông lấy của máy, ánh xạ vào bộ nhớ nên gần như không tốn RAM.
 use super::geom::*;
 use crate::os;
 use std::collections::HashMap;
 
 pub const GUEST: u8 = 64;
-const MOST: usize = 3000; // số khuôn chữ giữ lại
+const MOST: usize = 3000;
 type Pt = (f32, f32);
 
 struct Face { d: &'static [u8], at: usize, math: Option<usize>, cmap: usize, wide: bool, loca: usize, long: bool, glyf: usize, hmtx: usize, metrics: usize, count: usize, em: f32, up: f32, down: f32 }
@@ -14,19 +13,15 @@ fn i16_(d: &[u8], i: usize) -> Option<f32> { Some(i16::from_be_bytes(d.get(i..i 
 fn u32_(d: &[u8], i: usize) -> Option<usize> { Some(u32::from_be_bytes(d.get(i..i + 4)?.try_into().ok()?) as usize) }
 impl Face {
     fn new(d: &'static [u8], math: bool) -> Option<Face> {
-        // Tệp gộp nhiều phông: lấy phông đầu, riêng phông toán thì lấy phông có bảng MATH.
         let has = |at: usize| (0..u16_(d, at + 4).unwrap_or(0)).any(|i| d.get(at + 12 + i * 16..at + 16 + i * 16) == Some(b"MATH"));
         let at = if d.get(..4)? != b"ttcf" { 0 } else if math { (0..u32_(d, 8)?.min(64)).filter_map(|i| u32_(d, 12 + i * 4)).find(|&a| has(a)).or(u32_(d, 12))? } else { u32_(d, 12)? };
         let table = |n: &[u8]| (0..u16_(d, at + 4)?).map(|i| at + 12 + i * 16).find(|&e| d.get(e..e + 4) == Some(n)).and_then(|e| u32_(d, e + 8));
         let (head, hhea, maxp, map) = (table(b"head")?, table(b"hhea")?, table(b"maxp")?, table(b"cmap"));
-        // Bảng chữ: ưu tiên loại đủ mọi ký tự (12), không có thì loại 4.
-        // Phông rút gọn kèm trong bản xem PDF không có bảng này: hình đã được gọi thẳng theo số.
         let (none, map) = (map.is_none(), map.unwrap_or(0));
         let subs = || (0..u16_(d, map + 2).unwrap_or(0)).filter_map(|i| Some(map + u32_(d, map + 8 + i * 8)?));
         let (cmap, wide) = if none { (0, false) } else { subs().find(|&c| u16_(d, c) == Some(12)).map(|c| (c, true)).or_else(|| subs().find(|&c| u16_(d, c) == Some(4)).map(|c| (c, false)))? };
         Some(Face { d, at, math: table(b"MATH"), cmap, wide, loca: table(b"loca")?, long: u16_(d, head + 50)? != 0, glyf: table(b"glyf")?, hmtx: table(b"hmtx")?, metrics: u16_(d, hhea + 34)?.max(1), count: u16_(d, maxp + 4)?, em: (u16_(d, head + 18)? as f32).max(1.0), up: i16_(d, hhea + 4)?, down: -i16_(d, hhea + 6)? })
     }
-    /// Số thứ tự hình của ký tự, None nếu phông không có.
     fn find(&self, c: char) -> Option<u16> {
         if self.cmap == 0 { return None }
         let (d, t, c) = (self.d, self.cmap, c as usize);
@@ -47,7 +42,6 @@ impl Face {
         (id > 0 && id < self.count).then_some(id as u16)
     }
     fn advance(&self, id: u16) -> f32 { u16_(self.d, self.hmtx + (id as usize).min(self.metrics - 1) * 4).unwrap_or(0) as f32 / self.em }
-    /// Thêm các đường viền của hình `id`, đã qua phép biến đổi `m`, thành đoạn thẳng.
     fn outline(&self, id: usize, m: [f32; 6], depth: u32, out: &mut Vec<(Pt, Pt)>) -> Option<()> {
         let d = self.d;
         let off = |i: usize| if self.long { u32_(d, self.loca + i * 4) } else { u16_(d, self.loca + i * 2).map(|v| v * 2) };
@@ -56,7 +50,6 @@ impl Face {
         let (g, n) = (self.glyf + a, i16_(d, self.glyf + a)?);
         let put = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         if n < 0.0 {
-            // Chữ ghép: "ế" là "e" cộng các dấu.
             let mut p = g + 10;
             loop {
                 let (flags, sub) = (u16_(d, p)?, u16_(d, p + 2)?);
@@ -85,7 +78,6 @@ impl Face {
             from = end + 1;
             if c.len() < 2 { continue }
             let mid = |a: Pt, b: Pt| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-            // Bắt đầu ở một điểm nằm trên nét; hai điểm cong liền nhau thì có một điểm nằm giữa.
             let (k, first) = match c.iter().position(|q| q.1) { Some(k) => (k + 1, c[k].0), None => (0, mid(c[c.len() - 1].0, c[0].0)) };
             let (mut at, mut bend): (Pt, Option<Pt>) = (first, None);
             for i in 0..c.len() {
@@ -97,13 +89,11 @@ impl Face {
         Some(())
     }
 }
-/// Đường cong bậc hai thành đoạn thẳng, càng cong càng nhiều đoạn.
 fn curve(a: Pt, b: Pt, c: Pt, out: &mut Vec<(Pt, Pt)>) {
     let bow = (a.0 - 2.0 * b.0 + c.0).abs() + (a.1 - 2.0 * b.1 + c.1).abs();
     let (n, mut last) = ((bow * 2.0).sqrt().ceil().clamp(1.0, 16.0) as i32, a);
     for i in 1..=n { let t = i as f32 / n as f32; let (u, v, w) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t); let p = (u * a.0 + v * b.0 + w * c.0, u * a.1 + v * b.1 + w * c.1); out.push((last, p)); last = p }
 }
-/// Cộng dồn diện tích có dấu mà cạnh `p`-`q` che ở từng ô, rồi cộng ngang ra độ phủ. Kết quả chính xác, không cần lấy mẫu nhiều lần.
 fn raster(edges: &[(Pt, Pt)], w: usize, h: usize) -> Vec<u8> {
     let row = w + 2;
     let mut a = vec![0f32; row * h];
@@ -119,8 +109,6 @@ fn raster(edges: &[(Pt, Pt)], w: usize, h: usize) -> Vec<u8> {
             let (i, j, line) = (l as usize, r.ceil() as usize, &mut a[y * row..][..row]);
             if j <= i + 1 { let k = (l + r) * 0.5 - i as f32; line[i] += d * (1.0 - k); line[i + 1] += d * k }
             else {
-                // Cạnh đi ngang qua nhiều ô: chia theo phần diện tích mỗi ô.
-                // `seen(c)`: phần cạnh đã che tới hết ô `c`, tính theo diện tích hình thang.
                 let (s, mut before) = (1.0 / (r - l), 0.0);
                 for c in i..j {
                     let (b, e) = ((c as f32).max(l), ((c + 1) as f32).min(r));
@@ -138,23 +126,17 @@ fn raster(edges: &[(Pt, Pt)], w: usize, h: usize) -> Vec<u8> {
     o
 }
 
-/// Khuôn độ phủ của một chữ; `x`, `y` tính từ điểm đặt chữ trên đường chân.
 #[derive(Default)] pub struct Bit { pub m: Vec<u8>, pub w: i32, pub x: i32, pub y: i32 }
 #[derive(Clone, Copy)] pub struct Glyph { pub face: u8, pub id: u16, pub x: f32, pub wide: f32 }
 pub struct Line { pub glyphs: Vec<Glyph>, pub w: f32 }
-/// Khối chữ đã dàn. `up` là từ đỉnh tới đường chân dòng đầu, `step` là chiều cao một dòng.
 pub struct Lay { pub lines: Vec<Line>, pub w: f32, pub h: f32, pub up: f32, pub step: f32, pub size: u16 }
 
 #[derive(Default)]
 pub struct Fonts { faces: HashMap<usize, Option<Face>>, bits: HashMap<(u8, u16, u16, u8), Bit>, icons: HashMap<(&'static str, i32), Vec<u8>> }
 impl Fonts {
-    /// Mỗi kiểu chữ có bốn phông: chính, rồi ba phông bù. Phông sau chỉ mở khi phông trước thiếu chữ.
     fn face(&mut self, i: usize) -> Option<&Face> { self.faces.entry(i).or_insert_with(|| os::font_files(i / 4, i % 4).iter().find_map(|p| os::map_file(p).and_then(|d| Face::new(d, i / 4 == 8)))).as_ref() }
-    /// Nhận phông rút gọn của bản xem PDF làm phông thứ `i` (từ `GUEST` trở đi); None là phông hỏng.
     pub fn guest(&mut self, i: u8, d: Vec<u8>) -> Option<()> { let f = Face::new(d.leak(), false)?; self.bits.retain(|k, _| k.0 != i); self.faces.insert(i as usize, Some(f)); Some(()) }
-    /// Bề rộng của hình `id`, theo cỡ chữ 1.
     pub fn advance(&mut self, face: u8, id: u16) -> f32 { self.face(face as usize).map_or(0.5, |f| f.advance(id)) }
-    /// Khung sát nét của hình `id`: trái, dưới, phải, trên, theo cỡ chữ 1.
     pub fn ink(&mut self, face: u8, id: u16) -> [f32; 4] {
         let Some(f) = self.face(face as usize) else { return [0.0; 4] };
         let off = |i: usize| if f.long { u32_(f.d, f.loca + i * 4) } else { u16_(f.d, f.loca + i * 2).map(|v| v * 2) };
@@ -162,9 +144,7 @@ impl Fonts {
         if a >= b || id as usize >= f.count { return [0.0; 4] }
         [2, 4, 6, 8].map(|k| i16_(f.d, f.glyf + a + k).unwrap_or(0.0) / f.em)
     }
-    /// 49 hằng số dàn công thức trong bảng MATH.
     pub fn maths(&mut self, face: usize) -> Option<Vec<f32>> { let f = self.face(face)?; let k = f.math? + u16_(f.d, f.math? + 4)? + 8; (0..49).map(|i| Some(i16_(f.d, k + i * 4)? / f.em)).collect() }
-    /// Các cỡ cao hơn của hình `id`, từ thấp tới cao.
     pub fn bigger(&mut self, face: u8, id: u16) -> Vec<u16> {
         let go = |f: &Face| -> Option<Vec<u16>> {
             let (d, v) = (f.d, f.math? + u16_(f.d, f.math? + 8)?);
@@ -176,16 +156,13 @@ impl Fonts {
         };
         self.face(face as usize).and_then(go).unwrap_or_default()
     }
-    /// Phông gốc, để nhúng vào PDF.
     pub fn source(&mut self, face: u8, chars: HashMap<u16, char>) -> Option<crate::engine::paper::Source> { let f = self.face(face as usize)?; Some(crate::engine::paper::Source { d: f.d, at: f.at, chars }) }
-    /// Bề rộng một chữ thường khi đặt trong dòng.
-    #[allow(dead_code)] // ô nhập tự vẽ của macOS và Linux dùng
+    #[allow(dead_code)]
     pub fn wide(&mut self, c: char, size: f32) -> f32 { let c = if c == '\t' { ' ' } else { c }; if skip(c) { 0.0 } else { self.pick(c, 0).wide * size } }
     pub fn pick(&mut self, c: char, bold: usize) -> Glyph {
         for i in bold * 4..bold * 4 + 4 { if let Some((id, w)) = self.face(i).and_then(|f| { let id = f.find(c)?; Some((id, f.advance(id))) }) { return Glyph { face: i as u8, id, x: 0.0, wide: w } } }
         Glyph { face: (bold * 4) as u8, id: 0, x: 0.0, wide: self.face(bold * 4).map_or(0.5, |f| f.advance(0)) }
     }
-    /// Dàn chữ trong bề rộng `w`, nhiều nhất `most` dòng, thừa thì "…".
     pub fn lay(&mut self, s: &str, f: Font, w: f32, most: usize) -> Lay {
         let (size, bold) = (f.size as f32, f.face as usize);
         let (up, down) = self.face(bold * 4).map_or((1.0, 0.3), |f| (f.up / f.em, f.down / f.em));
@@ -200,7 +177,6 @@ impl Fonts {
                 let mut n = self.pick(c, bold);
                 n.wide *= size;
                 let prev = g.last().map(|q| q.0);
-                // Ngắt được sau khoảng trắng, sau gạch nối, và quanh chữ Trung trừ trước dấu câu.
                 if prev.is_some_and(|q| q == ' ' || q == '-' || (han(q) || han(c)) && !"，。！？、；：）》」』”%,.!?:;)".contains(c)) { good = g.len() }
                 if c != ' ' && x + n.wide > w + 0.01 && !g.is_empty() {
                     let k = if good > 0 { good } else { g.len() };
@@ -227,7 +203,6 @@ impl Fonts {
         let step = (up + down) * size;
         Lay { w: lines.iter().fold(0.0, |m, l| l.w.max(m)), h: step * lines.len() as f32, lines, up: up * size, step, size: f.size }
     }
-    /// Khuôn chữ ở cỡ `px` điểm ảnh, lệch `sub` phần tư điểm sang phải để chữ cách đều.
     pub fn glyph(&mut self, face: u8, id: u16, px: f32, sub: u8) -> &Bit {
         let k = (face, id, (px * 8.0) as u16, sub);
         if self.bits.len() >= MOST && !self.bits.contains_key(&k) { self.bits.clear() }
@@ -245,7 +220,6 @@ impl Fonts {
         }
         &self.bits[&k]
     }
-    /// Khuôn vuông cạnh `n` điểm của một biểu tượng nét. Đầu và khớp nét tự tròn vì tính theo khoảng cách.
     pub fn icon(&mut self, name: &'static str, n: i32) -> &[u8] {
         self.icons.entry((name, n)).or_insert_with(|| {
             let (k, mut m) = (n as f32 / 24.0, vec![0u8; (n * n) as usize]);
@@ -274,7 +248,6 @@ fn han(c: char) -> bool { matches!(c as u32, 0x2e80..=0x9fff | 0xac00..=0xd7af |
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn covers_exact_area() {
-        // Hình thoi diện tích 32 và một cạnh rất nghiêng: tổng độ phủ phải bằng diện tích.
         let sum = |p: &[Pt]| { let e: Vec<_> = (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).collect(); raster(&e, 12, 12).iter().map(|v| *v as f32).sum::<f32>() / 255.0 };
         assert!((sum(&[(5.0, 1.0), (9.0, 5.0), (5.0, 9.0), (1.0, 5.0)]) - 32.0).abs() < 0.3);
         assert!((sum(&[(0.3, 2.2), (11.1, 3.1), (0.3, 4.7)]) - 13.5).abs() < 0.3);

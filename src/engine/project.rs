@@ -1,48 +1,32 @@
-//! Một bài toán: mọi thứ cần để vẽ lại màn hình và để làm tiếp sau khi tắt máy. Lưu thành một tệp JSON, ghi lại sau mỗi bước.
 use super::{graph::Graph, json::{parse, V}, store};
 use std::path::PathBuf;
 
-/// Sáu bước: phát biểu, giải và lập khung, chứng minh bổ đề, tách chỗ kẹt, rút gọn, kiểm lại và kể bằng lời.
 pub const STAGES: usize = 6;
 pub const STEPS: [&str; STAGES] = ["state", "solve", "lemmas", "split", "shorten", "explain"];
-#[derive(Clone, Debug, Default, PartialEq)] pub struct Line { /** Ghế hay vai đang nói. */ pub who: String, pub kind: String, pub text: String }
-/// Đoạn văn của một khai báo.
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Line { pub who: String, pub kind: String, pub text: String }
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Card { pub name: String, pub title: String, pub text: String }
-/// Một nét của hình: đoạn thẳng (4 số), đường tròn (tâm, bán kính) hoặc tam giác (6 số). `look`: 0 đề cho, 1 nét phụ, 2 nét đứt, 3 của điểm phụ, 4 điều phải chứng minh, 5 của một bước.
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Mark { pub look: u8, pub at: Vec<f32> }
-/// Một điểm và chỗ đặt tên nó; `new` là điểm phụ máy thêm.
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Dot { pub name: String, pub at: [f32; 2], pub tag: [f32; 2], pub new: bool }
-/// Một bước suy luận: số thứ tự, điều rút ra, định lý dùng, dùng vào đâu, và những nét nó nói tới.
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Row { pub no: String, pub claim: String, pub rule: String, pub uses: String, pub marks: Vec<Mark> }
-/// Một ý của bài hình. Chứng minh xong và bộ kiểm đồng ý thì `checked` là số điều đã kiểm, khác 0.
-#[derive(Clone, Debug, Default, PartialEq)] pub struct Part { /** Đề trong ngôn ngữ dựng hình. */ pub state: String, pub given: Vec<String>, pub goal: String, /** Điểm phụ AI gợi ý, thử trước. */ pub hints: Vec<String>, /** Điều kiện vị trí của đề, đọc ở `place`. */ pub place: Vec<String>, /** Hình thỏa mọi điều kiện, để giải trên đó. */ pub at: Vec<[f64; 2]>, /** Điểm phụ đã dùng và cách dựng. */ pub extra: Vec<(String, String)>, pub dots: Vec<Dot>, pub marks: Vec<Mark>, pub rows: Vec<Row>, pub checked: usize }
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Part { pub state: String, pub given: Vec<String>, pub goal: String, pub hints: Vec<String>, pub place: Vec<String>, pub at: Vec<[f64; 2]>, pub extra: Vec<(String, String)>, pub dots: Vec<Dot>, pub marks: Vec<Mark>, pub rows: Vec<Row>, pub checked: usize }
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Text { pub title: String, pub subtitle: String, pub intro: String, pub cards: Vec<Card>, pub proof: Vec<Card> }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Project {
     pub id: String, pub title: String, pub input: String, pub lang: usize, pub pasted: bool, pub goal: String,
-    /// Bước kế tiếp phải làm; bằng `STAGES` là xong hết.
-    pub stage: usize, /** Dừng khi tới bước này; 0 là làm tới cùng. */ pub until: usize, /** Đã có người so phát biểu với đề. */ pub checked: bool, pub running: bool, pub error: String,
-    /// Ý kiến của người chấm khi cho là đề sai, và những chỗ phát biểu chưa chắc khớp đề.
+    pub stage: usize, pub until: usize, pub checked: bool, pub running: bool, pub error: String,
     pub note: String, pub issues: Vec<String>,
     pub claim: String, pub code: String, pub before: usize, pub after: usize,
     pub graph: Graph, pub text: Text, pub log: Vec<Line>, pub spent: u64, pub model: String,
-    /// Bài hình đi luồng riêng, không qua Lean; None là chưa xem. Các ý của nó nằm ở `geo`.
     pub geometry: Option<bool>, pub geo: Vec<Part>,
-    /// Ảnh và PDF còn chờ AI chép ra chữ.
     pub files: Vec<String>,
-    /// Dấu của bản mã đã qua lần kiểm cuối: kể lại bằng thứ tiếng khác thì khỏi kiểm lại.
     pub sealed: String,
-    /// Lời giải đã viết bằng những thứ tiếng khác.
     pub told: Vec<(usize, Text)>,
-    /// Cuộc nói chuyện với người dùng; `who` là `user` hoặc `ai`.
-    pub chat: Vec<Line>, /** Đề đã chốt nên được giải. */ pub settled: bool, /** AI đang trả lời. */ pub talking: bool,
+    pub chat: Vec<Line>, pub settled: bool, pub talking: bool,
 }
 const LOG: usize = 400;
 pub fn cut(s: &str, n: usize) -> String { let mut o: String = s.chars().take(n).collect(); if o.len() < s.len() { o.push('…') } o }
 fn root() -> PathBuf { store::dir().join("projects") }
-/// Một tệp trong thư mục của bài.
 pub fn file(id: &str, name: &str) -> PathBuf { root().join(id).join(name) }
-/// Mọi bài đã lưu và lúc sửa gần nhất.
 pub fn stamps() -> Vec<(String, Option<std::time::SystemTime>)> { std::fs::read_dir(root()).into_iter().flatten().flatten().filter_map(|e| { let id = e.file_name().to_string_lossy().into_owned(); let m = std::fs::metadata(file(&id, "project.json")).ok()?; Some((id, m.modified().ok())) }).collect() }
 impl Project {
     pub fn new(input: String, lang: usize) -> Project {
@@ -51,7 +35,6 @@ impl Project {
         let title = if pasted { super::lean::plain(&input).lines().rev().find_map(|l| { let mut w = l.split_whitespace().skip_while(|w| !matches!(*w, "theorem" | "lemma")); w.next()?; w.next().map(|n| n.trim_end_matches(':').to_string()) }).unwrap_or("Lean".into()) } else { cut(input.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim(), 70) };
         Project { id: format!("{t:x}"), title, chat: vec![Line { who: "user".into(), text: input.clone(), ..Default::default() }], input, lang, pasted, settled: pasted, goal: "goal".into(), ..Default::default() }
     }
-    /// Bài mới kèm tệp. Tệp chữ vào thẳng đề; gõ lời kèm tệp Lean thì đó vẫn là đề bằng lời.
     pub fn with(text: &str, lang: usize, files: &[String]) -> Result<Project, String> {
         let (input, media) = super::files::join(text, files)?;
         let mut p = Project::new(input, lang);
@@ -62,7 +45,6 @@ impl Project {
         p.files = media;
         Ok(p)
     }
-    /// Đổi lời giải sang thứ tiếng `lang`. Trả về true nếu chưa có sẵn, phải viết mới.
     pub fn speak(&mut self, lang: usize) -> bool {
         if self.lang == lang { return false }
         let now = std::mem::take(&mut self.text);
@@ -76,15 +58,12 @@ impl Project {
         miss
     }
     pub fn open(id: &str) -> Option<Project> { let mut p = Project::load(&parse(&std::fs::read_to_string(root().join(id).join("project.json")).ok()?)?); p.id = id.into(); id.chars().all(|c| c.is_ascii_hexdigit()).then_some(p) }
-    /// Mọi ý đã được chứng minh và kiểm lại, bằng Lean hoặc bằng bộ giải hình.
     pub fn solved(&self) -> bool { if self.geo.is_empty() { self.graph.solved() } else { self.geo.iter().all(|g| g.checked > 0) } }
-    /// Các bước bài này đi qua; bài hình không có bổ đề, chia nhỏ và rút gọn.
     pub fn path(&self) -> &'static [usize] { if self.geo.is_empty() && self.geometry != Some(true) { &[0, 1, 2, 3, 4, 5] } else { &[0, 1, 5] } }
     pub fn dir(&self) -> PathBuf { root().join(&self.id) }
     pub fn say(&mut self, who: &str, kind: &str, text: &str) { self.log.push(Line { who: who.into(), kind: kind.into(), text: cut(text, 6000) }); if self.log.len() > LOG { self.log.drain(..LOG / 4); } }
     pub fn save(&self) -> std::io::Result<()> { store::put(&self.dir().join("project.json"), self.dump().dump().as_bytes()) }
     pub fn delete(&self) { if !self.id.is_empty() && self.id.chars().all(|c| c.is_ascii_hexdigit()) { let _ = std::fs::remove_dir_all(self.dir()); } }
-    /// Mọi bài đã lưu, mới nhất trước. Tệp hỏng thì bỏ qua.
     pub fn all() -> Vec<Project> {
         let mut v: Vec<Project> = std::fs::read_dir(root()).into_iter().flatten().flatten().filter_map(|e| Project::open(&e.file_name().to_string_lossy())).collect();
         v.sort_by(|a, b| (b.id.len(), &b.id).cmp(&(a.id.len(), &a.id)));
@@ -110,12 +89,10 @@ impl Project {
         let lines = |k: &str| -> Vec<Line> { v.get(k).list().iter().map(|l| { let g = |i: usize| l.list().get(i).map_or("", |x| x.str()).to_string(); Line { who: g(0), kind: g(1), text: g(2) } }).collect() };
         let strs = |v: &V| -> Vec<String> { v.list().iter().map(|x| x.str().into()).collect() };
         let nums = |v: &V| -> Vec<f32> { v.list().iter().map(|x| x.num().unwrap_or(0.0) as f32).collect() };
-        // Nét sai số lượng thì bỏ, để giao diện khỏi phải kiểm.
         let marks = |v: &V| -> Vec<Mark> { v.list().iter().filter_map(|m| { let l = m.list(); Some(Mark { look: l.first()?.num()? as u8, at: nums(l.get(1)?) }) }).filter(|m| matches!(m.at.len(), 3 | 4 | 6)).collect() };
         let two = |v: Option<&V>| -> [f32; 2] { v.and_then(|v| nums(v).try_into().ok()).unwrap_or_default() };
         let at = |v: &V, i: usize| v.list().get(i).map_or("", |x| x.str()).to_string();
         let part = |g: &V| Part { state: g.s("state").into(), given: strs(g.get("given")), goal: g.s("goal").into(), hints: strs(g.get("hints")), place: strs(g.get("place")), at: g.get("at").list().iter().map(|a| { let l = a.list(); [0, 1].map(|i| l.get(i).and_then(V::num).unwrap_or(0.0)) }).collect(), extra: g.get("extra").list().iter().map(|e| (at(e, 0), at(e, 1))).collect(), dots: g.get("dots").list().iter().map(|d| Dot { name: at(d, 0), at: two(d.list().get(1)), tag: two(d.list().get(2)), new: d.list().get(3) == Some(&V::Bool(true)) }).collect(), marks: marks(g.get("marks")), rows: g.get("rows").list().iter().map(|r| Row { no: at(r, 0), claim: at(r, 1), rule: at(r, 2), uses: at(r, 3), marks: r.list().get(4).map_or(vec![], &marks) }).collect(), checked: g.i("checked").max(0) as usize };
-        // Bài của bản cũ chưa có chat: đề là tin đầu tiên, và đã chốt.
         let old = !v.has("chat");
         let text = |t: &V| Text { title: t.s("title").into(), subtitle: t.s("subtitle").into(), intro: t.s("intro").into(), cards: cards(t.get("cards")), proof: cards(t.get("proof")) };
         Project { id: String::new(), title: s("title"), input: s("input"), lang: n("lang").min(3), pasted: v.b("pasted"), goal: if s("goal").is_empty() { "goal".into() } else { s("goal") }, stage: n("stage").min(STAGES), running: false, error: s("error"), note: s("note"), issues: v.get("issues").list().iter().map(|x| x.str().into()).collect(), claim: s("claim"), code: s("code"), before: n("before"), after: n("after"), spent: n("spent") as u64, model: s("model"), graph: Graph::load(v.get("graph")),
@@ -123,11 +100,8 @@ impl Project {
             log: lines("log"), chat: if old { vec![Line { who: "user".into(), text: s("input"), ..Default::default() }] } else { lines("chat") }, settled: old || v.b("settled"), talking: false, geometry: match v.get("geometry") { V::Bool(b) => Some(*b), _ => None }, geo: v.get("geo").list().iter().map(part).collect(), until: n("until"), checked: v.b("checked") }
     }
 }
-/// Tin của người dùng kèm tên các tệp ảnh, PDF.
 pub fn shown(s: &str, media: &[String]) -> String { std::iter::once(s.to_string()).filter(|s| !s.is_empty()).chain(media.iter().map(|f| format!("[{}]", super::files::name(f)))).collect::<Vec<_>>().join("\n") }
-/// Người dùng dán thẳng mã Lean thay vì viết đề.
 pub fn is_lean(s: &str) -> bool { let p = super::lean::plain(s); p.contains(":=") && p.lines().any(|l| l.split_whitespace().take(3).any(|w| matches!(w, "theorem" | "lemma"))) }
-/// Mọi chỗ `[[tên|chữ]]` trong một đoạn văn.
 pub fn links(s: &str) -> Vec<(&str, &str)> { let (mut o, mut r) = (vec![], s); while let Some(i) = r.find("[[") { r = &r[i + 2..]; let Some(j) = r.find("]]") else { break }; o.push(r[..j].split_once('|').unwrap_or((&r[..j], &r[..j]))); r = &r[j + 2..]; } o }
 
 #[cfg(test)]
@@ -150,7 +124,7 @@ mod tests { use super::*;
     #[test] fn speaks_other_languages() {
         let mut p = Project { lang: 3, stage: STAGES, ..Default::default() };
         p.text.title = "Tổng".into();
-        assert!(!p.speak(3) && p.speak(0) && p.stage == STAGES - 1 && p.text.title == "Tổng"); // chưa viết xong thì vẫn xem được bản cũ
+        assert!(!p.speak(3) && p.speak(0) && p.stage == STAGES - 1 && p.text.title == "Tổng");
         (p.text.title, p.stage) = ("Sum".into(), STAGES);
         assert!(!p.speak(3) && p.text.title == "Tổng" && p.title == "Tổng" && !p.speak(0) && p.text.title == "Sum" && p.stage == STAGES);
     }

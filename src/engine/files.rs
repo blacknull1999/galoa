@@ -1,28 +1,23 @@
-//! Tệp người dùng đính kèm. Tệp chữ chép thẳng vào đề; ảnh và PDF thì gửi cho AI chép ra chữ một lần (xem `ai::read`).
 use super::json::V;
 use std::{fs, path::Path};
 
 pub const WORDS: [&str; 7] = ["lean", "tex", "md", "txt", "csv", "json", "bib"];
 pub const MEDIA: [(&str, &str); 6] = [("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("webp", "image/webp"), ("gif", "image/gif"), ("pdf", "application/pdf")];
-/// Các đuôi tệp hiện trong hộp chọn.
 pub fn all() -> Vec<&'static str> { MEDIA.iter().map(|m| m.0).chain(WORDS).collect() }
 pub fn name(p: &str) -> &str { p.rsplit(['/', '\\']).next().unwrap_or(p) }
 pub fn mime(p: &str) -> Option<&'static str> { let e = Path::new(p).extension()?.to_str()?.to_lowercase(); MEDIA.iter().find(|m| m.0 == e).map(|m| m.1) }
-/// Tệp dùng được không; kiểm ngay lúc chọn để khỏi gửi rồi mới hỏng.
 pub fn fits(p: &str) -> Result<(), String> {
     let n = fs::metadata(p).ok().filter(|m| m.is_file()).ok_or_else(|| format!("NO_ATTACH|{}", name(p)))?.len();
     if n > if mime(p).is_some() { 15_000_000 } else { 200_000 } { return Err(format!("BIG_ATTACH|{}", name(p))) }
     if mime(p).is_some() { Ok(()) } else { words(p).map(|_| ()) }
 }
 pub fn words(p: &str) -> Result<String, String> { fs::read(p).map_err(|_| format!("NO_ATTACH|{}", name(p))).and_then(|b| String::from_utf8(b).ok().filter(|s| !s.contains('\0')).ok_or_else(|| format!("BAD_ATTACH|{}", name(p)))).map(|s| s.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string()) }
-/// Cất một tệp từ trình duyệt vào thư mục riêng. Chỉ nhận đuôi trong danh sách và nội dung đúng với đuôi; tên không thể dẫn ra ngoài thư mục.
 pub fn keep(dir: &Path, name_: &str, b: &[u8]) -> Result<std::path::PathBuf, String> {
     let n: String = name(name_).chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).collect();
     let (stem, ext) = n.rsplit_once('.').ok_or_else(|| format!("BAD_ATTACH|{n}"))?;
     let (stem, ext) = (stem.trim_matches(['.', ' ']).chars().take(80).collect::<String>(), ext.to_lowercase());
     let head: &[&[u8]] = match &*ext { "png" => &[b"\x89PNG\r\n\x1a\n"], "jpg" | "jpeg" => &[b"\xff\xd8\xff"], "gif" => &[b"GIF87a", b"GIF89a"], "webp" => &[b"RIFF"], "pdf" => &[b"%PDF-"], _ => &[b""] };
     if !all().contains(&&*ext) || !head.iter().any(|h| b.starts_with(h)) || ext == "webp" && b.get(8..12) != Some(b"WEBP") { return Err(format!("BAD_ATTACH|{n}")) }
-    // Tên thiết bị của Windows như CON, NUL không dùng làm tên tệp được.
     let odd = { let u = stem.split('.').next().unwrap_or("").trim().to_uppercase(); matches!(&*u, "" | "CON" | "PRN" | "AUX" | "NUL") || (u.starts_with("COM") || u.starts_with("LPT")) && u.chars().count() == 4 };
     fs::create_dir_all(dir).map_err(|_| "NO_SAVE")?;
     let p = dir.join(format!("{}.{ext}", if odd { "tep" } else { &stem }));
@@ -30,19 +25,16 @@ pub fn keep(dir: &Path, name_: &str, b: &[u8]) -> Result<std::path::PathBuf, Str
     fits(&p.display().to_string()).inspect_err(|_| { let _ = fs::remove_file(&p); })?;
     Ok(p)
 }
-/// Ghép chữ gõ tay với các tệp chữ; trả về cả những tệp còn phải nhờ AI đọc.
 pub fn join(text: &str, files: &[String]) -> Result<(String, Vec<String>), String> {
     let (media, plain): (Vec<String>, Vec<String>) = files.iter().cloned().partition(|f| mime(f).is_some());
     let mut o = text.trim().to_string();
     for f in &plain { let s = words(f)?; o = if o.is_empty() { s } else { format!("{o}\n\n[{}]\n{s}", name(f)) } }
     Ok((o, media))
 }
-/// Một ảnh hay PDF đã nạp, sẵn để gửi.
 pub struct Media { pub path: String, pub mime: &'static str, pub data: String }
 impl Media {
     pub fn open(p: &str) -> Result<Media, String> { fits(p)?; Ok(Media { path: p.into(), mime: mime(p).ok_or_else(|| format!("BAD_ATTACH|{}", name(p)))?, data: base64(&fs::read(p).map_err(|_| format!("NO_ATTACH|{}", name(p)))?) }) }
     pub fn pdf(&self) -> bool { self.mime == "application/pdf" }
-    /// Dạng của chuẩn Anthropic.
     pub fn block(&self) -> V { crate::obj! { "type" => if self.pdf() { "document" } else { "image" }, "source" => crate::obj! { "type" => "base64", "media_type" => self.mime, "data" => &self.data } } }
 }
 pub fn base64(b: &[u8]) -> String {

@@ -1,4 +1,3 @@
-//! HTTP(S) đi ra bằng WinHTTP: TLS, chứng chỉ và proxy của chính Windows.
 use super::api::*;
 use crate::engine::net::{loopback, Url};
 use std::{ptr::{null, null_mut}, sync::OnceLock};
@@ -10,16 +9,13 @@ fn session() -> H {
     static S: OnceLock<Session> = OnceLock::new();
     S.get_or_init(|| unsafe {
         let h = WinHttpOpen(wide(crate::ID).as_ptr(), 4, null(), null(), 0);
-        // TLS 1.2 trở lên, tự giải nén gzip/deflate, HTTP/2.
         for (o, v) in [(84u32, 0x800u32 | 0x2000), (118, 3), (133, 1)] { WinHttpSetOption(h, o, &v as *const _ as _, 4); }
         Session(h)
     }).0
 }
-/// Một lượt hỏi đáp đang mở.
 pub struct Http { pub status: u32, req: H, conn: H }
 impl Drop for Http { fn drop(&mut self) { unsafe { WinHttpCloseHandle(self.req); WinHttpCloseHandle(self.conn); } } }
 impl Http {
-    /// Gửi và chờ phần đầu của câu trả lời. Không tự chuyển hướng: khoá không được theo sang máy chủ khác.
     pub fn open(method: &str, p: &Url, headers: &[(&str, String)], body: &[u8], timeout_ms: i32) -> Result<Http, String> { unsafe {
         let conn = WinHttpConnect(session(), wide(&p.host).as_ptr(), p.port, 0);
         if conn.is_null() { return Err(format!("NET|{}", p.host)) }
@@ -43,6 +39,5 @@ impl Http {
         b.truncate(n as usize / 2);
         String::from_utf16_lossy(&b)
     } }
-    /// Đọc tiếp phần thân; 0 là hết.
     pub fn read(&mut self, b: &mut [u8]) -> Result<usize, String> { let mut got = 0u32; if unsafe { WinHttpReadData(self.req, b.as_mut_ptr(), b.len() as u32, &mut got) } == 0 { Err("NET".into()) } else { Ok(got as usize) } }
 }

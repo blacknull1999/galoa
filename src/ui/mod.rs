@@ -1,4 +1,3 @@
-//! Giao diện: tự vẽ, chuột, phím. Không đọc tệp, không gọi mạng; muốn gì thì gửi `Cmd` cho `engine`.
 pub mod app;
 pub mod canvas;
 pub mod figure;

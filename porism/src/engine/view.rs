@@ -1,17 +1,12 @@
-//! The figure as the eye sees it: its lines, their directions, its circles, what is drawn.
-
 use super::figure::{PAIR, at, nvars};
 use super::problem::{MAXP, Pred, Problem, Vec2};
 use super::sketch::remainder;
 
-/// Pictures of the same figure: what holds on all of them is taken to hold in general.
 pub const MOVES: usize = 2;
-/// How far from true a fact may be on a picture of size 1.
 pub const TOL: f64 = 1e-9;
 pub const CIRCLES: usize = 128;
 pub const DEG: f64 = 180.0 / std::f64::consts::PI;
 
-/// A set of points, by number.
 pub type Mask = u64;
 
 pub fn bit(m: Mask, i: usize) -> bool {
@@ -31,7 +26,6 @@ pub fn mask(points: &[usize]) -> Mask {
 pub fn gap180(x: f64) -> f64 {
     remainder(x, 180.0).abs()
 }
-/// Twice the area of a triangle, with a sign.
 pub fn area2(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
@@ -39,7 +33,6 @@ pub fn area2(a: Vec2, b: Vec2, c: Vec2) -> f64 {
 #[derive(Clone, Copy)]
 pub struct Ring {
     pub on: Mask,
-    /// a point of the figure
     pub centre: Option<usize>,
     pub drawn: bool,
     pub c: [Vec2; MOVES],
@@ -48,13 +41,9 @@ pub struct Ring {
 
 #[derive(Clone)]
 pub struct Line {
-    /// all points on it
     pub on: Mask,
-    /// two of them, far apart
     pub end: [usize; 2],
-    /// whether it is drawn
     pub seen: bool,
-    /// class of parallel lines
     pub way: usize,
 }
 
@@ -63,13 +52,11 @@ pub struct View<'a> {
     pub n: usize,
     pub hidden: Mask,
     pub at: [Vec<Vec2>; MOVES],
-    /// the size of the figure
     pub unit: f64,
     dir: [Vec<f64>; MOVES],
     len: [Vec<f64>; MOVES],
     pub drawn: Vec<[bool; MAXP]>,
     pub lines: Vec<Line>,
-    /// a line of each class of parallels, by direction
     pub ways: Vec<usize>,
     line_of: Vec<[Option<u16>; MAXP]>,
     pub rings: Vec<Ring>,
@@ -141,10 +128,7 @@ impl<'a> View<'a> {
         points.iter().any(|&i| bit(self.hidden, i))
     }
 
-    // ---------- what is drawn ----------
 
-    /// Draws segments, or circles: those in the text if there is one, otherwise those that the
-    /// constructions name.
     pub fn draw(&mut self, text: Option<&str>, circles: bool) {
         match text {
             Some(text) => self.draw_given(text, circles),
@@ -164,7 +148,6 @@ impl<'a> View<'a> {
         let p = self.p;
         for (k, c) in p.clauses.iter().enumerate() {
             for q in c.calls() {
-                // the sides of a polygon that starts the figure
                 if q.narg == c.npt && q.narg > 1 {
                     let a = q.args();
                     for (i, &x) in a.iter().enumerate() {
@@ -186,7 +169,6 @@ impl<'a> View<'a> {
     }
 
     fn draw_named_circles(&mut self) {
-        // the centre and a point, or three points
         const ROUND: [(&str, &[usize]); 7] = [
             ("on_circle", &[1, 2]),
             ("circle", &[0, 1]),
@@ -203,8 +185,6 @@ impl<'a> View<'a> {
         }
     }
 
-    /// "a b, c d e, o (f)": a segment, the circle through three points, the circle around o through
-    /// f.
     fn draw_given(&mut self, text: &str, circles: bool) {
         for item in text.split(',') {
             let words = item.split([' ', '(', ')']).filter(|w| !w.is_empty());
@@ -218,7 +198,6 @@ impl<'a> View<'a> {
         }
     }
 
-    /// Two points are the centre and a point of the circle, three are on it.
     fn draw_ring(&mut self, q: &[usize]) {
         let o = match *q {
             [centre, a] => {
@@ -249,7 +228,6 @@ impl<'a> View<'a> {
         }
     }
 
-    // ---------- circles ----------
 
     fn circumcircle(&self, i: usize, j: usize, k: usize) -> Option<Ring> {
         let (mut centre, mut radius) = ([Vec2::default(); MOVES], [0.0; MOVES]);
@@ -322,7 +300,6 @@ impl<'a> View<'a> {
         }
     }
 
-    // ---------- lines ----------
 
     fn flat(&self, i: usize, j: usize, k: usize) -> bool {
         self.at.iter().all(|q| {
@@ -340,7 +317,6 @@ impl<'a> View<'a> {
         let mut far = 0.0;
         for b in list(on) {
             for a in list(on).take_while(|&a| a < b) {
-                // directions should be sharp on all pictures
                 let shortest = self.shortest(a, b);
                 if shortest < 1e-6 * self.unit {
                     continue;
@@ -357,7 +333,6 @@ impl<'a> View<'a> {
         self.lines.push(line);
     }
 
-    /// The direction of line l, 0 to 180 degrees.
     pub fn way_of(&self, d: usize, l: usize) -> f64 {
         let [a, b] = self.lines[l].end;
         self.dir[d][v(a, b)]
@@ -368,7 +343,6 @@ impl<'a> View<'a> {
         (0..MOVES).all(|d| off(d) <= 60.0 * TOL)
     }
 
-    /// Lines by direction, so that parallels are neighbours.
     fn find_ways(&mut self) {
         let mut order: Vec<usize> = (0..self.lines.len()).collect();
         order.sort_by(|&i, &j| self.way_of(0, i).total_cmp(&self.way_of(0, j)));
@@ -388,10 +362,7 @@ impl<'a> View<'a> {
         }
     }
 
-    // ---------- what the eye prefers ----------
 
-    /// 1 if the segment is drawn, a little less if it lies on a drawn line, half if it is not
-    /// visible.
     pub fn sight(&self, a: usize, b: usize) -> f64 {
         if self.drawn[a][b] {
             1.0
@@ -402,8 +373,6 @@ impl<'a> View<'a> {
         }
     }
 
-    /// The two points that name a line best: drawn, visible, early in the alphabet; and how well one
-    /// sees them.
     pub fn name_line(&self, l: usize, must: Option<usize>) -> (f64, usize, usize) {
         let (mut best, mut name) = (-9.0, (0.0, 0, 0));
         let on = self.lines[l].on;
@@ -424,13 +393,11 @@ impl<'a> View<'a> {
         name
     }
 
-    /// An angle at p from a to b, as the eye measures it: 0 to 180 degrees.
     pub fn opening(&self, d: usize, p: usize, a: usize, b: usize) -> f64 {
         let (o, u, v) = (self.at[d][p], self.at[d][a], self.at[d][b]);
         area2(o, u, v).abs().atan2((u - o).dot(v - o)) * DEG
     }
 
-    /// The points that a line shows on either side of p, the best of each side.
     pub fn arms(&self, l: usize, p: usize) -> Vec<usize> {
         let mut best = [(-1.0, None); 2];
         let (o, [s, e]) = (self.at[0][p], self.lines[l].end.map(|i| self.at[0][i]));
@@ -444,7 +411,6 @@ impl<'a> View<'a> {
         best.into_iter().filter_map(|b| b.1).collect()
     }
 
-    /// The lines through p that a second point marks.
     pub fn spokes(&self, p: usize, seen: bool) -> Vec<usize> {
         if bit(self.hidden, p) {
             return vec![];

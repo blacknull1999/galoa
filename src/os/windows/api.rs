@@ -1,4 +1,3 @@
-//! Khai báo tay các hàm Windows dùng tới, để không cần crate nào.
 #![allow(non_snake_case, clippy::upper_case_acronyms)]
 use std::ffi::c_void;
 pub type H = *mut c_void;
@@ -64,7 +63,6 @@ pub type WndProc = unsafe extern "system" fn(H, u32, usize, isize) -> isize;
     pub fn WinHttpReadData(r: H, b: *mut u8, n: u32, got: *mut u32) -> i32;
     pub fn WinHttpCloseHandle(h: H) -> i32;
 }
-/// Hàm thứ `i` trong bảng hàm của một đối tượng COM.
 pub unsafe fn f<T: Copy>(o: H, i: usize) -> T { std::mem::transmute_copy(&*(*(o as *const *const *const c_void)).add(i)) }
 pub unsafe fn free(o: H) { if !o.is_null() { f::<unsafe extern "system" fn(H) -> u32>(o, 2)(o); } }
 pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> { use std::os::windows::ffi::OsStrExt; s.as_ref().encode_wide().chain([0]).collect() }

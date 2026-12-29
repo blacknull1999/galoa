@@ -1,5 +1,3 @@
-//! Text in, proof out.
-
 use super::field::Fe;
 use super::figure::Figure;
 use super::problem::{Drawing, Problem, Vec2};
@@ -11,14 +9,10 @@ pub struct Answer {
     pub status: &'static str,
     pub attempts: u64,
     pub seconds: f64,
-    /// the clauses of the points that were added
     pub auxiliary: Vec<String>,
-    /// the proof in JSON
     pub proof: Option<String>,
 }
 
-/// Closes the figure while recording and writes the shortest proof over a few diagrams. If `near`,
-/// they are all next to the first.
 fn write_proof(name: &str, d: &Drawing, rules: u8, drafts: usize, near: bool) -> Option<String> {
     let p = &d.p;
     let goal = p.goal.as_ref()?;
@@ -38,7 +32,6 @@ fn write_proof(name: &str, d: &Drawing, rules: u8, drafts: usize, near: bool) ->
         let proof = Proof::find(&f, goal)?;
         Some((proof.weight(), proof.json(name, p, &f)))
     };
-    // the first of the lightest
     let found: Vec<_> = std::thread::scope(|s| {
         let draft = &draft;
         let work: Vec<_> = (0..drafts).map(|i| s.spawn(move || draft(i))).collect();
@@ -47,7 +40,6 @@ fn write_proof(name: &str, d: &Drawing, rules: u8, drafts: usize, near: bool) ->
     found.into_iter().min_by_key(|f| f.0).map(|f| f.1)
 }
 
-/// A diagram is used only if the goal is true on it, so when there is none, look again without.
 fn status(p: &Problem, r: &Outcome) -> &'static str {
     if r.solved {
         return "proved";
@@ -61,7 +53,6 @@ fn status(p: &Problem, r: &Outcome) -> &'static str {
     if sketch::problem(&p, &mut rng, 2000, 10).is_some() { "false" } else { "no diagram" }
 }
 
-/// `drafts`: the number of proofs to write before keeping the shortest; 0 returns only the outcome.
 pub fn solve(name: &str, text: &str, o: &Options, drafts: usize) -> Result<Answer, String> {
     let p = Problem::parse(text)?;
     if p.goal.is_none() {

@@ -1,12 +1,8 @@
-//! Trang web của app: người khác mở bằng trình duyệt, còn mọi việc vẫn chạy trên máy này, chung phần xử lý và danh sách bài với cửa sổ.
-//! Chỉ nghe ở 127.0.0.1; `ssh` tới VPS hoặc `cloudflared` mang nó ra ngoài. Đường dẫn có mã ngẫu nhiên, mỗi lần bật một mã khác, tự tắt sau một ngày.
-//! Trình duyệt chỉ được làm đúng những việc trong `order`: không đụng tới agent, khoá, cài đặt máy, và không xoá được bài.
 use crate::{engine::{files, json::{parse, V}, log, markdown, paper::tex, proc, project::{Project, STAGES}, store, tools, Cmd, Event}, os, ui::{font::Fonts, lang, paper, sheet::Sheet}};
 use std::{collections::{HashMap, VecDeque}, io::{BufRead, BufReader, Read, Write}, net::{Shutdown, TcpListener, TcpStream}, process::Stdio, sync::{atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst}, mpsc::{channel, Receiver, RecvTimeoutError, Sender}, Arc, Condvar, Mutex, MutexGuard}, thread::spawn, time::{Duration, Instant}};
 
 const PORT: u16 = 8711;
 const DAY: Duration = Duration::from_secs(24 * 3600);
-/// Nhiều kết nối nhất cùng lúc, chữ dài nhất của một tin, tệp nặng nhất.
 const CROWD: usize = 48;
 const LONG: usize = 100_000;
 const HEAVY: usize = 15_000_000;
@@ -15,10 +11,8 @@ const JS: &[u8] = include_bytes!("../assets/web/page.js");
 const WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.wasm"));
 const FONTS: [&[u8]; 5] = [include_bytes!("../assets/web/0.gz"), include_bytes!("../assets/web/1.gz"), include_bytes!("../assets/web/2.gz"), include_bytes!("../assets/web/3.gz"), include_bytes!("../assets/web/4.gz")];
 
-/// Bản mới nhất của mọi bài, kèm số lần sửa. Bài cũ nhất đứng đầu.
-struct Hall { list: Mutex<(u64, Vec<(u64, Arc<Project>)>)>, bell: Condvar, /** Lần bật thứ mấy; đổi là mọi kết nối cũ tự đóng. */ turn: AtomicU64, crowd: AtomicUsize }
+struct Hall { list: Mutex<(u64, Vec<(u64, Arc<Project>)>)>, bell: Condvar, turn: AtomicU64, crowd: AtomicUsize }
 static HALL: Hall = Hall { list: Mutex::new((0, vec![])), bell: Condvar::new(), turn: AtomicU64::new(0), crowd: AtomicUsize::new(0) };
-/// Báo cho các luồng ghi. Cầm khoá một nhịp để tin không rơi đúng lúc luồng ghi sắp ngủ.
 fn ring() { drop(hold(&HALL.list)); HALL.bell.notify_all(); }
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 impl Hall {
@@ -33,7 +27,6 @@ impl Hall {
     }
     fn find(&self, id: &str) -> Option<Arc<Project>> { hold(&self.list).1.iter().find(|x| x.1.id == id).map(|x| x.1.clone()) }
 }
-/// Đứng giữa cửa sổ và phần xử lý: nghe mọi kết quả, và nhận riêng lệnh bật tắt trang web.
 pub fn join((to, from): (Sender<Cmd>, Receiver<Event>), wake: fn()) -> (Sender<Cmd>, Receiver<Event>) {
     let ((tx, jobs), (out, rx)) = (channel::<Cmd>(), channel());
     let up = out.clone();
@@ -48,7 +41,6 @@ pub fn join((to, from): (Sender<Cmd>, Receiver<Event>), wake: fn()) -> (Sender<C
 fn shut() { HALL.turn.fetch_add(1, SeqCst); ring(); }
 fn on(turn: u64) -> bool { HALL.turn.load(SeqCst) == turn }
 
-/// Mở cổng, rồi mở đường ra ngoài qua VPS hoặc `cloudflared`.
 fn open(tx: Sender<Cmd>, tell: impl Fn(Event) + Send + Clone + 'static) {
     let turn = HALL.turn.fetch_add(1, SeqCst) + 1;
     let l = match TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind("127.0.0.1:0")) { Ok(l) => l, Err(e) => { tell(Event::Web(false, String::new())); return tell(Event::Failed(e.to_string())) } };
@@ -61,7 +53,6 @@ fn open(tx: Sender<Cmd>, tell: impl Fn(Event) + Send + Clone + 'static) {
         let vps = proc::which("ssh").and_then(|_| Vps::read(&std::fs::read_to_string(key("galoa.vps")).ok()?));
         if vps.is_none() && proc::which("cloudflared").is_none() { tell(Event::Web(true, format!("http://127.0.0.1:{port}/{code}/"))); tell(Event::Failed("NO_TUNNEL".into())); while going(turn, from) { nap(300) } }
         let mut bad = 0;
-        // Đứt thì nối lại. Qua VPS liên kết giữ nguyên, qua Cloudflare là liên kết mới.
         while going(turn, from) {
             let mut w = Way { vps: vps.clone(), ..Way::default() };
             ride(&mut w, port, &code, turn, from, &tell);
@@ -71,26 +62,21 @@ fn open(tx: Sender<Cmd>, tell: impl Fn(Event) + Send + Clone + 'static) {
             let rest = Instant::now();
             while going(turn, from) && rest.elapsed().as_secs() < 5 { nap(200) }
         }
-        // Hết ngày thì tự tắt.
         if on(turn) { shut(); log::add("web", "off after a day"); tell(Event::Web(false, String::new())) }
     });
 }
 fn going(turn: u64, from: Instant) -> bool { on(turn) && from.elapsed() < DAY }
 fn nap(ms: u64) { std::thread::sleep(Duration::from_millis(ms)) }
-/// Tệp cạnh khoá SSH của người dùng: `galoa` (khoá), `galoa.vps` (địa chỉ), `galoa.hosts` (khoá của VPS).
 fn key(name: &str) -> std::path::PathBuf { std::path::PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()).join(".ssh").join(name) }
-/// VPS chỉ chuyển tiếp: `tên@máy https://địa-chỉ`.
 #[derive(Clone)] struct Vps { login: String, url: String }
 impl Vps {
     fn read(s: &str) -> Option<Vps> { let mut w = s.split_whitespace(); let (l, u) = (w.next()?, w.next()?); (l.contains('@') && !l.starts_with('-') && u.starts_with("https://")).then(|| Vps { login: l.into(), url: u.trim_end_matches('/').into() }) }
-    /// Chạy ngay trong `.ssh` nên chỉ cần tên tệp: đường dẫn có dấu nháy thì `ssh` của Git không đọc được. Chỉ dùng đúng một khoá, và chỉ nối tới VPS có khoá đã ghi.
     fn args(&self, port: u16) -> Vec<String> {
         let o = ["BatchMode=yes", "IdentitiesOnly=yes", "ForwardAgent=no", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ServerAliveCountMax=3", "ConnectTimeout=15", "StrictHostKeyChecking=yes", "IdentityFile=galoa", "UserKnownHostsFile=galoa.hosts"];
         o.iter().flat_map(|o| ["-o", o]).chain(["-F", "none", "-v", "-N", "-T", "-R", &format!("127.0.0.1:{PORT}:127.0.0.1:{port}"), &self.login]).map(String::from).collect()
     }
 }
-/// Một lần mở đường ra ngoài: `ssh` tới VPS nếu có, không thì `cloudflared`.
-#[derive(Default)] struct Way { vps: Option<Vps>, link: String, up: bool, bad: u32, /** Lỗi gần nhất nó in ra. */ why: String }
+#[derive(Default)] struct Way { vps: Option<Vps>, link: String, up: bool, bad: u32, why: String }
 impl Way {
     fn start(&self, port: u16) -> std::io::Result<std::process::Child> {
         let mut c = proc::quiet(&proc::which(if self.vps.is_some() { "ssh" } else { "cloudflared" }).ok_or(std::io::ErrorKind::NotFound)?);
@@ -98,14 +84,12 @@ impl Way {
         if let Some(v) = &self.vps {
             c.current_dir(key("")).args(v.args(port));
         } else {
-            // Cấu hình riêng của máy có thể đổi hướng đường hầm, nên trỏ vào một tệp trống.
             let cfg = store::dir().join("web").join("cloudflared.yml");
             let _ = store::put(&cfg, b"");
             c.arg("tunnel").arg("--config").arg(&cfg).args(["--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")]);
         }
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
     }
-    /// Nghe một dòng nó in ra. Chỉ đưa liên kết khi đã nối xong, không thì người nhận mở ra trang lỗi.
     fn hear(&mut self, s: &str, code: &str) -> Option<Event> {
         let s = s.trim();
         if let Some(v) = &self.vps {
@@ -116,7 +100,6 @@ impl Way {
             if let Some(e) = s.split(" ERR ").nth(1) { self.why = e.trim().chars().take(200).collect() }
             if self.up { return None }
             if let Some(u) = public(s) { self.link = format!("{u}/{code}/") }
-            // Trượt hai lần thì báo một lần; cloudflared vẫn tự thử lại, nối được là liên kết hiện ra.
             if s.contains(" ERR ") && !self.link.is_empty() { self.bad += 1; if self.bad == 2 { return Some(Event::Failed("BLOCKED".into())) } }
             if !s.contains("Registered tunnel connection") || self.link.is_empty() { return None }
         }
@@ -124,13 +107,11 @@ impl Way {
         Some(Event::Web(true, self.link.clone()))
     }
 }
-/// Giữ một đường ra tới khi tắt, hết ngày hoặc nó đứt.
 fn ride(w: &mut Way, port: u16, code: &str, turn: u64, from: Instant, tell: &impl Fn(Event)) {
     let job = os::Job::new();
     let mut ch = match w.start(port) { Ok(c) => c, Err(e) => { w.why = e.to_string(); return } };
     job.add(&ch);
     let ((tx, rx), r) = (channel(), ch.stderr.take());
-    // Đọc hết những gì nó in, không thì nó đứng chờ.
     spawn(move || for s in r.into_iter().flat_map(|r| BufReader::new(r).split(b'\n').map_while(Result::ok)) { if tx.send(String::from_utf8_lossy(&s).into_owned()).is_err() { break } });
     while going(turn, from) {
         match rx.recv_timeout(Duration::from_millis(300)) { Ok(s) => if let Some(e) = w.hear(&s, code) { tell(e) }, Err(RecvTimeoutError::Timeout) => if !matches!(ch.try_wait(), Ok(None)) { break }, Err(_) => break }
@@ -139,9 +120,7 @@ fn ride(w: &mut Way, port: u16, code: &str, turn: u64, from: Instant, tell: &imp
     let _ = ch.kill();
     let _ = ch.wait();
 }
-/// Địa chỉ công khai trong một dòng của `cloudflared`.
 fn public(s: &str) -> Option<String> { let r = &s[s.find("https://")? + 8..]; let h: String = r.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.')).collect(); (h.ends_with(".trycloudflare.com") && h != "api.trycloudflare.com").then(|| format!("https://{h}")) }
-/// Tệp người dùng web gửi hôm trước không còn cần: AI đã chép ra chữ từ lúc nhận.
 fn sweep() { for e in std::fs::read_dir(store::dir().join("web")).into_iter().flatten().flatten() { if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t > DAY)) { let p = e.path(); let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }; } } }
 
 fn listen(l: TcpListener, code: String, tx: Sender<Cmd>, turn: u64) {
@@ -153,7 +132,6 @@ fn listen(l: TcpListener, code: String, tx: Sender<Cmd>, turn: u64) {
         spawn(move || { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&mut s, &code, tx, turn))); HALL.crowd.fetch_sub(1, SeqCst); });
     });
 }
-/// Một yêu cầu: cách gọi, đường dẫn, phần đầu, và phần thân đã tới sớm.
 struct Ask { way: String, path: String, heads: Vec<(String, String)>, early: Vec<u8> }
 impl Ask {
     fn read(s: &mut TcpStream) -> Option<Ask> {
@@ -173,7 +151,6 @@ impl Ask {
         Some(Ask { way: first.next()?.into(), path: first.next()?.into(), heads: l.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.to_lowercase(), v.trim().into())).collect(), early: got.split_off(end + 4) })
     }
     fn head(&self, k: &str) -> &str { self.heads.iter().find(|h| h.0 == k).map_or("", |h| &h.1) }
-    /// Phần thân, tới hạn mức thì thôi.
     fn body(&mut self, s: &mut TcpStream, most: usize) -> Option<Vec<u8>> {
         let want: usize = self.head("content-length").parse().ok().filter(|n| *n <= most)?;
         let mut b = std::mem::take(&mut self.early);
@@ -183,9 +160,7 @@ impl Ask {
         Some(b)
     }
 }
-/// So hết mọi chữ để thời gian trả lời không để lộ mã.
 fn same(a: &str, b: &str) -> bool { a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |o, (x, y)| o | (x ^ y)) == 0 }
-/// Chữ `%xx` trong đường dẫn.
 fn unescape(s: &str) -> String { let b = s.as_bytes(); let (mut o, mut i) = (vec![], 0); while i < b.len() { match (b[i], b.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok())) { (b'%', Some(c)) => { o.push(c); i += 3 } (c, _) => { o.push(c); i += 1 } } } String::from_utf8_lossy(&o).into_owned() }
 fn reply(s: &mut TcpStream, code: &str, kind: &str, more: &str, b: &[u8]) -> Option<()> {
     let head = format!("HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Robots-Tag: noindex\r\n{more}\r\n", b.len());
@@ -199,7 +174,6 @@ fn serve(s: &mut TcpStream, code: &str, tx: Sender<Cmd>, turn: u64) -> Option<()
     let none = |s: &mut TcpStream| reply(s, "404 Not Found", "text/plain", "", b"");
     if !same(key, code) { return none(s) }
     let host = q.head("host").to_string();
-    // Trang khác không được nhờ trình duyệt của người dùng gọi vào đây.
     let ours = q.head("origin").split_once("://").is_some_and(|o| o.1 == host);
     const PLAIN: &str = "text/plain; charset=utf-8";
     match (q.way.as_str(), rest) {
@@ -208,7 +182,6 @@ fn serve(s: &mut TcpStream, code: &str, tx: Sender<Cmd>, turn: u64) -> Option<()
         ("GET", "page.wasm") => reply(s, "200 OK", "application/wasm", "Cache-Control: no-cache\r\n", WASM),
         ("GET", f) if f.strip_suffix(".ttf").and_then(|n| n.parse::<usize>().ok()).is_some_and(|i| i < FONTS.len()) => reply(s, "200 OK", "font/ttf", "Content-Encoding: gzip\r\nCache-Control: private, max-age=86400\r\n", FONTS[f[..1].parse::<usize>().ok()?]),
         ("GET", "ws") if ours && q.head("upgrade").eq_ignore_ascii_case("websocket") => {
-            // Gửi trọn trong một lần, không để thành nhiều gói nhỏ.
             s.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept(q.head("sec-websocket-key"))).as_bytes()).ok()?;
             talk(s, std::mem::take(&mut q.early), tx, turn)
         }
@@ -216,7 +189,6 @@ fn serve(s: &mut TcpStream, code: &str, tx: Sender<Cmd>, turn: u64) -> Option<()
             let name = unescape(query.strip_prefix("name=").unwrap_or(""));
             let Some(b) = q.body(s, HEAVY) else {
                 let r = reply(s, "413 Content Too Large", PLAIN, "", format!("BIG_ATTACH|{}", files::name(&name)).as_bytes());
-                // Đọc bỏ phần đang tới một lúc, không thì trình duyệt chỉ thấy đứt kết nối.
                 let _ = (s.shutdown(Shutdown::Write), s.set_read_timeout(Some(Duration::from_secs(2))));
                 let _ = std::io::copy(&mut (&mut *s).take(HEAVY as u64 * 10), &mut std::io::sink());
                 return r;
@@ -229,8 +201,6 @@ fn serve(s: &mut TcpStream, code: &str, tx: Sender<Cmd>, turn: u64) -> Option<()
     }
 }
 
-// ---- WebSocket ----
-/// SHA-1 chỉ để bắt tay theo chuẩn WebSocket, không dùng cho việc bảo mật nào.
 fn sha1(b: &[u8]) -> [u8; 20] {
     let mut h = [0x67452301u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
     let mut m = b.to_vec();
@@ -254,16 +224,13 @@ fn sha1(b: &[u8]) -> [u8; 20] {
     o
 }
 fn accept(key: &str) -> String { files::base64(&sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes())) }
-/// Một khung gửi đi: 1 chữ, 2 dữ liệu, 8 đóng, 9 hỏi thăm, 10 đáp.
 fn frame(kind: u8, b: &[u8]) -> Vec<u8> { let mut o = vec![0x80 | kind]; match b.len() { n if n < 126 => o.push(n as u8), n if n < 65_536 => { o.push(126); o.extend((n as u16).to_be_bytes()) } n => { o.push(127); o.extend((n as u64).to_be_bytes()) } } o.extend(b); o }
-/// Đọc một tin trọn vẹn; tin chia thành nhiều khung thì ghép lại. None là hỏng, quá dài, hoặc đã đóng.
 fn hear(r: &mut impl Read) -> Option<(u8, Vec<u8>)> {
     let (mut kind, mut all) = (0, vec![]);
     loop {
         let mut h = [0u8; 2];
         r.read_exact(&mut h).ok()?;
         let (end, k) = (h[0] & 0x80 != 0, h[0] & 15);
-        // Trình duyệt luôn phải che dữ liệu gửi đi.
         if h[0] & 0x70 != 0 || h[1] & 0x80 == 0 { return None }
         let n = match h[1] & 127 { 126 => { let mut b = [0; 2]; r.read_exact(&mut b).ok()?; u16::from_be_bytes(b) as usize } 127 => { let mut b = [0; 8]; r.read_exact(&mut b).ok()?; usize::try_from(u64::from_be_bytes(b)).ok()? } n => n as usize };
         if n > (LONG * 8).saturating_sub(all.len()) { return None }
@@ -271,7 +238,6 @@ fn hear(r: &mut impl Read) -> Option<(u8, Vec<u8>)> {
         r.read_exact(&mut key).ok()?;
         r.read_exact(&mut b).ok()?;
         for (i, x) in b.iter_mut().enumerate() { *x ^= key[i % 4] }
-        // Khung điều khiển có thể chen giữa một tin dài.
         if k >= 8 { return if end && n < 126 && all.is_empty() { Some((k, b)) } else if k == 8 || n > 125 { None } else { continue } }
         if (k == 0) == (kind == 0) { return None }
         if k > 0 { kind = k }
@@ -279,10 +245,8 @@ fn hear(r: &mut impl Read) -> Option<(u8, Vec<u8>)> {
         if end { return Some((kind, all)) }
     }
 }
-/// Thứ luồng đọc nhờ luồng ghi gửi đi, và bài người dùng đang mở.
 #[derive(Default)] struct Desk { out: VecDeque<Vec<u8>>, open: String, end: bool }
 fn talk(s: &mut TcpStream, early: Vec<u8>, tx: Sender<Cmd>, turn: u64) -> Option<()> {
-    // Luồng ghi hỏi thăm mỗi 20 giây, nên im hẳn một phút là đã mất kết nối.
     s.set_read_timeout(Some(Duration::from_secs(60))).ok()?;
     let _ = s.set_nodelay(true);
     let desk = Arc::new(Mutex::new(Desk::default()));
@@ -310,7 +274,6 @@ fn talk(s: &mut TcpStream, early: Vec<u8>, tx: Sender<Cmd>, turn: u64) -> Option
     let _ = h.join();
     Some(())
 }
-/// Mọi việc trình duyệt được phép nhờ.
 fn order(s: &str, tx: &Sender<Cmd>, desk: &Mutex<Desk>) -> Result<(), String> {
     let v = parse(s).ok_or("SHAPE")?;
     let send = |c| tx.send(c).map_err(|_| "CRASH".to_string());
@@ -325,7 +288,6 @@ fn order(s: &str, tx: &Sender<Cmd>, desk: &Mutex<Desk>) -> Result<(), String> {
         p.save().map_err(|e| e.to_string())?;
         return send(if p.settled { Cmd::Go(p.id) } else { Cmd::Answer(p.id) });
     }
-    // Chỉ nhận mã của bài đang có, nên không thể chỉ tới thư mục khác.
     let p = HALL.find(v.s("id")).ok_or("CRASH")?;
     let id = p.id.clone();
     match v.s("do") {
@@ -336,7 +298,6 @@ fn order(s: &str, tx: &Sender<Cmd>, desk: &Mutex<Desk>) -> Result<(), String> {
         _ => Ok(()),
     }
 }
-/// Đường dẫn thật của một tệp đã nhận: `mã/tên`, và đúng là nằm trong thư mục của trang web.
 fn kept(s: &str) -> Result<String, String> {
     let bad = || format!("NO_ATTACH|{}", files::name(s));
     let (id, n) = s.split_once('/').ok_or_else(bad)?;
@@ -345,9 +306,7 @@ fn kept(s: &str) -> Result<String, String> {
     files::fits(&p).map(|_| p)
 }
 
-/// Những mục của bài mà trang web cần. Đường dẫn tệp, bản dịch cũ và dấu kiểm ở lại máy; diễn biến chỉ gửi khi đang mở bài hoặc bài đang chạy.
 fn view(p: &Project, log: bool) -> V { let V::Obj(o) = p.dump() else { return V::Null }; V::Obj(o.into_iter().filter(|(k, _)| !matches!(k.as_str(), "files" | "told" | "sealed" | "until" | "checked") && (log || k != "log")).collect()) }
-/// Chỉ những gì đã đổi so với bản trình duyệt đang có. Diễn biến dài thêm thì gửi phần thêm.
 fn delta(p: &Project, was: Option<&V>, now: &V) -> V {
     let (mut set, mut more) = (crate::obj! {}, None);
     if let V::Obj(o) = now { for (k, v) in o {
@@ -360,14 +319,12 @@ fn delta(p: &Project, was: Option<&V>, now: &V) -> V {
     if let Some(m) = more { o.set("more", m); }
     o
 }
-/// Lỗi và diễn biến có thể nhắc tới thư mục người dùng; trang web chỉ thấy `~`.
 fn hide(s: String) -> String {
     let Some(h) = std::env::home_dir().map(|h| h.display().to_string()).filter(|h| h.len() > 3) else { return s };
     [h.replace('\\', "\\\\"), h.replace('\\', "\\\\\\\\"), h.replace('\\', "/"), h].iter().fold(s, |s, h| s.replace(h, "~"))
 }
 fn push(w: &mut TcpStream, desk: &Mutex<Desk>, turn: u64) -> Option<()> {
     let mut sent: HashMap<String, (u64, bool, V)> = HashMap::new();
-    // Bản PDF và TeX đã đẩy: dấu của lời văn lúc đó.
     let mut papers: HashMap<String, V> = HashMap::new();
     let mut fonts = Fonts::default();
     let mut beat = Instant::now();
@@ -387,7 +344,6 @@ fn push(w: &mut TcpStream, desk: &Mutex<Desk>, turn: u64) -> Option<()> {
             if sent.get(&p.id).is_some_and(|s| s.0 == *n && s.1 == log) { continue }
             let now = view(p, log);
             let old = sent.get(&p.id);
-            // Bài vừa giải xong trong lúc trang đang mở: đẩy bản in ngay, không đợi mở bài.
             if old.is_some_and(|o| o.2.i("stage") < STAGES as i64) && p.stage >= STAGES { fresh.push(p.id.clone()) }
             let d = delta(p, old.map(|o| &o.2), &now);
             w.write_all(&frame(1, hide(d.dump()).as_bytes())).ok()?;
@@ -402,13 +358,11 @@ fn push(w: &mut TcpStream, desk: &Mutex<Desk>, turn: u64) -> Option<()> {
         }
         if beat.elapsed().as_secs() >= 20 { beat = Instant::now(); w.write_all(&frame(9, &[])).ok()? }
         w.flush().ok()?;
-        // Gom các lần sửa liền nhau thành một tin.
         std::thread::sleep(Duration::from_millis(100));
         let l = hold(&HALL.list);
         if l.0 == seen && l.1.len() == list.len() && on(turn) && { let d = hold(desk); d.out.is_empty() && !d.end && d.open == open } { drop(HALL.bell.wait_timeout(l, Duration::from_secs(1))) }
     }
 }
-/// Dàn bản in trên máy này, đúng bằng bản của cửa sổ app.
 fn print(f: &mut Fonts, p: &Project, pdf: bool) -> Option<Vec<u8>> { lang::within(p.lang, || if pdf { Sheet::new(f, p, true)?.pack(f) } else { Some(tex(&paper::blocks(p), p.lang).into_bytes()) }) }
 
 #[cfg(test)]
@@ -419,7 +373,6 @@ mod tests { use super::*;
         for n in [0, 5, 125, 126, 70_000] { let b = vec![b'x'; n]; assert_eq!(hear(&mut &mask(1, &b, true)[..]), Some((1, b))) }
         let two = [mask(1, b"xin ", false), mask(9, b"", true), mask(0, "chào".as_bytes(), true)].concat();
         assert_eq!(hear(&mut &two[..]), Some((1, "xin chào".into())));
-        // Không che, dài quá, cụt, hoặc nối vào chỗ không có gì.
         for b in [frame(1, b"x"), mask(1, &vec![0; LONG * 8 + 1], true), mask(1, b"abc", true)[..5].to_vec(), mask(0, b"x", true), vec![0x81, 0xff, 255, 255, 255, 255, 255, 255, 255, 255], vec![]] { assert!(hear(&mut &b[..]).is_none()) }
     }
     #[test] fn goes_through_the_vps() {
@@ -429,7 +382,6 @@ mod tests { use super::*;
         let up = "debug1: remote forward success for: listen 127.0.0.1:8711, connect 127.0.0.1:8711\r";
         assert!(matches!(w.hear(up, "ma"), Some(Event::Web(true, l)) if l == "https://a.b/ma/") && w.hear(up, "ma").is_none());
     }
-    /// Máy có thể có nhiều `ssh` (của Windows, của Git), bản nào đứng trước trong PATH cũng phải đọc được lệnh. `-G` chỉ đọc lệnh, không nối đi đâu.
     #[test] fn every_ssh_understands() {
         let v = Vps::read("galoa@1.2.3.4 https://a.b").unwrap();
         assert!(!v.args(1).iter().any(|a| a.contains(['"', '\'', '\\', ' '])));
@@ -477,12 +429,10 @@ mod tests { use super::*;
         assert!(post("markdown", "https://a.vn", "<b>x</b>").ends_with("\r\n\r\n**x**") && post("markdown", "https://b.vn", "x").starts_with("HTTP/1.1 404"));
         assert!(post("file?name=a.exe", "https://a.vn", "MZ").contains("BAD_ATTACH"));
         assert!(go("POST /ma-thu/file?name=a.png HTTP/1.1\r\nHost: a.vn\r\nOrigin: https://a.vn\r\nContent-Length: 99999999\r\n\r\n".into()).contains("BIG_ATTACH"));
-        // Bài lạ, việc lạ: không việc nào tới được phần xử lý.
         let (d, tx) = (Mutex::default(), channel().0);
         for s in ["", "[]", r#"{"do":"halt","id":"../x"}"#, r#"{"do":"key","id":"a"}"#] { assert!(order(s, &tx, &d).is_err(), "{s}") }
         assert!(rx.try_recv().is_err());
     }
-    /// Mở trang web thật với Lean thật và AI giả để thử bằng trình duyệt, không cần cửa sổ app: `GALOA_DATA=<thư mục tạm> GALOA_WEB=<số giây> cargo test stays_open -- --ignored --nocapture`
     #[test] #[ignore] fn stays_open() {
         use crate::engine::fakes::{fake, last, EVEN, GOAL, TOLD};
         assert!(std::env::var_os("GALOA_DATA").is_some(), "đặt GALOA_DATA vào thư mục tạm để không đụng dữ liệu thật");

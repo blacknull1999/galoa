@@ -1,21 +1,13 @@
-//! A figure: its diagram, the candidate facts read off the diagram, and the four systems.
-//!
-//! The diagram is scanned once and lists what is numerically true; the rules then only ask which of
-//! these candidates already follow from the systems.
-
 use super::field::{self as fp, Fe};
 use super::problem::{Fact, MAXP, Pred, Problem, Vec2};
 use super::system::{DIR, LEN, LOG, NSYS, Rel, SQR, System, Term};
 
-/// Leading variables of every system that stand for constants: in DIR, variable 0 is one degree; in
-/// LOG, variables 0-3 are the logarithms of four primes.
 pub const NCONST: usize = 4;
 pub const PRIMES: [i32; NCONST] = [2, 3, 5, 7];
 const EPS: f64 = 1e-7;
 const DEG: f64 = 180.0 / std::f64::consts::PI;
 const NPAIR: usize = MAXP * (MAXP - 1) / 2;
 
-/// The variable of a pair of points; -1 on the diagonal.
 static VAR: [[i16; MAXP]; MAXP] = {
     let mut t = [[-1; MAXP]; MAXP];
     let mut j = 0;
@@ -31,7 +23,6 @@ static VAR: [[i16; MAXP]; MAXP] = {
     t
 };
 
-/// The two points of each pair, the smaller first.
 pub static PAIR: [[u8; 2]; NPAIR] = {
     let mut t = [[0; 2]; NPAIR];
     let (mut j, mut k) = (1, 0);
@@ -66,16 +57,12 @@ pub const USE_SQUARES: u8 = 2;
 #[repr(u8)]
 pub enum Rule {
     Given,
-    /// three points on a line span one direction
     Line,
-    /// equal inscribed angles: four points on a circle
     Circle,
     Isosceles,
     Base,
-    /// direction from a point of a circle to its centre
     Centre,
     OnCircle,
-    /// any two of PA = PB, QA = QB, PQ perpendicular to AB give the third
     Kite,
     Median,
     Aa,
@@ -87,21 +74,16 @@ pub enum Rule {
     Thales,
     Parallel,
     Between,
-    /// equality in the triangle inequality
     Straight,
-    /// a rational ratio of lengths, carried from one system to another
     Scale,
-    /// PQ perpendicular to AB gives PA^2 - PB^2 = QA^2 - QB^2
     Pythagoras,
     Altitude,
     Stewart,
-    /// squared distances fix the place of a point on a line
     Place,
     Power,
     Radical,
     Sines,
     Arcsine,
-    /// two names for the intersection of two curves
     Same,
     Ceva,
 }
@@ -119,7 +101,6 @@ impl Rule {
     }
 }
 
-/// Collinear, m in the middle; `ok`: 1 if the line is known, 2 if the sum of lengths is, too.
 #[derive(Clone, Copy)]
 pub struct Triple {
     pub a: u8,
@@ -127,14 +108,12 @@ pub struct Triple {
     pub b: u8,
     pub ok: u8,
 }
-/// Concyclic.
 #[derive(Clone, Copy)]
 pub struct Quad {
     pub p: [u8; 4],
     pub k12: i8,
     pub k13: i8,
 }
-/// OA = OB
 #[derive(Clone, Copy)]
 pub struct Vee {
     pub o: u8,
@@ -143,7 +122,6 @@ pub struct Vee {
     pub flat: bool,
     pub k: i8,
 }
-/// OA = OB = OC, seen from A
 #[derive(Clone, Copy)]
 pub struct Hub {
     pub o: u8,
@@ -153,7 +131,6 @@ pub struct Hub {
     pub flat: bool,
     pub k: i8,
 }
-/// PA = PB, QA = QB
 #[derive(Clone, Copy)]
 pub struct Kite {
     pub p: u8,
@@ -161,7 +138,6 @@ pub struct Kite {
     pub a: u8,
     pub b: u8,
 }
-/// PQ perpendicular to AB
 #[derive(Clone, Copy)]
 pub struct Cross {
     pub p: u8,
@@ -170,7 +146,6 @@ pub struct Cross {
     pub b: u8,
     pub positive: bool,
 }
-/// Similar triangles.
 #[derive(Clone, Copy)]
 pub struct Twin {
     pub t: [u8; 3],
@@ -179,7 +154,6 @@ pub struct Twin {
     pub k0: i8,
     pub k1: i8,
 }
-/// D on BC, AD bisects the angle at A.
 #[derive(Clone, Copy)]
 pub struct Bisect {
     pub a: u8,
@@ -188,20 +162,17 @@ pub struct Bisect {
     pub d: u8,
     pub k: i8,
 }
-/// Two collinear triples, divided in the same ratio.
 #[derive(Clone, Copy)]
 pub struct Trips {
     pub t: [u8; 3],
     pub u: [u8; 3],
 }
-/// AB^2 : CD^2 = p : q
 #[derive(Clone, Copy)]
 pub struct Gauge {
     pub s: [u8; 4],
     pub p: u8,
     pub q: u8,
 }
-/// AM : MB = p : q
 #[derive(Clone, Copy)]
 pub struct Share {
     pub t: [u8; 3],
@@ -209,8 +180,6 @@ pub struct Share {
     pub q: u8,
     pub upto: u8,
 }
-/// Two equal powers. A power is a segment AB (its square; the last two entries are NONE), or a
-/// point P on the chord AB of a circle centred at O: PA * PB = +-(PO^2 - OA^2).
 #[derive(Clone, Copy)]
 pub struct Power {
     pub i: [u8; 4],
@@ -219,7 +188,6 @@ pub struct Power {
 }
 pub const NONE: u8 = 255;
 
-/// The vertices of a triangle by increasing angle, with the two smaller angles.
 #[derive(Clone, Copy)]
 struct Shape {
     smin: f64,
@@ -246,7 +214,6 @@ pub struct Lists {
 }
 
 impl Lists {
-    /// Makes `to` a copy; its memory is used again.
     fn copy_to(&self, to: &mut Lists) {
         to.triples.clone_from(&self.triples);
         to.quads.clone_from(&self.quads);
@@ -265,7 +232,6 @@ impl Lists {
     }
 }
 
-/// A relation, a list of points or a list of relations, stored in `Steps`.
 #[derive(Clone, Copy)]
 pub struct Range {
     pub at: u32,
@@ -284,7 +250,6 @@ pub struct Step {
     pub premises: Range,
 }
 
-/// What a recording figure has derived, packed tightly.
 #[derive(Default)]
 pub struct Steps {
     pub list: Vec<Step>,
@@ -317,23 +282,17 @@ impl Steps {
 pub struct Figure {
     pub n: usize,
     pub rules: u8,
-    /// keep steps, and apply them level by level
     pub recording: bool,
     rng: u64,
     pub pt: Vec<Vec2>,
-    /// first point at the same place; two names for one place are allowed
     pub loc: Vec<u8>,
-    /// points that share their place with an earlier one
     pub phantoms: usize,
-    /// the unknowns, measured on the diagram; directions in degrees
     pub val: [Vec<f64>; NSYS],
     pub sys: [System; NSYS],
     pub l: Lists,
     pub steps: Steps,
     pub level: u32,
-    /// equations added since creation
     pub added: u64,
-    /// relations that failed the numerical guard; must stay zero
     pub bad: u32,
 }
 
@@ -342,21 +301,18 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS * (a.abs() + b.abs())
 }
 
-/// The nearest integer, a tie to even, for numbers that are not huge; compiles to two additions.
 #[inline(always)]
 fn nearest(x: f64) -> f64 {
     const BIG: f64 = 6_755_399_441_055_744.0;
     (x + BIG) - BIG
 }
 
-/// The k with x = 180 k.
 #[inline(always)]
 fn whole(x: f64) -> Option<i8> {
     let r = nearest(x / 180.0);
     ((x - 180.0 * r).abs() < 1e-5).then_some(r as i8)
 }
 
-/// p : q with small p, q close to x
 fn small_ratio(x: f64, limit: u8) -> Option<(u8, u8)> {
     for d in 1..=limit {
         let n = x * d as f64;
@@ -371,7 +327,6 @@ fn small_ratio(x: f64, limit: u8) -> Option<(u8, u8)> {
     None
 }
 
-/// The square root of a square.
 fn root(p: i32) -> Option<i32> {
     let r = (p as f64).sqrt().round() as i32;
     (r * r == p).then_some(r)
@@ -384,7 +339,6 @@ pub fn rel_equal(a: u8, b: u8, c: u8, d: u8) -> Rel {
     r
 }
 
-/// ab : cd = eg : hi
 pub fn rel_ratio(p: [u8; 8]) -> Rel {
     let mut r = Rel::new(LOG);
     for (k, c) in [1, -1, -1, 1].into_iter().enumerate() {
@@ -397,8 +351,6 @@ fn first_eight(p: &[u8]) -> [u8; 8] {
     std::array::from_fn(|i| p[i])
 }
 
-/// The statement AB^2 : CD^2 = p : q in one of the length systems. LEN can only say it when p and q
-/// are squares, LOG when they have no large prime factor.
 pub fn rel_scale(sys: usize, s: [u8; 4], mut p: i32, mut q: i32) -> Option<Rel> {
     let mut r = Rel::new(sys);
     let (ab, cd) = (var(s[0], s[1]), var(s[2], s[3]));
@@ -462,7 +414,6 @@ impl Figure {
         }
     }
 
-    /// The figure of a problem, with everything that is given.
     pub fn load(p: &Problem, pts: &[Vec2], rules: u8, seed: u64) -> Figure {
         Figure::load_with(p, pts, rules, seed, false)
     }
@@ -477,14 +428,12 @@ impl Figure {
         f
     }
 
-    /// A copy with room for `n` points. It forgets how things were proved: it is for searching.
     pub fn copy(&self, n: usize) -> Figure {
         let mut to = Figure::new(self.rules, 0);
         self.copy_to(n, &mut to);
         to
     }
 
-    /// The same, in the memory of a figure that is not needed any more.
     pub fn copy_to(&self, n: usize, to: &mut Figure) {
         let nv = nvars(n);
         (to.n, to.rules, to.recording, to.rng) = (self.n, self.rules, false, self.rng);
@@ -502,9 +451,7 @@ impl Figure {
         (to.level, to.added, to.bad) = (self.level, self.added, self.bad);
     }
 
-    // ---------- relations ----------
 
-    /// The unknown of system s for the pair ij, at the random solution.
     #[inline(always)]
     pub fn x(&self, s: usize, i: u8, j: u8) -> Fe {
         self.sys[s].x[at(i, j)]
@@ -530,9 +477,6 @@ impl Figure {
         self.loc[i as usize] == self.loc[j as usize]
     }
 
-    /// Directions are known modulo 180 degrees. The diagram fixes the integer multiple, so that the
-    /// system is linear over the rationals and halving an equation is legitimate. Returns whether
-    /// the diagram agrees.
     pub fn angle(&self, r: &mut Rel, degrees: i32) -> bool {
         let s: f64 = r.terms().iter().map(|t| t.c as f64 * self.val[DIR][t.v as usize]).sum();
         let k = ((s - degrees as f64) / 180.0).round();
@@ -565,7 +509,6 @@ impl Figure {
         self.dirs(&[(1, a, b), (-1, c, d)], degrees)
     }
 
-    /// A sum of directions, whole degrees modulo 180.
     pub fn dirs(&self, terms: &[(i32, u8, u8)], degrees: i32) -> Rel {
         let mut r = Rel::new(DIR);
         for &(c, i, j) in terms {
@@ -575,7 +518,6 @@ impl Figure {
         r
     }
 
-    /// The angle at a from ab to ac, plus or minus the angle at p from pq to pr, is zero.
     pub fn corner(&self, [a, b, c]: [u8; 3], [p, q, s]: [u8; 3], sign: i32) -> Rel {
         self.dirs(&[(1, a, c), (-1, a, b), (-sign, p, s), (sign, p, q)], 0)
     }
@@ -614,7 +556,6 @@ impl Figure {
         true
     }
 
-    /// The same, with premises that are only written down when they are kept.
     pub fn derive(
         &mut self,
         r: &Rel,
@@ -626,7 +567,6 @@ impl Figure {
         self.add(r, rule, points, &premises)
     }
 
-    /// Lets the systems know what the last level has found.
     pub fn apply_level(&mut self) {
         for s in self.steps.list.iter().rev().take_while(|s| s.level == self.level) {
             let sys = &mut self.sys[s.claim.sys as usize];
@@ -639,7 +579,6 @@ impl Figure {
         self.level += 1;
     }
 
-    // ---------- reading the diagram ----------
 
     fn flatness(&self, i: u8, j: u8, k: u8) -> f64 {
         let o = self.pt[i as usize];
@@ -649,7 +588,6 @@ impl Figure {
         if m > 0.0 { (u - v) / m } else { 0.0 }
     }
 
-    /// Orientation of a triangle; 0 if collinear.
     pub fn turn(&self, i: u8, j: u8, k: u8) -> i32 {
         let c = self.flatness(i, j, k);
         if c.abs() <= EPS { 0 } else if c > 0.0 { 1 } else { -1 }
@@ -694,7 +632,6 @@ impl Figure {
         self.l.twins.extend(found.into_iter().flatten());
     }
 
-    /// Appends points and lists the candidate facts that involve at least one of them.
     pub fn place(&mut self, pts: &[Vec2]) {
         let first = self.n;
         self.n += pts.len();
@@ -705,12 +642,11 @@ impl Figure {
                 let d = self.pt[j] - self.pt[i];
                 let q = d.dot(d);
                 if q < 1e-16 {
-                    // no rule may use this pair
                     if self.loc[j] == j as u8 {
                         self.loc[j] = self.loc[i];
                         self.phantoms += 1;
                     }
-                    self.pt[j] = self.pt[i]; // exactly, or a triangle on both would not look flat
+                    self.pt[j] = self.pt[i];
                     self.val.iter_mut().for_each(|v| v.push(f64::NAN));
                     continue;
                 }
@@ -743,7 +679,6 @@ impl Figure {
         self.scan_ratios(first);
         self.scan_similar(first);
         self.scan_triples(old);
-        // a new point can also turn an old triangle's side into a bisected one
         for a in first..n {
             for i in 0..old {
                 let t = self.l.triples[i];
@@ -761,7 +696,6 @@ impl Figure {
                 for i in 0..j {
                     let flat = self.flatness(i, j, k).abs();
                     if flat > EPS || self.void(i, j) || self.void(j, k) || self.void(i, k) {
-                        // a line or a thin triangle? do not guess
                         self.bad += (flat > EPS && flat < 10.0 * EPS) as u32;
                         continue;
                     }
@@ -787,7 +721,6 @@ impl Figure {
                 for b in 1..c {
                     let dir = &self.val[DIR];
                     let gap = dir[at(b, d)] - dir[at(b, c)];
-                    // directions from c and from d to the points 0..b
                     let to_c = &dir[at(0, c)..][..b as usize];
                     let to_d = &dir[at(0, d)..][..b as usize];
                     let test = |x: f64, y: f64| {
@@ -825,7 +758,7 @@ impl Figure {
                 if self.void(a, b) {
                     continue;
                 }
-                row.clear(); // points at the same distance from a and b
+                row.clear();
                 for o in (0..n).filter(|&o| o != a && o != b) {
                     if !same(self.len(o, a), self.len(o, b)) {
                         continue;
@@ -846,7 +779,7 @@ impl Figure {
         }
         for o in 0..n {
             for a in (0..n).filter(|&a| a != o) {
-                row.clear(); // points on the circle around o through a
+                row.clear();
                 for b in (0..n).filter(|&b| b != o && b != a) {
                     if !same(self.len(o, a), self.len(o, b)) {
                         continue;
@@ -869,7 +802,6 @@ impl Figure {
         }
     }
 
-    /// Perpendicular pairs, and segments whose squares are in a small ratio.
     fn scan_ratios(&mut self, first: u8) {
         const LANE: usize = 8;
         for v in nvars(first as usize)..nvars(self.n) {
@@ -890,7 +822,6 @@ impl Figure {
                 }
             }
             let x = self.val[SQR][v];
-            // a multiple of all denominators makes small ratios integers
             let whole = |y: f64| {
                 let r = if x >= y { x / y } else { y / x } * 2520.0;
                 (r - nearest(r)).abs() < 3e-3
@@ -942,7 +873,6 @@ impl Figure {
                 self.add_twins(s, t);
             }
         }
-        // merge, old ones first
         let mut all = Vec::with_capacity(shapes.len() + fresh.len());
         let mut rest = fresh.into_iter().peekable();
         for s in shapes {
@@ -955,7 +885,6 @@ impl Figure {
         self.l.shapes = all;
     }
 
-    /// A sees B and C from D's line in the ratio DB : DC.
     fn scan_bisector(&mut self, a: u8, t: Triple) {
         if [t.a, t.m, t.b].contains(&a) || self.turn(a, t.a, t.b) == 0 {
             return;
@@ -970,7 +899,6 @@ impl Figure {
         }
     }
 
-    /// Ratios on the new lines, alone and against each other.
     fn scan_triples(&mut self, old: usize) {
         let ratio = |f: &Figure, t: Triple| f.len(t.a, t.m) / f.len(t.m, t.b);
         let ratios: Vec<f64> = self.l.triples.iter().map(|&t| ratio(self, t)).collect();
@@ -1039,7 +967,6 @@ impl Figure {
         it.sort_by(|a, b| a.w.total_cmp(&b.w));
         for (i, x) in it.iter().enumerate() {
             for y in it[i + 1..].iter().take_while(|y| same(x.w, y.w)) {
-                // two segments are a gauge
                 if (x.fresh || y.fresh) && (x.p[2] != NONE || y.p[2] != NONE) {
                     self.l.powers.push(Power { i: x.p, j: y.p, s: x.s * y.s });
                 }
@@ -1047,13 +974,11 @@ impl Figure {
         }
     }
 
-    // ---------- facts ----------
 
     fn same_angles(&self, p: &[u8]) -> Rel {
         self.dirs(&[(1, p[2], p[3]), (-1, p[0], p[1]), (-1, p[6], p[7]), (1, p[4], p[5])], 0)
     }
 
-    /// Relations of a predicate: all of them must hold.
     pub fn relations(&self, g: &Fact) -> Vec<Rel> {
         let p = g.p;
         let more = |from: usize| p[from..g.n as usize].iter();
@@ -1099,7 +1024,6 @@ impl Figure {
 
     pub fn given(&mut self, h: &Fact) {
         let mut r = self.relations(h);
-        // three points on a line have three equal directions, four on a circle three equal sums
         let p = h.points();
         match h.pred {
             Pred::Coll | Pred::Midp => {
@@ -1118,7 +1042,6 @@ impl Figure {
 
     pub fn knows(&self, g: &Fact) -> bool {
         let p = g.p;
-        // the most frequent questions, without a list
         match g.pred {
             Pred::Para => return self.implies(&self.parallel(p[0], p[1], p[2], p[3])),
             Pred::Perp => return self.implies(&self.perp(p[0], p[1], p[2], p[3])),
@@ -1131,7 +1054,6 @@ impl Figure {
         !r.is_empty() && r.iter().all(|r| self.implies(r))
     }
 
-    /// The field value of a whole number of half-turns.
     pub fn turns(k: i32) -> Fe {
         fp::int(180 * k as i64)
     }

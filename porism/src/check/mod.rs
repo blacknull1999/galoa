@@ -1,23 +1,3 @@
-//! An independent checker for the engine's proofs.
-//!
-//! The checker shares no code with the engine. It does not know the engine's rules and does not read
-//! their names. A proof is a list of claims, each a linear relation between directions, logarithms
-//! of lengths, lengths or squared lengths, and it is accepted only if:
-//!
-//! 1. every hypothesis it uses is a fact of the problem, read again from the problem's text;
-//! 2. every premise is an exact rational combination of earlier claims;
-//! 3. every step is a theorem on its own: the points are moved at random, then corrected by Newton's
-//!    method so that the premises of that one step hold again and nothing else is preserved, and the
-//!    conclusion must still hold to 40 digits;
-//! 4. the goal is an exact rational combination of the claims;
-//! 5. on fresh random diagrams of the whole problem, every claim holds to 40 digits.
-//!
-//! Points 3 and 5 are randomised tests, not formal proofs, but a wrong step has to survive them by
-//! accident. As in AlphaGeometry, a proof is about one configuration, because "equal or
-//! supplementary" is decided by the picture. So the points move by a few percent of the figure, less
-//! if the figure is close to a different configuration, and never by less than a millionth of it: a
-//! false claim would then be off by about that much, or by its square, and not by 10^-40.
-
 mod real;
 pub mod relation;
 
@@ -28,29 +8,22 @@ use relation::{Fraction, Key, Relation, System, statements};
 use std::f64::consts::{PI, TAU};
 
 const TOLERANCE: f64 = 1e-40;
-/// Where the premises have a double root and Newton converges linearly.
 const SLOW: f64 = 1e-18;
-/// Gradients this close to a span add nothing.
 const DEPENDENT: [f64; 2] = [1e-25, 1e-3];
 const MOVES: [f64; 8] = [0.05, 0.02, 0.01, 0.004, 0.001, 0.0002, 0.00002, 0.000002];
-/// Random diagrams that must agree where several families of solutions may cross.
 const CROSSING: usize = 20;
 const DIAGRAMS: usize = 2;
 
 type Point = [Real; 2];
-/// The points of a problem, by number.
 type Diagram = Vec<Point>;
 
-/// What was verified.
 pub struct Report {
     pub hypotheses: usize,
     pub deductions: usize,
     pub diagrams: usize,
 }
 
-// ---------- measuring relations on a diagram ----------
 
-/// A relation ready to be measured: its pairs of points by number, and the sum of its constants.
 struct Form {
     system: System,
     terms: Vec<([usize; 2], Real)>,
@@ -82,14 +55,11 @@ impl Form {
         Ok(f)
     }
 
-    /// The same relation about points that have moved to other places in the list.
     fn renumbered(&self, to: &[usize]) -> Form {
         let terms = self.terms.iter().map(|&([a, b], c)| ([to[a], to[b]], c)).collect();
         Form { system: self.system, terms, constant: self.constant }
     }
 
-    /// How far a diagram is from satisfying the relation. `slope` gets two numbers for each of the
-    /// points `first..`, the gradient; it can be empty. None if two points coincide.
     fn measure(&self, at: &[Point], first: usize, slope: &mut [Real]) -> Option<Real> {
         let mut value = self.constant;
         slope.fill(ZERO);
@@ -132,13 +102,11 @@ impl Form {
         Some(value)
     }
 
-    /// The distance from being true; a large number if two points coincide.
     fn error(&self, at: &[Point]) -> Real {
         self.measure(at, 0, &mut []).map_or(Real::from(1e9), Real::abs)
     }
 }
 
-/// Whether a fact is true on a diagram, as far as double precision can tell.
 pub fn holds(fact: &Fact, points: &[(String, [f64; 2])]) -> Result<bool, String> {
     let names: Vec<String> = points.iter().map(|p| p.0.clone()).collect();
     let at: Diagram = points.iter().map(|p| p.1.map(Real::from)).collect();
@@ -154,9 +122,7 @@ pub fn holds(fact: &Fact, points: &[(String, [f64; 2])]) -> Result<bool, String>
     Ok(true)
 }
 
-// ---------- Newton's method ----------
 
-/// Rows of an orthonormal basis of the gradients, each with the value it should take.
 struct Basis {
     width: usize,
     rows: Vec<Real>,
@@ -172,7 +138,6 @@ impl Basis {
         Basis { width, rows: vec![], targets: vec![] }
     }
 
-    /// Adds a gradient, unless it depends on the others (Gram-Schmidt).
     fn add(&mut self, row: &mut [Real], mut value: Real, dependent: f64) {
         let size = dot(row, row).sqrt().0;
         for (other, &target) in self.rows.chunks(self.width).zip(&self.targets) {
@@ -187,7 +152,6 @@ impl Basis {
         }
     }
 
-    /// The shortest step with the wanted values.
     fn step(&self) -> Vec<Real> {
         let mut out = vec![ZERO; self.width];
         for (row, &target) in self.rows.chunks(self.width).zip(&self.targets) {
@@ -197,12 +161,6 @@ impl Basis {
     }
 }
 
-/// Moves the points `first..first + many` as little as possible until all the relations hold
-/// (Gauss-Newton). Returns the precision that can be expected of their consequences.
-///
-/// A relation that follows from the others has a dependent gradient, and dividing by what rounding
-/// leaves of it throws the points far away. If that happens, the search starts again and passes over
-/// gradients that are nearly dependent; at the end all the relations must hold in either case.
 fn correct(at: &mut [Point], forms: &[&Form], first: usize, many: usize) -> Option<f64> {
     let start = at[first..first + many].to_vec();
     let width = 2 * many;
@@ -237,7 +195,6 @@ fn correct(at: &mut [Point], forms: &[&Form], first: usize, many: usize) -> Opti
     None
 }
 
-/// The number of independent gradients.
 fn rank(forms: &[&Form], at: &[Point]) -> usize {
     let mut slope = vec![ZERO; 2 * at.len()];
     let mut basis = Basis::new(slope.len());
@@ -249,12 +206,10 @@ fn rank(forms: &[&Form], at: &[Point]) -> usize {
     basis.targets.len()
 }
 
-// ---------- chance ----------
 
 struct Random(u64);
 
 impl Random {
-    /// Between 0 and 1.
     fn unit(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
@@ -263,7 +218,6 @@ impl Random {
         ((z ^ z >> 31) >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// Moves every point at random, with a normal distribution.
     fn shake(&mut self, at: &[Point], size: f64) -> Diagram {
         let mut moved = |&[x, y]: &Point| {
             let r = size * (-2.0 * (1.0 - self.unit()).ln()).sqrt();
@@ -278,7 +232,6 @@ fn flat(at: &[Point]) -> Vec<[f64; 2]> {
     at.iter().map(|p| p.map(Real::to_f64)).collect()
 }
 
-/// Whether two points came much closer: a claim about them would then hold for no reason.
 fn collapsed(before: &[Point], after: &[Point]) -> bool {
     let (p, q) = (flat(before), flat(after));
     let far = |p: &[[f64; 2]], i: usize, j: usize| (p[i][0] - p[j][0]).hypot(p[i][1] - p[j][1]);
@@ -290,7 +243,6 @@ fn collapsed(before: &[Point], after: &[Point]) -> bool {
     })
 }
 
-/// Left turn, right turn or straight, for every triple of points.
 fn orientations(at: &[Point]) -> Vec<i8> {
     let p = flat(at);
     let mut out = vec![];
@@ -307,10 +259,7 @@ fn orientations(at: &[Point]) -> Vec<i8> {
     out
 }
 
-// ---------- the checker ----------
 
-/// Verifies a proof. A proof carries the problem it solves. Pass the original `statement` to make
-/// sure that it is the same problem, with nothing added but auxiliary points.
 pub fn check(proof: &Json, statement: Option<&str>, seed: u64) -> Result<Report, String> {
     let text = proof.get("problem").and_then(Json::str).ok_or("the proof has no problem")?;
     let problem = Problem::parse(text)?;
@@ -330,12 +279,10 @@ struct Checker {
     names: Vec<String>,
     base: Diagram,
     rng: Random,
-    /// what has been proved, with the same ready to be measured
     claims: Vec<Relation>,
     forms: Vec<Form>,
 }
 
-/// The points of a clause and the relations that place them.
 struct Placed {
     points: std::ops::Range<usize>,
     forms: Vec<Form>,
@@ -409,7 +356,6 @@ impl Checker {
         Ok(report)
     }
 
-    /// Reads a claim that is said to be a linear combination of earlier ones.
     fn combination(&self, part: &Json, place: &str) -> Result<Relation, String> {
         let target = part.get("claim").and_then(Relation::from_json);
         let target = target.ok_or(format!("{place}: a premise makes no claim"))?;
@@ -436,15 +382,7 @@ impl Checker {
         Ok(target)
     }
 
-    /// Tests that the premises alone imply the conclusion near the diagram.
-    ///
-    /// Where the premises have constant rank, the diagrams that satisfy them form one smooth family,
-    /// and a random member decides. If the rank at the given diagram is lower than next to it,
-    /// several families may cross there: two angles with equal sines are equal in one and
-    /// supplementary in the other, and at 90 degrees they meet. Then many random diagrams in a row
-    /// have to agree.
     fn follows(&mut self, premises: &[Form], claim: &Form) -> bool {
-        // only the points that the step is about
         let mut to = vec![usize::MAX; self.names.len()];
         let mut start = vec![];
         for &([a, b], _) in premises.iter().chain([claim]).flat_map(|f| &f.terms) {
@@ -461,7 +399,6 @@ impl Checker {
         let mut trials = 0;
         let mut rank_here = None;
         for size in MOVES {
-            // a large move can lead to another configuration, where the claim may fail
             let (mut agreed, mut wanted) = (0, 2);
             for _ in 0..3 * CROSSING {
                 trials += 1;
@@ -492,9 +429,7 @@ impl Checker {
         false
     }
 
-    // ---------- the whole diagram ----------
 
-    /// Of two mirror forms of a hypothesis, each clause keeps the one this diagram satisfies.
     fn clauses(&self, problem: &Problem) -> Result<Vec<Placed>, String> {
         let mut out: Vec<Placed> = vec![];
         for clause in &problem.clauses {
@@ -513,7 +448,6 @@ impl Checker {
         Ok(out)
     }
 
-    /// Constructs the diagram clause by clause; only the new points of a clause move.
     fn draw(mut at: Diagram, clauses: &[Placed]) -> Option<(Diagram, f64)> {
         let mut precision = TOLERANCE;
         for c in clauses {
@@ -524,7 +458,6 @@ impl Checker {
         Some((at, precision))
     }
 
-    /// The same diagram to full precision.
     fn refine(&mut self, clauses: &[Placed]) -> Result<(), String> {
         let near = |a: &Point, b: &Point| (0..2).all(|i| (a[i] - b[i]).to_f64().abs() <= 1e-5);
         match Checker::draw(self.base.clone(), clauses) {
@@ -536,7 +469,6 @@ impl Checker {
         }
     }
 
-    /// Finds another diagram of the problem on which every claim holds.
     fn elsewhere(&mut self, clauses: &[Placed]) -> Result<(), String> {
         let shape = orientations(&self.base);
         let mut failed = "no other diagram was found".to_string();

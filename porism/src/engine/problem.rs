@@ -1,7 +1,3 @@
-//! The problem language as the engine reads it: parsing, printing, and the facts of a construction.
-//!
-//!   a b c = triangle a b c; h = on_tline h b a c, on_tline h c a b ? perp a h b c
-
 use crate::defs::{DEFINITIONS, Sketch};
 use std::fmt::{self, Write};
 use std::sync::{Arc, LazyLock};
@@ -14,7 +10,6 @@ pub struct Vec2 {
     pub y: f64,
 }
 
-/// The name of a point: at most eleven bytes, padded with zeros.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Name([u8; 12]);
 
@@ -56,7 +51,6 @@ impl Call {
     }
 }
 
-/// New points `first..first + npt` and the constructions that place them.
 #[derive(Clone, Default)]
 pub struct Clause {
     pub first: u8,
@@ -92,7 +86,6 @@ pub enum Pred {
     Aconst,
 }
 
-/// Name, points, numbers.
 const PREDICATES: [(Pred, &str, usize, usize); 12] = [
     (Pred::Coll, "coll", 3, 0),
     (Pred::Para, "para", 4, 0),
@@ -108,7 +101,6 @@ const PREDICATES: [(Pred, &str, usize, usize); 12] = [
     (Pred::Aconst, "aconst", 3, 1),
 ];
 
-/// `simtrir` and `contrir` are other systems' names for mirror images; here the picture decides.
 fn predicate(name: &str) -> Option<Pred> {
     let name = match name {
         "simtrir" => "simtri",
@@ -140,20 +132,17 @@ impl Fact {
 #[derive(Clone, Default)]
 pub struct Problem {
     pub names: Vec<Name>,
-    /// clause that creates the point
     pub owner: Vec<u8>,
     pub clauses: Vec<Clause>,
     pub goal: Option<Fact>,
 }
 
-/// A problem and a picture of it.
 #[derive(Clone, Default)]
 pub struct Drawing {
     pub p: Problem,
     pub pts: Vec<Vec2>,
 }
 
-/// A fact of a construction: which argument goes where. -1 stands for the numeric argument.
 struct Pattern {
     pred: Pred,
     args: Vec<u8>,
@@ -166,7 +155,6 @@ pub struct Info {
     facts: Vec<Pattern>,
 }
 
-/// The table of constructions, read once.
 static INFO: LazyLock<Vec<Info>> = LazyLock::new(|| {
     let read = |d: &crate::defs::Definition| {
         let params: Vec<&str> = d.params.split(' ').collect();
@@ -300,7 +288,7 @@ impl Problem {
             if args.len() == made.len() {
                 call.arg[..args.len()].copy_from_slice(&args);
             } else if args.len() + nmade == made.len() && nmade == c.npt as usize {
-                let (mut new, mut old) = (c.first.., args.iter()); // the new points were left out
+                let (mut new, mut old) = (c.first.., args.iter());
                 for (a, &m) in call.arg.iter_mut().zip(made) {
                     *a = if m { new.next().unwrap_or(0) } else { *old.next().unwrap_or(&0) };
                 }
@@ -314,13 +302,11 @@ impl Problem {
         Ok(())
     }
 
-    /// Adds one clause, or leaves the problem as it was.
     pub fn append(&mut self, text: &str) -> Result<(), String> {
         let n = self.npt();
         self.parse_clause(&mut Lexer { s: text, tok: "" }).inspect_err(|_| self.truncate(n))
     }
 
-    /// Forgets the points from number n on, and their clauses.
     pub fn truncate(&mut self, n: usize) {
         if n < self.npt() && n < self.owner.len() {
             self.clauses.truncate(self.owner[n] as usize);
@@ -339,7 +325,7 @@ impl Problem {
             }
             let rest = lx.s.trim_start_matches(' ');
             if rest.is_empty() || rest.starts_with('\n') {
-                return Ok(p); // a trailing semicolon
+                return Ok(p);
             }
             if rest.starts_with('?') {
                 lx.next();
@@ -419,7 +405,6 @@ impl Problem {
         self.clauses[k].calls().iter().flat_map(facts)
     }
 
-    /// x1, x2, ... without the names that are taken.
     pub fn fresh(&self) -> Name {
         let free = |id: &u32| self.find(&format!("x{id}")).is_none();
         Name::new(&format!("x{}", (1..).find(free).unwrap_or(0))).unwrap_or_default()
@@ -440,7 +425,6 @@ pub fn facts(q: &Call) -> impl Iterator<Item = Fact> + '_ {
 }
 
 impl Drawing {
-    /// One more point, placed by a clause.
     pub fn push(&mut self, at: Vec2, mut clause: Clause) {
         let n = self.p.npt();
         clause.first = n as u8;
@@ -452,7 +436,6 @@ impl Drawing {
         self.p.clauses.push(clause);
     }
 
-    /// Removes point k, which has a clause of its own, unless something else uses it.
     pub fn remove(&mut self, k: usize) -> bool {
         let cl = self.p.owner[k] as usize;
         let uses = |c: &Clause| c.calls().iter().any(|q| q.args().contains(&(k as u8)));

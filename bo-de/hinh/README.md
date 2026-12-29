@@ -1,6 +1,6 @@
 # Kho bài hình
 
-261 bài hình học phẳng viết bằng ngôn ngữ dựng hình (của AlphaGeometry), kèm chứng minh do bộ giải hình của Galoa Math tìm ra và bộ kiểm độc lập đã soát lại.
+261 bài hình học phẳng viết bằng ngôn ngữ dựng hình (của AlphaGeometry), kèm chứng minh do bộ giải hình của Galoa tìm ra và bộ kiểm độc lập đã soát lại.
 
 | Bộ | Số bài | Giải và kiểm được | Không cần điểm phụ |
 |---|---|---|---|

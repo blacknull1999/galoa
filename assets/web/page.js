@@ -1,5 +1,3 @@
-// Trình duyệt bắt buộc phải có đoạn này để nạp WebAssembly. Nó chỉ chuyển chuột, phím, mạng cho Rust và đưa ảnh Rust vẽ lên màn hình;
-// không có luật nào của app ở đây.
 const canvas = document.querySelector('canvas'), pen = canvas.getContext('2d', { alpha: false }), box = document.querySelector('textarea')
 const enc = new TextEncoder(), dec = new TextDecoder()
 let app, k = 1, asked = false, timer = 0, ws, wait = [], lost = 0
@@ -42,7 +40,6 @@ const page = {
   oops: (p, n) => { console.error(text(p, n)) },
 }
 
-// Số dòng đang có trong ô nhập, để Rust chừa đủ chỗ.
 function lines() { const h = box.style.height; box.style.height = '0'; const n = Math.max(1, Math.round(box.scrollHeight / 20)); box.style.height = h; return n }
 function typed() { give(app.typed, box.value, lines()); draw() }
 
@@ -57,7 +54,6 @@ function show() {
   if (next >= 0) timer = setTimeout(draw, next)
 }
 const scale = () => devicePixelRatio * k
-// Màn hình nhỏ hơn cỡ tối thiểu của app thì thu nhỏ cả trang.
 function resize() { k = Math.min(1, innerWidth / 760, innerHeight / 480); app.size(innerWidth / k, innerHeight / k, scale()); draw() }
 
 function connect() {
@@ -65,7 +61,6 @@ function connect() {
   ws.binaryType = 'arraybuffer'
   ws.onopen = () => { lost = 0; give(app.failed, ''); wait.splice(0).forEach(s => ws.send(s)); draw() }
   ws.onmessage = e => { typeof e.data === 'string' ? give(app.message, e.data) : give(app.blob, e.data); draw() }
-  // Trượt một lần thì nối lại ngay; trượt nữa mới báo mất mạng.
   ws.onclose = () => { if (lost++) { give(app.failed, 'NET'); draw() } setTimeout(connect, lost > 1 ? 2000 : 200) }
 }
 async function upload(files) {
@@ -86,7 +81,6 @@ box.addEventListener('paste', async e => {
   if (d.files.length && !d.getData('text/plain')) { e.preventDefault(); return upload(d.files) }
   const html = d.getData('text/html')
   if (!html) return
-  // Nội dung có định dạng thì máy chủ đổi thành markdown; không được thì dán chữ thường.
   e.preventDefault()
   const plain = d.getData('text/plain')
   try { const r = await fetch('markdown', { method: 'POST', body: html }); insert(r.ok ? await r.text() : plain) } catch { insert(plain) }
@@ -95,7 +89,6 @@ addEventListener('dragover', e => e.preventDefault())
 addEventListener('drop', e => { e.preventDefault(); upload(e.dataTransfer.files) })
 
 const move = (kind, e) => { const r = app.mouse(kind, e.clientX / k, e.clientY / k); canvas.style.cursor = ['default', 'pointer', 'text'][r & 3]; if (r & 4) draw() }
-// Ngón tay kéo thì cuộn; chạm nhanh thì là bấm.
 let finger = null
 canvas.addEventListener('pointerdown', e => {
   if (e.button) return
@@ -144,7 +137,6 @@ addEventListener('keydown', e => {
 })
 addEventListener('resize', resize)
 
-// Một lần tải có thể treo hoặc trượt giữa đường, nên quá 12 giây thì bỏ và tải lại.
 const get = async (f, n = 5) => {
   try {
     const r = await fetch(f, { signal: AbortSignal.timeout(n > 2 ? 12000 : 60000) })
@@ -157,7 +149,6 @@ app = (await WebAssembly.instantiate(code, { page })).instance.exports
 fonts.forEach(f => give(app.font, f))
 let old = ''
 try { old = localStorage.getItem('galoa') ?? '' } catch {}
-// Trang không có phông chữ Trung nên máy tiếng Trung mở bằng tiếng Anh.
 give((p, n) => app.start(Math.max(0, ['en', '-', 'ru', 'vi'].indexOf(navigator.language.slice(0, 2))), matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0, p, n), old)
 await document.fonts.load('15px galoa').catch(() => {})
 resize()

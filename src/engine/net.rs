@@ -1,4 +1,3 @@
-//! HTTP(S) đi ra. Kết nối và TLS do lớp hệ điều hành lo, ở đây là luật an toàn và cách đọc câu trả lời.
 use crate::os::Http;
 
 pub struct Resp { pub status: u32, http: Http, buf: Vec<u8>, eof: bool }
@@ -12,11 +11,9 @@ pub fn url(u: &str) -> Option<Url> {
     if host.is_empty() || host.contains('@') || u.chars().any(|c| c.is_control()) { return None }
     Some(Url { https, host: host.into(), port, path: if path.starts_with('/') { path.into() } else { format!("/{path}") } })
 }
-/// Máy này hoặc máy trong mạng nhà: ở đây http là bình thường, không cản người dùng.
 fn near(h: &str) -> bool { loopback(h) || h.ends_with(".local") || h.parse::<std::net::Ipv4Addr>().is_ok_and(|a| a.is_private() || a.is_link_local()) }
 pub fn loopback(host: &str) -> bool { matches!(host.trim_matches(['[', ']']), "localhost" | "::1") || host.parse::<std::net::Ipv4Addr>().is_ok_and(|a| a.is_loopback()) }
 
-/// Khoá chỉ được gửi qua https, trừ máy này và mạng nhà.
 pub fn safe(u: &str) -> bool { url(u).is_some_and(|p| p.https || near(&p.host)) }
 pub fn send(method: &str, u: &str, headers: &[(&str, String)], body: &[u8], timeout_ms: i32) -> Result<Resp, String> {
     let p = url(u).ok_or("BAD_URL")?;
@@ -36,7 +33,6 @@ impl Resp {
         if got == 0 { self.eof = true }
         r
     }
-    /// Đoạn kế tiếp vừa tới; None là hết.
     pub fn chunk(&mut self) -> Result<Option<Vec<u8>>, String> { if self.buf.is_empty() && self.fill()? == 0 { return Ok(None) } Ok(Some(std::mem::take(&mut self.buf))) }
     pub fn text(&mut self, max: usize) -> String { String::from_utf8_lossy(&self.bytes(max)).into_owned() }
     pub fn bytes(&mut self, max: usize) -> Vec<u8> {
@@ -48,7 +44,6 @@ impl Resp {
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn https_only() { assert!(send("GET", "http://example.com/", &[], &[], 9).is_err_and(|e| e == "NO_HTTPS")); assert!(loopback("127.0.0.1") && !loopback("127.0.0.1.evil.vn")); for (h, ok) in [("192.168.1.9", true), ("10.0.0.2", true), ("nas.local", true), ("8.8.8.8", false), ("192.168.1.9.evil.vn", false)] { assert_eq!(near(h), ok, "{h}") } }
-    /// Mất mạng: trả lỗi, không treo. Tên miền `.invalid` không bao giờ có thật.
     #[test] fn survives_no_network() { let t = std::time::Instant::now(); assert!(send("GET", "https://khong-co.invalid/", &[], &[], 3000).is_err() && t.elapsed().as_secs() < 15); }
     #[test] fn urls() {
         let u = url("https://a.b:8443/v1?x=1#y").unwrap(); assert_eq!((u.https, &*u.host, u.port, &*u.path), (true, "a.b", 8443, "/v1?x=1"));

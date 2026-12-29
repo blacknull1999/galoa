@@ -1,4 +1,3 @@
-//! Gọi thẳng Objective-C và các khung có sẵn của macOS, không cần crate nào.
 #![allow(non_upper_case_globals)]
 use std::ffi::{c_char, c_void, CString};
 pub type Id = *mut c_void;
@@ -42,26 +41,21 @@ pub const NONE: usize = isize::MAX as usize;
 pub fn class(n: &str) -> Id { unsafe { objc_getClass(CString::new(n).unwrap().as_ptr()) } }
 pub fn sel(n: &str) -> Sel { unsafe { sel_registerName(CString::new(n).unwrap().as_ptr()) } }
 pub fn sel_name(s: Sel) -> String { if s.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(sel_getName(s)) }.to_string_lossy().into_owned() } }
-/// Gửi một lời nhắn: `msg!(đối tượng, "tên:" => kiểu trả về; tham số: kiểu, ...)`. Kiểu phải đúng như tài liệu của Apple.
 macro_rules! msg {
     ($o:expr, $n:literal => $r:ty $(; $($a:expr => $t:ty),*)?) => { std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel $($(, $t)*)?) -> $r>(objc_msgSend)($o, sel($n) $($(, $a)*)?) };
 }
 pub(super) use msg;
-/// Lời nhắn trả về khung chữ nhật: máy Intel cần đường riêng cho kiểu lớn.
 pub unsafe fn rect(o: Id, n: &str) -> Rect {
     #[cfg(target_arch = "x86_64")] { let mut r = Rect::default(); std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(*mut Rect, Id, Sel)>(objc_msgSend_stret)(&mut r, o, sel(n)); r }
     #[cfg(not(target_arch = "x86_64"))] { std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel) -> Rect>(objc_msgSend)(o, sel(n)) }
 }
-/// Chuỗi của macOS; tự trả lại bộ nhớ khi hết lượt.
 pub fn cfstr(s: &str) -> Id { unsafe { let p = CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, 0x0800_0100, false); msg!(p, "autorelease" => Id) } }
-/// Chữ trong NSString hoặc NSAttributedString.
 pub unsafe fn string(o: Id) -> String {
     if o.is_null() { return String::new() }
     let o = if msg!(o, "isKindOfClass:" => bool; class("NSAttributedString") => Id) { msg!(o, "string" => Id) } else { o };
     let p = msg!(o, "UTF8String" => *const c_char);
     if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() }
 }
-/// Tạo lớp con với các hàm viết bằng Rust. Mỗi hàm: tên, con trỏ, mã kiểu của Objective-C.
 pub unsafe fn subclass(name: &str, sup: &str, protocol: Option<&str>, f: &[(&str, *const c_void, &str)]) -> Id {
     let c = objc_allocateClassPair(class(sup), CString::new(name).unwrap().as_ptr(), 0);
     for (n, p, t) in f { class_addMethod(c, sel(n), *p, CString::new(*t).unwrap().as_ptr()); }

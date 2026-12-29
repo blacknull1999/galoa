@@ -1,26 +1,18 @@
-//! Nút micro: nghe rồi ghi thành chữ ngay trên máy (xem `voice`). Tiếng nói không gửi đi đâu.
-//! Mô hình của Telegram tải một lần khi chọn thứ tiếng; nghe xong thì trả lại bộ nhớ.
 pub use super::tongues::*;
 use super::{ai::Stop, json, setup, store, voice::{Model, Word, RATE}};
 use crate::os::Mic;
 use std::{fs, path::PathBuf, sync::Mutex, thread::sleep, time::{Duration, Instant}};
 
 const FROM: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/";
-/// Một khúc tiếng 0,1 giây.
 const BUF: usize = RATE / 10;
-/// Im lặng chừng này giây thì tự tắt micro.
 const QUIET: u64 = 20;
 
-/// Thứ tiếng đang chọn; None là tắt.
 pub fn chosen() -> Option<usize> { let v = store::load("voice.json"); TONGUES.iter().position(|t| t.1 == v.s("tongue")) }
-/// Nhớ một lựa chọn về giọng nói.
 pub fn keep(k: &str, x: json::V) -> Result<(), String> { let mut v = store::load("voice.json"); if !matches!(v, json::V::Obj(_)) { v = crate::obj!{} } v.set(k, x); store::save("voice.json", &v).map_err(|e| e.to_string()) }
 pub fn choose(i: Option<usize>) -> Result<(), String> { let s = i.and_then(|i| TONGUES.get(i)).map_or("", |t| t.1); keep("tongue", s.into()) }
 fn file(i: usize) -> PathBuf { store::dir().join("asr").join(format!("{}.tzf", TONGUES[i].2)) }
 pub fn ready(i: usize) -> bool { file(i).is_file() }
-/// Tải gói của thứ tiếng `i` nếu chưa có; `tell` nhận phần trăm.
 pub fn fetch(i: usize, stop: &Stop, tell: &dyn Fn(u32)) -> Result<(), String> {
-    // Vừa đổi thứ tiếng thì chờ lượt tải cũ dừng hẳn.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock();
     if ready(i) || stop.on() { return Ok(()) }
@@ -33,9 +25,7 @@ pub fn fetch(i: usize, stop: &Stop, tell: &dyn Fn(u32)) -> Result<(), String> {
     store::put(&file(i), &raw.ok_or("BAD_FILE")?).map_err(|e| e.to_string())
 }
 pub fn load(i: usize) -> Result<Model, String> { Model::load(&file(i), TONGUES[i].1).map_err(|_| { let _ = fs::remove_file(file(i)); "BAD_FILE".into() }) }
-/// Nghe tới khi dừng hoặc im lâu; `say` nhận cả bài nói mỗi khi chữ đổi.
 pub fn listen(i: usize, stop: &Stop, say: &dyn Fn(String)) -> Result<(), String> {
-    // Mở micro trước khi nạp mô hình để không mất tiếng đầu.
     let mut mic = Mic::open().ok_or("NO_MIC")?;
     let m = load(i)?;
     let (mut talk, mut last, mut any, t0) = (Talk::new(&m), Instant::now(), false, Instant::now());
@@ -44,7 +34,6 @@ pub fn listen(i: usize, stop: &Stop, say: &dyn Fn(String)) -> Result<(), String>
         let x = mic.read(end);
         any |= x.iter().any(|v| *v != 0.0);
         if !x.is_empty() { if let Some(t) = talk.push(&x, false) { last = Instant::now(); say(t) } }
-        // Máy chặn quyền thì micro vẫn mở nhưng chỉ toàn số 0.
         if !any && t0.elapsed().as_secs() >= 4 { return Err("DEAD_MIC".into()) }
         if end { break }
         sleep(Duration::from_millis(30));
@@ -55,22 +44,16 @@ pub fn listen(i: usize, stop: &Stop, say: &dyn Fn(String)) -> Result<(), String>
 }
 fn upper(t: &str) -> String { let mut c = t.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
 
-/// Đoạn đang nói được nghe lại từ đầu mỗi lần có thêm tiếng, nên chữ cứ đúng dần; ngừng đủ lâu thì chốt và sang đoạn mới.
 pub struct Talk<'a> { m: &'a Model, pub x: Vec<f32>, pub done: String, pub open: Vec<Word>, pub heard: usize, pub wait: usize, pub pause: f32 }
-/// Ngừng nói chừng này giây thì hết câu.
 const PAUSE: f32 = 1.5;
-/// Đoạn dài hơn thế này (giây) thì cắt ở chỗ nghỉ dài nhất phía cuối.
 const LONG: usize = 15;
 const ENDS: [char; 12] = ['.', '?', '!', '…', '。', '？', '！', '।', '։', '።', '។', '။'];
-/// Dấu chấm hết câu theo loại chữ của câu.
 fn dot(t: &str) -> &'static str { match t.chars().last().map_or(0, |c| c as u32) { 0x3040..=0x9fff => "。", 0x900..=0x9ff => "।", 0x530..=0x58f => "։", 0x1200..=0x137f => "።", 0x1780..=0x17ff => "។", 0x1000..=0x109f => "။", 0xe00..=0xeff => "", _ => "." } }
-/// Nối hai đoạn; chữ Trung và Nhật không cách.
 fn glue(a: &str, b: &str) -> String { if a.is_empty() || b.is_empty() || a.chars().last().is_some_and(|c| matches!(c as u32, 0x3000..=0x9fff | 0xff00..=0xffef)) { format!("{a}{b}") } else { format!("{a} {b}") } }
 fn join(w: &[Word]) -> String { w.iter().map(|w| &*w.text).collect::<Vec<_>>().join(" ") }
 impl<'a> Talk<'a> {
     pub fn new(m: &'a Model) -> Self { Talk { pause: PAUSE, m, x: vec![], done: String::new(), open: vec![], heard: 0, wait: RATE / 2 } }
     pub fn text(&self) -> String { glue(&self.done, &self.cap(join(&self.open))) }
-    /// Viết hoa chữ đầu câu.
     fn cap(&self, t: String) -> String { if !self.done.is_empty() && !self.done.ends_with(ENDS) { return t } upper(&t) }
     fn close(&mut self, n: usize, stop: bool) {
         let t = self.cap(join(&self.open[..n]));
@@ -79,17 +62,14 @@ impl<'a> Talk<'a> {
         if stop && !t.ends_with(ENDS) && !t.ends_with([',', ':', '，', '、']) { self.done += dot(&t) }
         self.open.drain(..n);
     }
-    /// Thêm tiếng; trả về cả bài nói nếu chữ vừa đổi.
     pub fn push(&mut self, x: &[f32], end: bool) -> Option<String> {
         self.x.extend_from_slice(x);
         let (was, t) = (self.text(), Instant::now());
         if self.x.len() == self.heard { let now = self.text(); return (now != was).then_some(now) }
         if self.x.len() - self.heard < self.wait && !end { return None }
-        // Im phăng phắc thì khỏi nghe.
         let loud = self.x.chunks(BUF).any(|c| c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32 > 1e-6);
         self.open = if loud { self.m.hear(&self.x) } else { vec![] };
         self.heard = self.x.len();
-        // Máy chậm thì nghe lại thưa hơn, để dùng nhiều nhất một phần ba thời gian.
         self.wait = ((t.elapsed().as_secs_f32() * 3.0 * RATE as f32) as usize).max(RATE / 2);
         let long = self.x.len() as f32 / RATE as f32;
         let cut = match self.open.last() {
@@ -111,7 +91,6 @@ impl<'a> Talk<'a> {
     }
 }
 
-/// Giải nén gzip (RFC 1951, 1952).
 pub fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
     if b.len() < 18 || b[..3] != [31, 139, 8] { return None }
     let mut p = 10;
@@ -128,7 +107,6 @@ impl Bits<'_> {
     fn get(&mut self, k: u32) -> usize { self.fill(); let r = self.v & ((1 << k) - 1); self.v >>= k; self.n -= k; r as usize }
     fn sym(&mut self, t: &[u16]) -> Option<usize> { self.fill(); let e = t[self.v as usize & 0x7fff]; let k = (e & 15) as u32; self.v >>= k; self.n -= k; (k > 0).then_some((e >> 4) as usize) }
 }
-/// Bảng tra 15 bit: mỗi ô là mã chữ và độ dài của nó.
 fn table(len: &[u8]) -> Option<Vec<u16>> {
     let (mut t, mut code) = (vec![0u16; 1 << 15], 0usize);
     for l in 1..=15usize {
@@ -152,7 +130,6 @@ fn inflate(b: &[u8], size: usize) -> Option<Vec<u8>> {
                 r.get(r.n % 8);
                 let n = r.get(16);
                 if n ^ 0xffff != r.get(16) { return None }
-                // Trả lại các byte đã đọc trước.
                 let from = r.p - r.n as usize / 8;
                 o.extend_from_slice(b.get(from..from + n)?);
                 (r.p, r.v, r.n) = (from + n, 0, 0);
@@ -201,12 +178,10 @@ mod tests { use super::*;
         assert_eq!((glue("你好。", "再见"), dot("再见"), glue("a.", "B"), dot("B")), ("你好。再见".into(), "。", "a. B".into(), "."));
     }
     #[test] fn unpacks() {
-        // Mã cố định, rồi khối không nén.
         assert_eq!(inflate(&[75, 76, 132, 129, 164, 100, 0], 12).unwrap(), b"aaaaaaaaaabc");
         assert_eq!(inflate(&[1, 2, 0, 253, 255, 104, 105], 2).unwrap(), b"hi");
         assert!(gunzip(b"khong phai gzip").is_none());
     }
-    /// Đọc tệp WAV 16 kHz một kênh ở ASR_WAV từng khúc như micro: `cargo test --release hears -- --ignored --nocapture`
     #[test] #[ignore] fn hears() {
         let m = load(chosen().unwrap_or(3)).unwrap();
         let b = fs::read(std::env::var("ASR_WAV").unwrap()).unwrap();

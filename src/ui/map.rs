@@ -1,18 +1,14 @@
-//! Xếp đồ thị thành tầng: thứ được dùng nằm dưới thứ dùng nó, và ít đường cắt nhau.
 use super::geom::*;
 use std::collections::HashMap;
 
-/// `at`: khung của từng nút, `lines`: các cạnh theo số thứ tự nút, `rows`: mép trên của từng tầng.
 #[derive(Default)] pub struct Plan { pub at: Vec<(usize, R)>, pub lines: Vec<(usize, usize)>, pub rows: Vec<f32>, pub w: f32, pub h: f32 }
 pub const TALL: f32 = 26.0;
 pub fn plan(set: &[usize], next: &dyn Fn(usize) -> Vec<usize>, wide: &mut dyn FnMut(usize) -> f32, gap: f32) -> Plan {
     let n = set.len();
     let at: HashMap<usize, usize> = set.iter().enumerate().map(|(k, &i)| (i, k)).collect();
     let down: Vec<Vec<usize>> = set.iter().map(|&i| next(i).iter().filter_map(|j| at.get(j).copied()).collect()).collect();
-    // Tầng = đường dài nhất từ trên xuống; giới hạn số lượt để dữ liệu có vòng không treo.
     let mut level = vec![0usize; n];
     for _ in 0..n.min(200) { let mut same = true; for i in 0..n { for &j in &down[i] { if j != i && level[j] <= level[i] && level[i] + 1 < n { level[j] = level[i] + 1; same = false } } } if same { break } }
-    // Kéo nút lên sát thứ dùng nó đầu tiên thì cạnh ngắn hơn; ở đây giữ đường dài nhất nên đã đúng.
     let most = level.iter().max().map_or(0, |m| m + 1);
     let mut rows: Vec<Vec<usize>> = vec![vec![]; most];
     for i in 0..n { rows[level[i]].push(i) }
@@ -31,7 +27,6 @@ pub fn plan(set: &[usize], next: &dyn Fn(usize) -> Vec<usize>, wide: &mut dyn Fn
         }
     }
     let ws: Vec<f32> = set.iter().map(|&i| wide(i)).collect();
-    // Tầng quá nhiều nút thì chia thành nhiều hàng, để bản đồ không dẹt.
     let cap = (ws.iter().sum::<f32>() * (TALL + gap)).sqrt().max(ws.iter().fold(0.0, |a: f32, b| a.max(*b))) * 1.6;
     let (mut o, mut y) = (Plan::default(), 0.0);
     let mut put: Vec<(usize, R)> = vec![];
@@ -58,7 +53,7 @@ mod tests { use super::*;
         assert!(y(0) < y(1) && y(1) == y(2) && y(2) < y(3) && p.lines.len() == 4 && p.w >= 134.0);
         for (a, b) in p.at.iter().flat_map(|a| p.at.iter().map(move |b| (a, b))).filter(|(a, b)| a.0 != b.0) { assert!(a.1.r <= b.1.x || b.1.r <= a.1.x || a.1.b <= b.1.y || b.1.b <= a.1.y) }
         assert!(plan(&[], &next, &mut |_| 9.0, 9.0).at.is_empty());
-        plan(&[0, 1], &|i| vec![1 - i], &mut |_| 9.0, 9.0); // có vòng vẫn dừng
+        plan(&[0, 1], &|i| vec![1 - i], &mut |_| 9.0, 9.0);
         assert!(plan(&(0..300).collect::<Vec<_>>(), &|_| vec![], &mut |_| 80.0, 30.0).w < 3000.0);
     }
 }

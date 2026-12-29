@@ -1,28 +1,22 @@
-//! Khung chính: cột các bài, trang viết đề, trang cài đặt, và mọi việc xảy ra khi bấm. Trang của một bài nằm ở `view`.
 use super::{canvas::*, font::Fonts, geom::*, kit::*, lang::{self, t}, map::Plan, sheet::Sheet, rich::{self, Rich}};
 use crate::{engine::{ai::{Link, Tweak, Pick, MOST, TOOL_NAMES}, log::{self, Row}, ear, files, graph::short, json::V, project::{Project, STAGES}, live::{State, Step}, say, setup, store::Secret, Cmd, Event}, os::{self, Edit, Instant}, NAME};
 use std::{collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, rc::Rc, sync::{mpsc::{Receiver, Sender}, Arc}};
 
 const W: f32 = 960.0;
 const H: f32 = 760.0;
-/// Lề trong suốt quanh cửa sổ, chỗ cho bóng.
 pub const M: f32 = 18.0;
 pub const P: f32 = 16.0;
-/// Cột bên trái, và thanh trên cùng.
 pub const SIDE: f32 = 212.0;
 pub const TOP: f32 = 48.0;
 
-/// Việc của ô nhập lúc này. Cả app chỉ có một ô.
 #[derive(Clone, Copy, PartialEq, Debug)] pub enum Field { Problem, Key, Base, Steer }
-/// Cách làm nổi trên bản đồ quanh nút đang chọn.
 #[derive(Clone, Copy, PartialEq, Debug)] pub enum Show { Near, Path, Below, Above }
-/// Việc xảy ra khi bấm một vùng.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Act {
-    /** Bật tắt trang web. */ Web, /** Chép liên kết của trang web. */ Link,
-    Nothing, Grip, Small, Big, Quit, Gear, Back, Dark, /** Mở danh sách của một mục cài đặt. */ Open(&'static str), Lang(usize), Update, Ask, Uninstall, Cancel, /** Enter trong ô nhập. */ Send,
-    Type(Field), /** Mở hoặc gập một agent. */ Agent(usize), /** Chọn CLI cho agent đang mở. */ Tool(usize), /** Thêm agent. */ More, /** Xoá agent đang mở. */ Less, /** Chọn thứ tiếng để nói; 0 là tắt. */ Voice(usize), /** Bật tắt live chat trong cài đặt. */ Live, /** Giọng đọc. */ Who(usize), /** Bắt đầu nói chuyện, và dừng. */ Call, HangUp, Repair, /** Ẩn hoặc hiện danh sách bên trái. */ Slim, /** Chọn mô hình cho agent đang mở. */ Model(usize), /** Chọn tệp để gửi kèm. */ Attach, /** Bỏ một tệp kèm. */ Unpin(usize), Mic, Lean, New, Pick(String), Tab(usize), /** Trả lời câu hỏi bằng một gợi ý có sẵn. */ Reply(String), Go(String), Halt(String), /** Bấm một bước trên thanh tiến độ: mở trang có kết quả của bước đó. */ Step(String, usize), /** Mở danh sách ba gạch của một bài. */ Menu(String), /** Lên, xuống, xoá. */ Task(usize), Delete, /** Xem nhanh lời giải: PDF, hoặc TeX. */ View(bool), /** Lưu bản đang xem ra tệp. */ Export, /** Mở rộng, thu hẹp bảng xem. */ Wide, /** Đóng bảng xem. */ Shut, /** Chữ trong bảng xem, kéo để bôi đen. */ Text, Copy, Clear,
-    /** Chọn một khai báo. */ Decl(usize), /** Chọn và cuộn lời văn tới nó. */ Jump(usize), /** Giả thiết trong phát biểu. */ Hyp(String), /** Kéo bản đồ. */ Pan, Shade(usize), Dead, Show(Show),
+    Web, Link,
+    Nothing, Grip, Small, Big, Quit, Gear, Back, Dark, Open(&'static str), Lang(usize), Update, Ask, Uninstall, Cancel, Send,
+    Type(Field), Agent(usize), Tool(usize), More, Less, Voice(usize), Live, Who(usize), Call, HangUp, Repair, Slim, Model(usize), Attach, Unpin(usize), Mic, Lean, New, Pick(String), Tab(usize), Reply(String), Go(String), Halt(String), Step(String, usize), Menu(String), Task(usize), Delete, View(bool), Export, Wide, Shut, Text, Copy, Clear,
+    Decl(usize), Jump(usize), Hyp(String), Pan, Shade(usize), Dead, Show(Show),
 }
 #[derive(Clone, Copy, PartialEq)] enum Sure { Uninstall, Delete }
 
@@ -31,34 +25,23 @@ pub struct App {
     pub edit: Edit, pub place: Option<R>, pub mouse: (f32, f32), pub quit: bool,
     fonts: Fonts, moves: Moves, zones: Vec<(R, Act)>, pub w: f32, pub h: f32, big: bool, last: Option<Instant>, focus: Option<Act>,
     dark: bool, settings: bool, sure: Option<Sure>, fresh: bool,
-    /// Danh sách đang mở, và nó đã cuộn bao nhiêu.
     pub open: Option<&'static str>, roll: f32,
     tx: Sender<Cmd>, rx: Receiver<Event>, cfg: V,
-    pub field: Field, draft: String, /** Các agent; khoá thật không bao giờ tới giao diện. */ agents: Vec<Pick>, /** Agent đang mở trong cài đặt; lớn hơn số agent là không mở cái nào. */ who: usize, /** Nhật ký của cả app. */ pub rows: Vec<Row>, have: bool, loading: Option<u32>, fault: String,
-    /** Đang ẩn danh sách bên trái. */ slim: bool, /** Từng CLI đang dùng được chưa. */ links: [Link; 3], /** Các mô hình chọn được của từng agent. */ models: Vec<Vec<String>>, /** Tệp gửi kèm lần tới. */ pins: Vec<String>, /** Lỗi của việc vừa bấm. */ pub said: String, /** Đang lưu lời giải ra tệp. */ pub saving: bool,
-    /// Giọng nói: đã có mô hình, phần trăm đang tải, đang nghe; chữ có sẵn trong ô trước khi nói, và chữ app vừa ghi vào ô.
+    pub field: Field, draft: String, agents: Vec<Pick>, who: usize, pub rows: Vec<Row>, have: bool, loading: Option<u32>, fault: String,
+    slim: bool, links: [Link; 3], models: Vec<Vec<String>>, pins: Vec<String>, pub said: String, pub saving: bool,
     voice: Option<usize>, pull: Option<u32>, on_air: bool, before: String, wrote: String,
-    /// Live chat: đang bật, phần trăm đang tải, giọng đọc, và cuộc gọi đang mở.
     talk: bool, fill: Option<u32>, reader: usize, pub live: Option<State>,
-    /// Trang web đang bật, và liên kết của nó.
     web: bool, link: String,
-    /// Bản PDF và TeX máy chủ đã đẩy về, chỉ dùng trong trình duyệt.
     sheets: HashMap<(String, bool), Vec<u8>>,
-    /// Bảng xem nhanh đang mở.
     pub view: Option<Sheet>,
-    /// Bài và thứ tiếng vừa nhờ kể lại, để không nhờ hai lần.
     asked: Option<(String, usize)>,
-    pub list: Vec<Arc<Project>>, sel: Option<String>, /** Vừa gửi đề, chờ bài hiện ra để mở. */ fresh_one: bool, gone: Vec<String>, /** Bài đang mở danh sách ba chấm, và chỗ của nút đó. */ pub task: Option<String>, pub from: R, /** Lúc từng bài vừa dừng hoặc vừa xong. */ ended: HashMap<String, Instant>, /** Thứ tự người dùng đã xếp; bài không có trong này là bài mới, nằm trên cùng. */ order: Vec<String>, /** Tin đang gõ dở của từng bài. */ halves: HashMap<String, String>,
-    pub tab: usize, /** Khai báo đang chọn. */ pub pick: Option<usize>, pub shade: usize, pub dead: bool, pub show: Show,
-    /// Bản đồ: chỗ dời và độ phóng; None là tự vừa khung.
+    pub list: Vec<Arc<Project>>, sel: Option<String>, fresh_one: bool, gone: Vec<String>, pub task: Option<String>, pub from: R, ended: HashMap<String, Instant>, order: Vec<String>, halves: HashMap<String, String>,
+    pub tab: usize, pub pick: Option<usize>, pub shade: usize, pub dead: bool, pub show: Show,
     pub at: Option<(f32, f32, f32)>,
-    /// Vùng cuộn được, đã cuộn bao nhiêu, và cuộn được nhiều nhất bao nhiêu.
     pub areas: Vec<(R, &'static str)>, pub up: HashMap<&'static str, f32>, pub long: HashMap<&'static str, f32>,
-    /// Chỗ của từng khai báo trong bài đọc, để nhảy tới.
     pub marks: Vec<(usize, f32)>,
     laid: HashMap<u64, Rc<(Rich, Vec<f32>)>>, pub plans: HashMap<u64, Rc<Plan>>,
 }
-/// Agent gọi được: đã khai địa chỉ riêng thì phải có khoá.
 fn fit(a: &Pick) -> bool { a.key || a.base.is_empty() }
 impl App {
     pub fn new(cfg: V, dark: bool, tx: Sender<Cmd>, rx: Receiver<Event>) -> App {
@@ -68,14 +51,12 @@ impl App {
         App { s: 0.0, edit: Edit::new(), place: None, mouse: (-1.0, -1.0), quit: false, fonts: Fonts::default(), moves: Moves::default(), zones: vec![], w: W, h: H, big, last: None, focus: None, dark, settings: false, sure: None, fresh: false, open: None, roll: 0.0, tx, rx, cfg,
             field: Field::Problem, draft: String::new(), agents: vec![Pick::default()], who: usize::MAX, rows: vec![], have: true, loading: None, fault: String::new(), slim, links: [Link::Ready; 3], models: vec![], pins: vec![], said: String::new(), saving: false, voice: None, pull: None, on_air: false, before: String::new(), wrote: String::new(), talk: false, fill: None, reader: 0, live: None, web: false, link: String::new(), sheets: HashMap::new(), view: None, asked: None, list: vec![], sel: None, fresh_one: false, gone: vec![], task: None, from: R::default(), ended: HashMap::new(), order, halves: HashMap::new(), tab: 0, pick: None, shade: 0, dead: false, show: Show::Near, at: None, areas: vec![], up: HashMap::new(), long: HashMap::new(), marks: vec![], laid: HashMap::new(), plans: HashMap::new() }
     }
-    /// Cỡ cửa sổ, kể cả lề bóng. `room` là phần màn hình dùng được.
     pub fn size(&mut self, s: f32, room: (f32, f32)) -> (f32, f32) {
         if self.s != s { self.s = s; self.edit.font(s) }
         let (w, h) = (room.0.max(760.0), room.1.max(480.0));
         (self.w, self.h) = if self.big { (w, h) } else { (W.min(w), H.min(h)) };
         (self.w + M * 2.0, self.h + M * 2.0)
     }
-    /// Vẽ hết. Trả về số mili giây tới lần sau, None là đứng yên và không tốn CPU.
     pub fn paint(&mut self, px: &mut [u32], w: i32, h: i32) -> Option<u32> {
         let (mut fonts, mut moves) = (std::mem::take(&mut self.fonts), std::mem::take(&mut self.moves));
         let now = Instant::now();
@@ -103,8 +84,8 @@ impl App {
         u.live = self.open == Some("task");
         let k = u.m.go("task", u.live as u8 as f32);
         u.menu(all, self.from, k, &lang::TASK.map(t)[..if os::WEB { 2 } else { 3 }], usize::MAX, &mut 0.0, Act::Task);
-        u.live = free; // danh sách nổi của trang vừa vẽ đã đổi giá trị này
-        u.live = free; // danh sách nổi của trang vừa vẽ đã đổi giá trị này
+        u.live = free;
+        u.live = free;
         u.icon("panel", rc(if self.slim { 10.0 } else { SIDE - 40.0 }, 8.0, 32.0, 32.0), th.dim, Act::Slim);
         u.live = self.sure.is_none() && self.open.is_none();
         self.sheet(&mut u);
@@ -126,7 +107,6 @@ impl App {
     }
 
     pub fn cur(&self) -> Option<Arc<Project>> { let id = self.sel.as_ref()?; self.list.iter().find(|p| p.id == *id).cloned() }
-    /// Vùng cuộn tên `name`, nội dung cao `long`. Trả về độ cuộn đã nằm trong giới hạn.
     pub fn roll(&mut self, r: R, name: &'static str, long: f32) -> f32 {
         let most = (long - r.h()).max(0.0);
         self.areas.push((r, name));
@@ -135,7 +115,6 @@ impl App {
         *v = v.clamp(0.0, most);
         *v
     }
-    /// Thanh cho biết đang ở đâu trong vùng cuộn.
     pub fn bar(&self, u: &mut Ui, r: R, name: &'static str, back: bool) {
         let (most, v) = (self.long.get(name).copied().unwrap_or(0.0), self.up.get(name).copied().unwrap_or(0.0));
         if most < 1.0 { return }
@@ -144,19 +123,14 @@ impl App {
         u.c.slide(rc(r.r - 6.0, r.y + (r.h() - n) * k, 4.0, n), 2.0, fade(u.th.dim, 0.35));
     }
     fn kept(&mut self, key: impl Hash, make: impl FnOnce() -> (Rich, Vec<f32>)) -> Rc<(Rich, Vec<f32>)> { let mut h = DefaultHasher::new(); key.hash(&mut h); self.laid.entry(h.finish()).or_insert_with(|| Rc::new(make())).clone() }
-    /// Lời văn đã dàn, giữ lại để lần vẽ sau khỏi dàn lại.
     pub fn prose(&mut self, u: &mut Ui, s: &str, face: usize, size: f32, w: f32) -> Rc<(Rich, Vec<f32>)> { self.numbered(u, s, face, size, w, &mut 0) }
-    /// Như `prose`, công thức đánh số nối tiếp `eq` để cả bài không có hai số trùng nhau.
     pub fn numbered(&mut self, u: &mut Ui, s: &str, face: usize, size: f32, w: f32, eq: &mut usize) -> Rc<(Rich, Vec<f32>)> { let (f, from) = (&mut *u.c.fonts, *eq); let l = self.kept((s, face, size.to_bits(), w.to_bits(), from), || (rich::text(f, s, face, size, w, from), vec![])); *eq = l.0.eq; l }
-    /// Mã Lean đã dàn, tên khai báo của bài và các giả thiết thành liên kết.
     pub fn code(&mut self, u: &mut Ui, p: &Project, s: &str, size: f32, w: f32, hyps: &[String]) -> Rc<(Rich, Vec<f32>)> {
         let f = &mut *u.c.fonts;
         self.kept((s, p.graph.nodes.len(), size.to_bits(), w.to_bits(), hyps), || rich::code(f, s, size, w, &|n| hyps.iter().any(|h| h == n) || p.graph.nodes.iter().any(|d| d.name == n || short(&d.name) == n)))
     }
 
-    /// Đặt ô nhập vào khung `r` nếu nó đang làm việc `f`.
     pub fn typing(&mut self, u: &Ui, f: Field, r: R) { if u.live && self.field == f { self.place = Some(rc(r.x + M, r.y + M, r.w(), r.h())) } }
-    /// Chỗ chừa cho nút hiện danh sách khi danh sách đang ẩn.
     pub fn lead(&self) -> f32 { if self.slim { 36.0 } else { 0.0 } }
     fn side(&mut self, u: &mut Ui) {
         let th = u.th;
@@ -193,7 +167,6 @@ impl App {
         u.c.unclip(old);
         self.bar(u, v, "side", false);
     }
-    /// Màu và chữ cho biết bài đang ở đâu.
     pub fn status(&self, p: &Project, u: &Ui) -> (u32, String) {
         let th = u.th;
         if !p.settled { return (if p.talking { th.accent } else { th.dim }, t(lang::TABS[0]).into()) }
@@ -213,7 +186,6 @@ impl App {
         self.typing(u, Field::Problem, rc(b.x + 16.0, b.y + 14.0, w - 32.0, line * 9.0));
         let q = rc(b.r - 44.0, b.b - 44.0, 32.0, 32.0);
         self.helpers(u, b.x + 10.0, q);
-        // Nút chọn mô hình, cạnh nút micro. Danh sách mở xuống dưới để không che đề đang viết.
         let l = u.c.lay("Model", med(13), 200.0, 1);
         let pill = rc(q.x - 42.0 - l.w - 34.0, q.y + 2.0, l.w + 34.0, 28.0);
         if self.names(0).len() > 0 {
@@ -244,7 +216,6 @@ impl App {
             u.menu(rc(0.0, pill.y, self.w, self.h - pill.y), rc(b.x, pill.y, pill.r - b.x, 32.0), k, &names, sel, &mut self.roll, Act::Model);
         }
     }
-    /// Nút kẹp tệp ở `x`, nút micro ngay trước nút gửi `send`. Đang nghe thì nút micro đỏ.
     pub fn helpers(&mut self, u: &mut Ui, x: f32, send: R) {
         let th = u.th;
         u.icon("clip", rc(x, send.y, 32.0, 32.0), th.dim, Act::Attach);
@@ -253,7 +224,6 @@ impl App {
         if self.on_air { u.c.fill(q, 16.0, fade(th.red, 0.15)) }
         u.icon("mic", q, if self.on_air { th.red } else if self.pull.is_some() { th.accent } else { th.dim }, Act::Mic);
     }
-    /// Nút gửi. Live chat đang bật mà ô còn trống thì là nút gọi; đang gọi thì là nút dừng, vòng ngoài to theo tiếng nói.
     pub fn fire(&mut self, u: &mut Ui, q: R) {
         let th = u.th;
         let up = u.m.go("level", self.live.as_ref().map_or(0.0, |l| l.level as f32 / 10.0));
@@ -264,7 +234,6 @@ impl App {
         u.c.icon(n, 18.0, q, th.on_ink);
         u.zone(q, a);
     }
-    /// Một hàng: các tệp sẽ gửi kèm, rồi tình trạng micro hoặc lỗi. Trả về có gì để hiện không.
     pub fn extras(&mut self, u: &mut Ui, r: R) -> bool {
         let th = u.th;
         let (mut x, n) = (r.x, self.pins.len());
@@ -284,7 +253,6 @@ impl App {
         n > 0 || !s.is_empty()
     }
     fn lean_name(&self, s: &str) -> String { match self.loading { Some(n) => format!("{s} · {n}%"), None if !self.have => format!("{s} · {}", setup::SIZE), None => s.into() } }
-    /// Cài đặt trong trình duyệt: chỉ giao diện và ngôn ngữ, phần còn lại là của chủ máy.
     fn simple(&mut self, u: &mut Ui, r: R) {
         let th = u.th;
         let w = (r.w() - 80.0).min(560.0);
@@ -298,7 +266,6 @@ impl App {
         u.choice(b, t(lang::LANGUAGE), lang::NAMES[lang::now()], Act::Open("lang"));
         u.live = self.open == Some("lang") && self.sure.is_none();
         let k = u.m.go("lang", u.live as u8 as f32);
-        // Phông gửi kèm trang không có chữ Trung.
         const HAVE: [usize; 3] = [0, 2, 3];
         u.menu(rc(0.0, 0.0, self.w, self.h), b, k, &HAVE.map(|i| lang::NAMES[i]), HAVE.iter().position(|i| *i == lang::now()).unwrap_or(0), &mut self.roll, |i| Act::Lang(HAVE[i]));
     }
@@ -307,10 +274,8 @@ impl App {
         let th = u.th;
         let w = (r.w() - 80.0).min(560.0);
         let x = r.x + (r.w() - w) / 2.0;
-        // Mỗi mục đúng một dòng: các agent, phần riêng của app, giao diện, ngôn ngữ, cập nhật, gỡ. Cửa sổ thấp thì cuộn.
         let view = rc(r.x, TOP, r.w(), r.h() - TOP);
         let n = self.agents.len();
-        // Agent đang mở có thêm: CLI, mô hình, khoá, địa chỉ, rồi cài hoặc đăng nhập nếu cần, rồi xoá.
         let who = self.who;
         let fix = self.agents.get(who).and_then(|a| self.trouble(a));
         let more = if who < n { 4 + fix.is_some() as usize + (n > 1) as usize } else { 0 };
@@ -330,13 +295,11 @@ impl App {
             if u.over(q) { u.c.fill(q, 14.0, th.hover) }
             u.c.line(&lang::with(lang::AGENT, &(i + 1).to_string()), med(15), rc(q.x + 16.0, q.y, w * 0.4, 50.0), 0.0, th.ink);
             let bad = self.trouble(&a).is_some() || !fit(&a);
-            // Agent đang gập chỉ ghi tóm tắt; có trục trặc thì thêm chấm đỏ.
             if !on { let s = if a.model.is_empty() { TOOL_NAMES[a.cli].to_string() } else { format!("{} · {}", TOOL_NAMES[a.cli], a.model) }; let l = u.c.line(&s, text(15), rc(q.x + w * 0.36, q.y, w * 0.64 - 40.0, 50.0), 1.0, th.dim); if bad { u.c.fill(rc(q.r - 40.0 - l - 15.0, q.y + 21.5, 7.0, 7.0), 3.5, th.red) } }
             u.c.icon(if on { "down" } else { "right" }, 15.0, rc(q.r - 34.0, q.y, 20.0, 50.0), th.dim);
             u.zone(q, Act::Agent(i));
             k += 1;
             if on {
-                // Các hàng con lùi vào một bậc để thấy ngay chúng thuộc agent nào.
                 let sub = |k: usize| R { x: x + 18.0, ..at(k) };
                 u.c.fill(rc(x + 16.0, at(k).y, 2.0, 50.0 * more as f32 - 8.0), 1.0, fade(th.accent, 0.5));
                 u.choice(sub(k), t(lang::AI), TOOL_NAMES[a.cli], Act::Open("cli"));
@@ -348,7 +311,6 @@ impl App {
                         u.c.line(t(name), text(15), rc(q.x + 16.0, q.y, w * 0.4, 50.0), 0.0, th.ink);
                         let e = rc(q.x + w * 0.32, q.y + (50.0 - line) / 2.0, q.w() - w * 0.32 - 58.0, line);
                         if e.y > TOP && e.b < self.h { self.typing(u, f, e) }
-                        // Ô khoá để trống là bỏ khoá đang có.
                         let wipe = f == Field::Key && a.key && self.edit.text().trim().is_empty();
                         u.icon(if wipe { "trash" } else { "check" }, rc(q.r - 44.0, q.y + 9.0, 32.0, 32.0), if wipe { th.red } else { th.accent }, Act::Send);
                     } else { u.choice(q, t(name), now, Act::Type(f)) }
@@ -380,14 +342,12 @@ impl App {
         let tongue = row(k + 1);
         u.choice(tongue, t(lang::LANGUAGE), lang::NAMES[lang::now()], Act::Open("lang"));
         let mut y = tongue.b + 14.0;
-        // Trang web: bật thì hiện thêm dòng chép liên kết để gửi cho người khác.
         let q = rc(x, y, w, 50.0);
         u.card(R { b: q.b + if self.web { 50.0 } else { 0.0 }, ..q });
         u.toggle(q, t(lang::WEB), "web", self.web, Act::Web);
         if self.web {
             u.rule(q);
             let l = R { y: q.b, b: q.b + 50.0, ..q };
-            // Chỉ hiện tên máy, phần mã phía sau là bí mật.
             let host = self.link.split('/').nth(2).unwrap_or("…");
             let n = u.c.line(host, text(13), rc(l.x + w * 0.35, l.y, w * 0.65 - 16.0, 50.0), 1.0, th.dim);
             if self.link.is_empty() { u.c.line(t(lang::LINK), text(15), rc(l.x + 16.0, l.y, w - n - 40.0, 50.0), 0.0, th.dim); } else { u.row(l, t(lang::LINK), 0.0, th.accent, Act::Link) }
@@ -401,11 +361,9 @@ impl App {
         if !self.fault.is_empty() { let l = u.c.lay(&lang::error(&self.fault), text(13), w - 32.0, 4); u.c.draw(&l, x + 16.0, q.b + 12.0, th.red) }
         u.c.unclip(old);
         self.bar(u, view, "options", false);
-        // Thanh trên cùng ghi vùng bấm sau, để hàng đã cuộn khuất không nhận cú bấm ở đây.
         u.zone(rc(r.x, 0.0, r.w(), TOP), Act::Grip);
         u.icon("left", rc(r.x + 10.0 + self.lead(), 8.0, 32.0, 32.0), th.accent, Act::Back);
         u.c.line(t(lang::SETTINGS), med(17), rc(r.x + 130.0, 0.0, r.w() - 260.0, TOP), 0.5, th.ink);
-        // Danh sách nổi vẽ sau cùng để nằm trên mọi thứ.
         let all = rc(0.0, 0.0, self.w, self.h);
         let first = at(who.min(n - 1) + 1);
         let (names, sel) = (self.names(who), self.chosen(who));
@@ -421,9 +379,7 @@ impl App {
     }
 
     pub fn hit(&self) -> Act { self.zones.iter().rev().find(|z| z.0.has(self.mouse)).map_or(Act::Nothing, |z| z.1.clone()) }
-    /// Khai báo hay giả thiết đang được chỉ tới, ở bất kỳ khung nhìn nào.
     pub fn hot(&self) -> Act { match self.hit() { a @ (Act::Decl(_) | Act::Hyp(_)) => a, Act::Jump(i) => Act::Decl(i), _ => self.pick.map_or(Act::Nothing, Act::Decl) } }
-    /// Đổi việc của ô nhập; đề đang viết dở được giữ lại.
     fn type_in(&mut self, f: Field) {
         if self.field == f { return }
         self.hush();
@@ -433,15 +389,11 @@ impl App {
         let base = self.agents.get(self.who).map(|a| a.base.clone()).unwrap_or_default();
         self.edit.set(match f { Field::Problem => &self.draft, Field::Base => &base, _ => "" });
     }
-    /// Thôi sửa khoá hoặc địa chỉ đang gõ dở.
     fn settle_edit(&mut self) { if matches!(self.field, Field::Key | Field::Base) { self.edit.set(""); self.type_in(Field::Steer) } }
-    /// Có ít nhất một agent gọi được: agent dùng tài khoản trên máy, hoặc đã có khoá riêng.
     fn ready(&self) -> bool { self.agents.iter().any(fit) }
-    /// CLI của agent chưa cài, hoặc chưa đăng nhập mà cũng không có khoá riêng.
     fn trouble(&self, a: &Pick) -> Option<Link> { match self.links[a.cli] { Link::Ready => None, Link::Out if a.key => None, l => Some(l) } }
     fn names(&self, i: usize) -> Vec<String> { self.models.get(i).cloned().unwrap_or_default() }
     fn chosen(&self, i: usize) -> usize { self.names(i).iter().position(|m| self.agents.get(i).is_some_and(|a| a.model == *m)).unwrap_or(usize::MAX) }
-    /// Ô nhập hợp với màn hình đang mở.
     fn settle(&mut self) {
         let f = if self.settings { if matches!(self.field, Field::Key | Field::Base) { return } match self.agents.iter().position(|a| !fit(a)) { Some(i) if !self.ready() => { self.who = i; Field::Key } _ => Field::Steer } } else if self.sel.is_some() { Field::Steer } else { Field::Problem };
         self.type_in(f);
@@ -464,7 +416,6 @@ impl App {
             Act::Lang(i) => { self.open = None; lang::set(i); self.edit.redraw(); self.keep(); self.speak() }
             Act::Agent(i) => { self.settle_edit(); self.who = if self.who == i { usize::MAX } else { i } }
             Act::Tool(k) => { self.open = None; if self.agents.get(self.who).is_some_and(|a| a.cli != k) { self.send(Cmd::Agent(self.who, Tweak::Cli(k))) } }
-            // Nút ở màn hình đầu đổi mô hình của agent 1.
             Act::Model(k) => { let i = if self.settings { self.who } else { 0 }; self.open = None; if let (Some(m), Some(a)) = (self.models.get(i).and_then(|l| l.get(k)).cloned(), self.agents.get_mut(i)) { a.model = m.clone(); self.send(Cmd::Agent(i, Tweak::Model(m))) } }
             Act::More => { self.who = self.agents.len(); self.send(Cmd::Agent(0, Tweak::More)) }
             Act::Less => { self.open = None; self.settle_edit(); self.send(Cmd::Agent(self.who, Tweak::Less)); self.who = usize::MAX }
@@ -478,9 +429,7 @@ impl App {
             Act::HangUp => self.hush(),
             Act::Attach => { self.said.clear(); self.send(Cmd::Attach) }
             Act::Unpin(i) => if i < self.pins.len() { self.pins.remove(i); },
-            // Đang gọi thì nút micro bảo app im để mình nói.
             Act::Mic if self.live.is_some() => self.send(Cmd::Hush),
-            // Chưa chọn thứ tiếng thì mở đúng chỗ chọn.
             Act::Mic if self.voice.is_none() => { self.act(Act::Gear); self.act(Act::Open("voice")) }
             Act::Mic => { self.said.clear(); if self.on_air || self.pull.is_some() { self.hush() } else { self.before = self.edit.text(); self.wrote = self.before.clone(); self.send(Cmd::Mic(true)) } }
             Act::Web => { self.fault.clear(); self.web ^= true; self.link.clear(); self.send(Cmd::Web(self.web)) }
@@ -494,7 +443,6 @@ impl App {
             Act::Delete => { self.sure = None; if let Some(id) = self.task.take() { self.list.retain(|p| p.id != id); self.gone.push(id.clone()); self.send(Cmd::Delete(id.clone())); if self.sel.as_ref() == Some(&id) { self.look_at(None) } } }
             Act::Quit => self.quit = true,
             Act::New => self.look_at(None),
-            // Trong trình duyệt chỉ kể lại khi người dùng tự đổi ngôn ngữ, để không tranh nhau với cửa sổ app.
             Act::Pick(id) => { self.look_at(Some(id)); if !os::WEB { self.speak() } }
             Act::Tab(i) => { self.tab = i; for k in ["log", "chat", "rows"] { self.up.remove(k); } }
             Act::Reply(s) => if let Some(id) = self.sel.clone() { self.send(Cmd::Say(id, s, vec![])); self.up.remove("chat"); }
@@ -502,7 +450,6 @@ impl App {
             Act::Halt(id) => self.send(Cmd::Halt(id)),
             Act::Step(id, i) => { if self.sel.as_ref() != Some(&id) { self.look_at(Some(id)) } let hinh = self.cur().is_some_and(|p| !p.geo.is_empty()); self.act(Act::Tab(if hinh { [1, 3, 3, 3, 3, 1] } else { [4, 3, 2, 2, 4, 1] }[i.min(5)])) }
             Act::Menu(id) => {
-                // Nút này có ở cả danh sách bên trái lẫn đường tiến độ: mở ngay cạnh nút vừa bấm.
                 let l: Vec<R> = self.zones.iter().filter(|z| matches!(&z.1, Act::Menu(i) if *i == id)).map(|z| z.0).collect();
                 if let Some(r) = l.iter().find(|r| r.has(self.mouse)).or(l.first()) { self.from = R { x: r.r - 200.0, ..*r } }
                 self.task = Some(id); self.act(Act::Open("task"))
@@ -526,25 +473,20 @@ impl App {
             Act::Nothing | Act::Grip | Act::Small | Act::Hyp(_) | Act::Pan => {}
         }
     }
-    /// Có bản PDF và TeX để xem: trong trình duyệt thì phải đợi máy chủ đẩy về.
     pub fn printed(&self, p: &Project) -> bool { super::paper::ready(p) && (!os::WEB || [true, false].iter().all(|k| self.sheets.contains_key(&(p.id.clone(), *k)))) }
-    /// Các bài có đường tiến độ: đang chạy, hoặc vừa dừng trong 30 phút; bài đang mở mà còn dở thì luôn có, để bấm chạy tiếp.
     pub fn tasks(&self) -> Vec<Arc<Project>> {
         let fresh = |id: &str| self.ended.get(id).is_some_and(|t| t.elapsed().as_secs() < 30 * 60);
         self.list.iter().filter(|p| p.running || fresh(&p.id) || self.sel.as_ref() == Some(&p.id) && p.settled && p.stage < STAGES).cloned().collect()
     }
-    /// Đưa bài đang chọn lên trên hoặc xuống dưới một chỗ.
     fn shift(&mut self, up: bool) {
         let Some(a) = self.list.iter().position(|p| self.task.as_ref() == Some(&p.id)) else { return };
         let Some(b) = (if up { a.checked_sub(1) } else { Some(a + 1) }).filter(|b| *b < self.list.len()) else { return };
         self.list.swap(a, b); self.order = self.list.iter().map(|p| p.id.clone()).collect(); self.keep()
     }
-    /// Tắt micro, cuộc gọi hoặc lượt tải giọng nói; chữ tới muộn thì bỏ.
     fn hush(&mut self) {
         if self.live.take().is_some() { self.send(Cmd::HangUp); self.fresh_one = false; if self.edit.text() == self.wrote { self.edit.set("") } self.wrote.clear() }
         if self.on_air || self.pull.is_some() { self.send(Cmd::Mic(false)) } (self.on_air, self.pull) = (false, None);
     }
-    /// Lời giải đang mở phải theo ngôn ngữ của app; khác thì nhờ kể lại.
     fn speak(&mut self) {
         let Some(p) = self.cur() else { return };
         let want = (p.id.clone(), lang::now());
@@ -560,7 +502,6 @@ impl App {
             Field::Key => { if !s.is_empty() || self.agents.get(self.who).is_some_and(|a| a.key) { self.send(Cmd::Key(self.who, Secret::new(s))) } self.edit.set(""); self.type_in(Field::Steer) }
             Field::Base => { self.send(Cmd::Agent(self.who, Tweak::Base(s))); self.edit.set(""); self.type_in(Field::Steer) }
             Field::Steer if !self.settings && !self.ready() => { self.settings = true; self.settle() }
-            // Hội đồng đang nghỉ thì lời đáp nằm ở Chat, nên mở Chat.
             Field::Steer => if let (false, Some(id), false) = (s.is_empty() && self.pins.is_empty(), self.sel.clone(), self.settings) { let l = std::mem::take(&mut self.pins); self.send(Cmd::Say(id, s, l)); self.edit.set(""); self.up.remove("chat"); if self.tab == 3 && !self.cur().is_some_and(|p| p.running) { self.tab = 0 } },
             Field::Problem if s.is_empty() && self.pins.is_empty() => {}
             Field::Problem if !self.ready() => { self.settings = true; self.settle() }
@@ -568,13 +509,11 @@ impl App {
         }
     }
     fn send(&self, c: Cmd) { let _ = self.tx.send(c); }
-    /// Esc: đóng thứ đang mở trên cùng.
     pub fn escape(&mut self) {
         self.focus = None;
         if self.sure.take().is_some() || self.open.take().is_some() || self.view.take().is_some() || self.pick.take().is_some() { return }
         if self.settings { if matches!(self.field, Field::Key | Field::Base) { self.edit.set(""); self.type_in(Field::Steer) } else { self.act(Act::Back) } }
     }
-    /// Tab: sang nút kế. true là hết nút, trả con trỏ về ô nhập.
     pub fn tab(&mut self, back: bool) -> bool {
         let mut l: Vec<&Act> = vec![];
         for (_, a) in &self.zones { if !matches!(a, Act::Nothing | Act::Grip | Act::Pan | Act::Text | Act::Hyp(_)) && !l.contains(&a) { l.push(a) } }
@@ -585,22 +524,18 @@ impl App {
         if self.focus.is_none() && self.place.is_none() { self.focus = l.first().map(|a| (*a).clone()) }
         self.focus.is_none()
     }
-    /// Enter hoặc phím cách trên nút đang chọn.
     pub fn press(&mut self) -> Act { self.focus.clone().unwrap_or(Act::Nothing) }
     pub fn calm(&mut self) { self.focus = None }
-    /// Kéo bản đồ.
     pub fn pan(&mut self, x: f32, y: f32) { let p = (self.mouse.0 - M, self.mouse.1 - M); if let Some(s) = &mut self.view { s.drag(p) } else if let Some(a) = &mut self.at { a.0 += x; a.1 += y } }
     pub fn wheel(&mut self, d: f32) {
         if self.open.is_some() { self.roll -= d; return }
         let p = (self.mouse.0 - M, self.mouse.1 - M);
         match self.areas.iter().rev().find(|a| a.0.has(p)).copied() {
-            // Phóng to thu nhỏ quanh con trỏ.
             Some((r, "map")) => if let Some(a) = &mut self.at { let k = (a.2 * (d * 0.0025).exp()).clamp(0.15, 2.5) / a.2; let q = (p.0 - r.x, p.1 - r.y); *a = (q.0 - (q.0 - a.0) * k, q.1 - (q.1 - a.1) * k, a.2 * k) },
             Some((_, n)) => { let most = self.long.get(n).copied().unwrap_or(0.0); let v = self.up.entry(n).or_insert(0.0); *v = (*v + if matches!(n, "log" | "chat" | "rows") { d } else { -d }).clamp(0.0, most) }
             None => {}
         }
     }
-    /// Lấy kết quả từ phần xử lý.
     pub fn drain(&mut self) {
         while let Ok(e) = self.rx.try_recv() { match e {
             Event::Web(on, link) => { if !link.is_empty() { self.fault.clear() } (self.web, self.link) = (on, link) }
@@ -624,14 +559,12 @@ impl App {
             Event::Gone(id) => { self.list.retain(|p| p.id != id); if self.sel.as_ref() == Some(&id) { self.look_at(None) } }
         } }
     }
-    /// Ghi chữ vừa nghe vào sau phần đã gõ. Người dùng sửa ô trong lúc nói thì thôi nghe, không đè lên.
     fn heard(&mut self, s: &str) {
         if !self.on_air || !matches!(self.field, Field::Problem | Field::Steer) { return }
         if self.edit.text() != self.wrote { return self.hush() }
         self.wrote = if self.before.trim().is_empty() { s.into() } else { format!("{} {s}", self.before.trim_end()) };
         self.edit.set(&self.wrote);
     }
-    /// Tin của cuộc gọi: chữ đang nghe hiện trong ô nhập; người dùng gõ vào ô thì cúp máy.
     fn called(&mut self, s: Option<State>) {
         if self.live.is_none() { return }
         let Some(s) = s else { self.hush(); return };
@@ -642,10 +575,8 @@ impl App {
     pub fn take(&mut self, p: Arc<Project>) {
         if self.gone.contains(&p.id) { return }
         if let Some(q) = self.list.iter_mut().find(|q| q.id == p.id) {
-            // Đồ thị đổi thì số thứ tự cũ không còn đúng.
             if self.sel.as_ref() == Some(&p.id) && q.graph != p.graph { self.pick = self.pick.and_then(|i| p.graph.find(&q.graph.nodes.get(i)?.name)); self.at = None }
             if self.sel.as_ref() == Some(&p.id) && q.geo.len() != p.geo.len() { self.pick = None }
-            // Vừa giải xong mà đang xem diễn biến thì mở luôn lời giải.
             if self.sel.as_ref() == Some(&p.id) && self.tab == 3 && q.stage < STAGES && p.stage >= STAGES { self.tab = 1 }
             let (here, end) = (self.sel.as_ref() == Some(&p.id), p.stage >= STAGES);
             if !end { self.asked = None }
@@ -658,13 +589,10 @@ impl App {
         self.list.insert(0, p);
         let order = &self.order;
         self.list.sort_by_key(|p| order.iter().position(|o| *o == p.id).map_or(0, |i| i + 1));
-        // Bài sinh ra từ cuộc gọi: mở nó mà không cúp máy.
         if std::mem::take(&mut self.fresh_one) { let l = self.live.take(); if l.is_some() { self.edit.set(""); self.wrote.clear() } self.look_at(Some(id)); self.live = l }
     }
     fn keep(&self) { self.send(Cmd::Save(self.config())) }
-    /// Mọi thứ cần nhớ. Khoá lạ trong tệp cũ được giữ nguyên.
     pub fn config(&self) -> V { let mut v = self.cfg.clone(); v.set("dark", self.dark).set("big", self.big).set("slim", self.slim).set("lang", lang::CODES[lang::now()]).set("order", self.order.iter().map(V::from).collect::<Vec<_>>()); v }
-    /// Chỗ cửa sổ đứng lần trước.
     pub fn spot(&self) -> Option<(i32, i32)> { let a = self.cfg.get("at").list(); Some((a.first()?.num()? as i32, a.get(1)?.num()? as i32)) }
     pub fn stay(&mut self, p: (i32, i32)) { self.cfg.set("at", vec![V::from(p.0), V::from(p.1)]); }
 }

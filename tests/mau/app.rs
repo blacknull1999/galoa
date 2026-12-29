@@ -49,7 +49,6 @@ fn asking() -> Project { let mut p = Project::new("Tổng hai số chẵn là s�
 fn full(dark: bool) -> App { let mut a = app(dark); (a.agents, a.models) = (vec![Pick { cli: 1, model: "gpt-6.3-astra".into(), base: "https://1gw.gwai.cloud".into(), key: true }, Pick { model: "opus".into(), ..Pick::default() }], vec![(0..14).map(|i| if i == 1 { "gpt-6.3-astra".into() } else { format!("mo-hinh-thu-{i}") }).collect(), ["haiku", "sonnet", "opus", "fable"].map(String::from).into()]); for p in [half(), done()] { a.take(Arc::new(p)) } a.act(Act::Pick("a1".into())); a }
 fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zones.iter().rev().find(|z| want(&z.1)).expect("không thấy nút").0; a.mouse = ((r.x + r.r) / 2.0, (r.y + r.b) / 2.0); let h = a.hit(); assert!(want(&h), "bị {h:?} che"); a.act(h); shot(a, 1.0); }
 
-/// Vẽ mọi màn hình ra `target/*.bmp`: sáng, tối, bốn thứ tiếng, hai tỉ lệ. Mở ra xem trước khi giao.
 #[test] fn draws_every_screen() {
     let _one = lang::tests::hold();
     let hinh = hinh();
@@ -58,7 +57,7 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         let (mut a, s) = (full(dark), if i % 2 == 0 { 1.0 } else { 1.5 });
         let n = |p: &str| format!("{p}-{code}-{}", if dark { "dark" } else { "light" });
         let p = shot(&mut a, s);
-        assert!(p.0[0] >> 24 < 20 && p.0[(p.1 * p.2 / 2 + p.1 / 2) as usize] >> 24 == 255); // góc trong, giữa đặc
+        assert!(p.0[0] >> 24 < 20 && p.0[(p.1 * p.2 / 2 + p.1 / 2) as usize] >> 24 == 255);
         save(&n("doc"), &p);
         a.talk = true; a.voice = Some(3); a.reader = 4; a.act(Act::Gear); save(&n("live"), &shot(&mut a, s));
         a.act(Act::Open("voice")); a.roll = 1300.0; shot(&mut a, s); save(&n("tieng"), &shot(&mut a, s)); a.act(Act::Cancel); a.act(Act::Back);
@@ -95,7 +94,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         a.settings = true; (a.field, a.who) = (Field::Steer, 9); save(&n("caidat"), &shot(&mut a, s));
         a.act(Act::Agent(0)); save(&n("agent"), &shot(&mut a, s)); a.act(Act::Agent(1)); save(&n("agent2"), &shot(&mut a, s)); a.act(Act::Open("cli")); shot(&mut a, s); save(&n("cli"), &shot(&mut a, s)); a.act(Act::Cancel);
         a.act(Act::Open("lang")); save(&n("danhsach"), &shot(&mut a, s));
-        // Chữ dài nhất cũng không được chạm mép hay bị cắt.
         for z in [lang::DARK, lang::UNINSTALL, lang::UPDATE, lang::KEY, lang::BASE, lang::MODEL, lang::AGENT, lang::MORE, lang::AI, lang::VOICE, lang::LOGIN] { let l = a.fonts.lay(t(z), text(15), 9999.0, 1); assert!(l.w < 200.0, "{}", t(z)) }
         let bar: f32 = lang::STAGES.iter().map(|z| a.fonts.lay(t(*z), text(12), 999.0, 1).w + 36.0).sum();
         assert!(bar < W - SIDE - 60.0 - 84.0, "thanh các bước dài {bar}");
@@ -107,7 +105,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     let _one = lang::tests::hold();
     let mut a = full(false);
     let even = a.cur().unwrap().graph.find("Even'").unwrap();
-    // Ba khung nhìn khớp nhau: bấm chữ trong bài thì đồ thị và mã cùng chọn; bấm đồ thị thì bài cuộn tới.
     click(&mut a, |h| *h == Act::Decl(even));
     assert!(a.pick == Some(even) && a.hot() == Act::Decl(even));
     a.act(Act::Decl(even));
@@ -116,7 +113,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     assert!(a.pick == Some(even) && a.up["read"] == a.marks.iter().find(|m| m.0 == even).unwrap().1.min(a.long["read"]));
     a.escape(); assert!(a.pick.is_none());
     for i in (0..5).rev() { a.act(Act::Tab(4 - i)); click(&mut a, |h| *h == Act::Tab(i)); assert_eq!(a.tab, i) }
-    // Bản đồ: lăn thì phóng quanh con trỏ, kéo thì dời.
     a.act(Act::Tab(2)); shot(&mut a, 1.0);
     let was = a.at.unwrap();
     let v = a.areas.iter().find(|r| r.1 == "map").unwrap().0;
@@ -124,7 +120,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     a.wheel(60.0); a.pan(5.0, 0.0);
     let now = a.at.unwrap();
     assert!(now.2 > was.2 && ((100.0 - (now.0 - 5.0)) / now.2 - (100.0 - was.0) / was.2).abs() < 0.01);
-    // Cài đặt và ngôn ngữ.
     click(&mut a, |h| *h == Act::Gear);
     click(&mut a, |h| *h == Act::Open("lang"));
     click(&mut a, |h| *h == Act::Lang(0));
@@ -137,10 +132,8 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     assert_eq!(a.press(), Act::Uninstall);
     a.escape(); a.escape();
     assert!(!a.settings);
-    // Tab đi hết các nút rồi dừng.
     shot(&mut a, 1.0);
     assert!((0..300).any(|_| a.tab(false)) || a.place.is_none());
-    // Chỉ bài đang chạy, hoặc vừa dừng trong 30 phút, mới có đường tiến độ; sắp xếp rồi xoá bằng nút ba chấm.
     a.act(Act::Tab(0)); let on = |a: &App| a.tasks().iter().map(|p| p.id.clone()).collect::<Vec<_>>();
     assert_eq!(on(&a), ["b2"]);
     let mut run = done(); (run.running, run.stage) = (true, 5); a.take(Arc::new(run)); assert_eq!(on(&a), ["a1", "b2"]);
@@ -151,16 +144,15 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     assert_eq!((ids(&a), a.tasks().len()), (vec!["a1".to_string(), "b2".into()], 2));
     click(&mut a, |h| *h == Act::Menu("b2".into())); click(&mut a, |h| *h == Act::Task(0));
     assert!(ids(&a) == ["b2", "a1"] && a.config().get("order").list().len() == 2 && a.open.is_none());
-    a.act(Act::Menu("b2".into())); a.act(Act::Task(0)); assert_eq!(ids(&a), ["b2", "a1"]); // đã ở trên cùng
+    a.act(Act::Menu("b2".into())); a.act(Act::Task(0)); assert_eq!(ids(&a), ["b2", "a1"]);
     a.act(Act::Menu("b2".into())); a.act(Act::Task(1)); assert_eq!(ids(&a), ["a1", "b2"]);
     click(&mut a, |h| *h == Act::Step("a1".into(), 3)); assert_eq!(a.tab, 2);
     a.act(Act::Tab(0)); click(&mut a, |h| *h == Act::Menu("a1".into())); click(&mut a, |h| *h == Act::Task(2)); click(&mut a, |h| *h == Act::Delete);
     assert!(a.list.len() == 1 && a.cur().is_none());
-    a.take(Arc::new(done())); assert!(a.list.len() == 1); // tin muộn của bài đã xoá
+    a.take(Arc::new(done())); assert!(a.list.len() == 1);
     a.act(Act::Dark); a.stay((5, 6));
     assert!(a.config().b("dark") && a.spot() == Some((5, 6)));
 }
-/// Bật trang web thì gửi đúng lệnh; liên kết chưa có thì chưa chép được, có rồi thì chỉ hiện tên máy.
 #[test] fn turns_the_website_on() {
     let _one = lang::tests::hold(); lang::set(3);
     let ((tx, got), (say, rx)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
@@ -173,7 +165,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     save("trangweb", &shot(&mut a, 1.5));
     click(&mut a, |z| *z == Act::Web); assert!(matches!(got.try_recv(), Ok(Cmd::Web(false))) && !a.web && a.link.is_empty());
 }
-/// Gửi đề, khoá và lời dặn đi đúng chỗ; đề viết dở không mất; khoá không ở lại trong ô.
 #[test] fn sends_the_right_thing() {
     let _one = lang::tests::hold();
     lang::set(3);
@@ -181,13 +172,12 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     let mut a = App::new(crate::obj! {}, false, tx, rx);
     a.have = true; a.agents = vec![Pick::default(), Pick { cli: 1, base: "https://a.b".into(), ..Pick::default() }]; a.agents.remove(0);
     a.edit.set("đề đang viết");
-    a.act(Act::Send); // chưa có khoá thì mở cài đặt
+    a.act(Act::Send);
     assert!(a.settings && a.field == Field::Key);
     a.edit.set("khoa-bi-mat"); a.act(Act::Send);
     assert!(a.edit.text().is_empty() && matches!(got.try_recv(), Ok(Cmd::Key(0, k)) if k.open() == "khoa-bi-mat"));
     a.agents[0].key = true;
     a.act(Act::Back); assert_eq!(a.edit.text(), "đề đang viết");
-    // Chọn mô hình: mở danh sách, bấm một cái, danh sách đóng và đề đang viết còn nguyên.
     (a.agents, a.models) = (vec![Pick { cli: 1, model: "a".into(), ..Pick::default() }], vec![vec!["a".into(), "b".into()]]);
     click(&mut a, |z| *z == Act::Open("model")); click(&mut a, |z| *z == Act::Model(1));
     assert!(a.open.is_none() && a.agents[0].model == "b" && matches!(got.try_recv(), Ok(Cmd::Agent(0, Tweak::Model(m))) if m == "b") && a.edit.text() == "đề đang viết");
@@ -200,27 +190,22 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     a.take(Arc::new(half())); a.act(Act::Tab(0));
     a.edit.set("thử quy nạp"); a.act(Act::Send);
     assert!(matches!(got.try_recv(), Ok(Cmd::Say(id, s, l)) if id == "b2" && s == "thử quy nạp" && l.is_empty()));
-    // Hỏi đáp: bấm một gợi ý là gửi câu đó; bấm chốt đề thì bắt đầu giải; bài đã chốt thì không còn nút.
     let mut ask = asking(); a.take(Arc::new(ask.clone())); a.act(Act::Pick("d4".into())); a.act(Act::Tab(0));
     click(&mut a, |z| *z == Act::Reply("Số nguyên".into())); assert!(matches!(got.try_recv(), Ok(Cmd::Say(id, s, _)) if id == "d4" && s == "Số nguyên"));
     ask.tell("ai", "form", "Cho a, b ∈ ℤ chẵn. Chứng minh a + b chẵn."); a.take(Arc::new(ask.clone())); shot(&mut a, 1.0); assert!(!a.zones.iter().any(|z| matches!(z.1, Act::Reply(_))));
     click(&mut a, |z| *z == Act::Go("d4".into())); assert!(matches!(got.try_recv(), Ok(Cmd::Go(id)) if id == "d4"));
     a.act(Act::Pick("b2".into()));
-    // Nói: chữ nghe được nối sau phần đã gõ; người dùng sửa tay thì thôi nghe.
     a.act(Act::Mic); assert!(a.settings && a.open == Some("voice")); a.act(Act::Voice(4)); assert!(matches!(got.try_recv(), Ok(Cmd::Voice(Some(3))))); a.act(Act::Back);
     a.edit.set("đã gõ"); a.act(Act::Mic); assert!(matches!(got.try_recv(), Ok(Cmd::Mic(true))));
     a.on_air = true;
     a.heard("Xin"); a.heard("Xin chào"); assert_eq!(a.edit.text(), "đã gõ Xin chào");
     a.edit.set("sửa tay"); a.heard("Xin chào bạn");
     assert!(a.edit.text() == "sửa tay" && !a.on_air && matches!(got.try_recv(), Ok(Cmd::Mic(false))));
-    // Chỉ có tệp, không có chữ vẫn gửi được, và tệp không dính sang lần sau.
     a.edit.set(""); a.pins = vec!["a.png".into()]; a.act(Act::Send);
     assert!(a.pins.is_empty() && matches!(got.try_recv(), Ok(Cmd::Say(_, s, l)) if s.is_empty() && l == ["a.png"]));
-    // Tin gõ dở ở bài nào nằm lại bài đó.
     a.take(Arc::new(third())); a.edit.set("dở dang"); a.act(Act::Pick("c3".into())); assert!(a.edit.text().is_empty());
     click(&mut a, |z| *z == Act::Go("c3".into())); assert!(matches!(got.try_recv(), Ok(Cmd::Go(id)) if id == "c3"));
     a.act(Act::Pick("b2".into())); assert_eq!(a.edit.text(), "dở dang"); a.edit.set("");
-    // Đổi ngôn ngữ thì bài đã xong được kể lại đúng một lần.
     a.take(Arc::new(done())); a.act(Act::Pick("a1".into())); assert!(got.try_recv().is_err() && a.tab == 1);
     for pdf in [true, false] { click(&mut a, |z| *z == Act::View(pdf)); click(&mut a, |z| *z == Act::Export); assert!(matches!(got.try_recv(), Ok(Cmd::Export(n, b)) if n == if pdf { "Tổng hai số chẵn.pdf" } else { "Tổng hai số chẵn.tex" } && b.starts_with(b"%PDF") == pdf && b.len() > 900)); a.saving = false; a.act(Act::Wide); shot(&mut a, 1.0); a.view.as_mut().unwrap().all(); let s = a.view.as_ref().unwrap().text(); assert!(s.contains("Tổng của hai số chẵn") && s.contains('\n'), "{s}"); a.escape(); assert!(a.view.is_none()) }
     a.act(Act::Lang(2)); assert!(matches!(got.try_recv(), Ok(Cmd::Save(_)))); assert!(matches!(got.try_recv(), Ok(Cmd::Tell(id, 2)) if id == "a1"));
@@ -228,7 +213,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     click(&mut a, |z| *z == Act::Slim); assert!(a.slim && matches!(got.try_recv(), Ok(Cmd::Save(v)) if v.b("slim")));
     shot(&mut a, 1.0); assert!(!a.zones.iter().any(|z| matches!(z.1, Act::Pick(_))));
     click(&mut a, |z| *z == Act::Slim); assert!(!a.slim); let _ = got.try_recv();
-    // Thêm, sửa, xoá đúng agent đang mở; ô khoá để trống là bỏ khoá.
     a.agents = vec![Pick { cli: 1, key: true, ..Pick::default() }, Pick::default()]; a.who = 9; a.act(Act::Gear); click(&mut a, |z| *z == Act::Agent(1));
     click(&mut a, |z| *z == Act::Open("cli")); click(&mut a, |z| *z == Act::Tool(2)); assert!(matches!(got.try_recv(), Ok(Cmd::Agent(1, Tweak::Cli(2)))));
     click(&mut a, |z| *z == Act::Type(Field::Base)); a.edit.set("https://c.d"); a.act(Act::Send); assert!(matches!(got.try_recv(), Ok(Cmd::Agent(1, Tweak::Base(b))) if b == "https://c.d"));
@@ -239,7 +223,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     click(&mut a, |z| *z == Act::More); assert!(matches!(got.try_recv(), Ok(Cmd::Agent(_, Tweak::More))));
     lang::set(0);
 }
-/// Bản in của bốn thứ tiếng, để mở ra xem: `target/in-*.pdf` và `.tex`.
 #[test] fn prints() {
     let _one = lang::tests::hold();
     for (i, code) in lang::CODES.iter().enumerate() {
@@ -250,7 +233,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         p.text.cards[0].text += &["\nEvery even number.", "\n每个偶数都是两个相等的数之和。", "\nКаждое чётное число.", "\nMọi số chẵn đều thế."][i].repeat(30);
         for k in p.text.proof.iter_mut().filter(|k| !k.title.is_empty()) { k.text = format!("Với mọi *n*, số 2*n* là chẵn.\n\n{}", k.text) }
         let l = paper::blocks(&p);
-        // Bản in chỉ có lời giải: không ghi chú của người chấm, không cảnh báo.
         let all = format!("{l:?}");
         assert!(paper::ready(&p) && !all.contains("chưa được nhắc") && !all.contains("gpt-6.3"));
         let b = print(&mut a.fonts, &l).unwrap();
@@ -261,7 +243,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     }
     lang::set(0);
 }
-/// Mẫu LaTeX dịch được bằng `xelatex` thật của máy, đủ bốn thứ tiếng, không thiếu chữ nào: `cargo test real_tex -- --ignored`
 #[test] #[ignore] fn real_tex() {
     let _one = lang::tests::hold();
     let l: Vec<String> = (0..4).map(|i| { lang::set(i); let mut p = done(); p.text.intro = ["Every even number.", "每个偶数都是两个相等的数之和。", "Каждое чётное число.", "Đề: ặ ữ ẫ."][i].repeat(9); if i == 1 { p.text.title = "两个偶数之和".into(); p.text.subtitle.clear(); for c in p.text.cards.iter_mut().chain(&mut p.text.proof) { (c.title, c.text) = ("偶数".into(), "设 *a* = 2*k*，则 x^{2} ≤ √2：\n:: ∃ k ∈ ℕ, a + b = 2(k + l)".into()) } p.issues.clear() } for x in crate::engine::paper::SIGNS.split('|') { p.text.proof[0].text += &format!("\n:: a = {} b", x.chars().next().unwrap()) } crate::engine::paper::tex(&paper::blocks(&p), i) }).collect();
@@ -275,7 +256,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         assert!(o.status.success() && !log.contains("Missing character"), "{code}: {}", log.lines().filter(|l| l.starts_with('!') || l.contains("Missing")).take(5).collect::<Vec<_>>().join(" / "));
     }); });
 }
-/// Bấm loạn: hàng trăm thao tác ngẫu nhiên, lặp lại được nhờ hạt giống cố định. Phần xử lý không nối vào nên không có hành động thật nào xảy ra.
 #[test] fn survives_random_use() {
     let _one = lang::tests::hold();
     let (mut a, mut n) = (full(false), 7u32);
@@ -297,7 +277,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
     }
     lang::set(0);
 }
-/// Chữ lạ và rất dài: không sập, không tràn khung.
 #[test] fn survives_odd_text() {
     let _one = lang::tests::hold();
     let mut a = full(true);
@@ -314,7 +293,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         let l = paper::blocks(&a.cur().unwrap()); assert!(print(&mut a.fonts, &l).is_some(), "{:?}", crate::engine::paper::tex(&l, 0).split_once("begin{document}").map(|x| x.1.chars().take(400).collect::<String>()));
     }
 }
-/// Cấu hình sai kiểu vẫn mở được.
 #[test] fn survives_bad_config() {
     for s in ["null", "[]", r#"{"at":["x"],"dark":7,"lang":{}}"#, r#"{"at":[1e300,-1e300]}"#] {
         let ((tx, _), (_, rx)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
@@ -322,7 +300,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         shot(&mut a, 1.0); a.spot(); a.config();
     }
 }
-/// Chữ đủ rõ trên nền ở cả hai giao diện, theo cách tính tương phản WCAG.
 #[test] fn readable_colours() {
     let lum = |c: u32| [(16, 0.2126), (8, 0.7152), (0, 0.0722)].iter().map(|(s, k)| { let v = (c >> s & 255) as f64 / 255.0; k * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f64>();
     for th in [super::super::theme::LIGHT, super::super::theme::DARK] { for bg in [th.bg, th.card] {
@@ -333,7 +310,6 @@ fn click(a: &mut App, want: impl Fn(&Act) -> bool) { shot(a, 1.0); let r = a.zon
         }
     } }
 }
-/// Tốc độ vẽ, chỉ tính ở bản release: `cargo test --release speed -- --nocapture`
 #[test] fn speed() {
     if cfg!(debug_assertions) { return }
     for (k, name) in [(0, "chat"), (1, "bài đọc"), (2, "bản đồ"), (3, "hội đồng"), (4, "mã")] { for s in [1.0, 1.5, 2.0] {

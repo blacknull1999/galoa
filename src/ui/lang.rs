@@ -1,6 +1,5 @@
-//! Mọi chữ trong app. Mỗi câu đủ bốn thứ tiếng, thiếu một là không build được. `{}` là chỗ điền.
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-pub type T = [&'static str; 4]; // Anh, Trung, Nga, Việt
+pub type T = [&'static str; 4];
 pub const CODES: T = ["en", "zh", "ru", "vi"];
 pub const NAMES: T = ["English", "中文", "Русский", "Tiếng Việt"];
 
@@ -34,7 +33,6 @@ pub const READER: T = ["Reading voice", "朗读声音", "Голос", "Giọng �
 pub const OPENING: T = ["Getting ready…", "正在准备…", "Подготовка…", "Đang chuẩn bị…"];
 pub const THINKING: T = ["Thinking…", "正在思考…", "Думаю…", "Đang nghĩ…"];
 pub const SPEAKING: T = ["Speaking…", "正在说话…", "Говорю…", "Đang nói…"];
-/// Loại giọng đọc: nam hay nữ, miền nào của Việt Nam.
 pub fn reader(k: &str) -> String {
     let (a, b) = k.split_once(' ').unwrap_or((k, ""));
     let a = t(if a == "Nam" { ["male", "男", "мужской", "nam"] } else { ["female", "女", "женский", "nữ"] });
@@ -78,7 +76,6 @@ pub const EXTRA: T = ["Auxiliary points", "辅助点", "Вспомогатель
 pub const TO_PROVE: T = ["To prove", "求证", "Доказать", "Cần chứng minh"];
 const ON_CIRCLE: T = [" on a circle", " 共圆", " на одной окружности", " cùng thuộc một đường tròn"];
 const ON_LINE: T = [" on a line", " 共线", " на одной прямой", " thẳng hàng"];
-/// Điều kiện vị trí.
 const PLACES: [(&str, T); 6] = [
     (" in this order", [" in this order", " 依次排列", " в этом порядке", " theo thứ tự này"]),
     (" on the same side of ", [" on the same side of ", " 在同侧：", " по одну сторону от ", " cùng phía đối với "]),
@@ -156,7 +153,6 @@ const ERRORS: [(&str, T); 38] = [
     ("NO_PACK", ["Lean has no build for this computer.", "Lean 没有适合此电脑的版本。", "Нет сборки Lean для этого компьютера.", "Lean không có bản cho máy này."]), ("PART", ["The download is incomplete. Turn it on again to continue.", "下载不完整，请重新开启以继续。", "Загрузка не завершена. Включите снова.", "Tải chưa đủ. Bật lại để tải tiếp."]),
     ("BAD_FILE", ["The downloaded file is damaged. Try again.", "下载的文件已损坏，请重试。", "Файл повреждён. Попробуйте снова.", "Tệp tải về bị hỏng. Hãy thử lại."]),
 ];
-/// Định lý dùng ở mỗi bước của bộ giải hình.
 const RULES: [(&str, T); 32] = [
     ("made", ["by construction", "由作图", "по построению", "cách dựng điểm phụ"]),
     ("given", ["given", "已知", "дано", "đề cho"]),
@@ -192,30 +188,24 @@ const RULES: [(&str, T); 32] = [
     ("ceva", ["trigonometric Ceva", "角元塞瓦定理", "теорема Чевы в синусах", "định lý Ceva dạng sin"]),
 ];
 pub fn rule(s: &str) -> &str { find(&RULES, s).unwrap_or(s) }
-/// Mệnh đề của bộ giải hình gần như chỉ có ký hiệu; dịch nốt vài chữ còn lại.
 pub fn claim(s: &str) -> String { let s = s.replace(" on a line", t(ON_LINE)).replace(" on a circle", t(ON_CIRCLE)).replace(" and ", "; "); PLACES.iter().fold(s, |s, x| s.replace(x.0, t(x.1))) }
 fn find(l: &[(&str, T)], s: &str) -> Option<&'static str> { l.iter().find(|x| x.0 == s).map(|x| t(x.1)) }
-/// Tên ghế; phần sau dấu chấm giữa là bổ đề đang làm.
 pub fn who(s: &str) -> String { let (a, b) = s.split_once(" · ").unwrap_or((s, "")); let a = find(&WHO, a).unwrap_or(a); if b.is_empty() { a.into() } else { format!("{a} · {b}") } }
 pub fn kind(s: &str) -> &str { find(&KINDS, s).unwrap_or(s) }
-/// Lỗi của phần xử lý là một mã, có thể kèm chi tiết sau dấu `|`.
 pub fn error(s: &str) -> String { let (a, b) = s.split_once('|').unwrap_or((s, "")); match find(&ERRORS, a) { Some(e) if b.is_empty() => e.into(), Some(e) => format!("{e} {b}"), None => s.into() } }
 
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static ASKS: AtomicUsize = AtomicUsize::new(0);
 thread_local! { static HERE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) }; }
 pub fn now() -> usize { HERE.get().unwrap_or_else(|| NOW.load(Relaxed)) }
-/// Làm `f` bằng thứ tiếng `i` ở riêng luồng này; cửa sổ và các luồng khác giữ nguyên ngôn ngữ.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))] pub fn within<R>(i: usize, f: impl FnOnce() -> R) -> R { let was = HERE.replace(Some(i.min(3))); let r = f(); HERE.set(was); r }
 pub fn set(i: usize) { NOW.store(i.min(3), Relaxed) }
-/// Chữ mờ trong ô nhập đang trống; `ask` đổi nó theo việc của ô.
 pub fn hint() -> &'static str { t([HINT, HINT_KEY, BASE, HINT_STEER][ASKS.load(Relaxed)]) }
 pub fn ask(i: usize) { ASKS.store(i.min(3), Relaxed) }
 pub fn t(s: T) -> &'static str { s[now()] }
 pub fn with(s: T, v: &str) -> String { t(s).replace("{}", v) }
 #[cfg(test)]
 pub mod tests {
-    /// Ngôn ngữ và chữ gợi ý là chung cho cả app, nên các bài thử đổi chúng phải lần lượt.
     pub fn hold() -> std::sync::MutexGuard<'static, ()> { static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(()); ONE.lock().unwrap_or_else(|e| e.into_inner()) }
     #[test] fn explains_errors() { let _one = hold(); super::set(0); assert!(super::error("NET|GitHub 500").ends_with("GitHub 500") && super::error("Responses: 401 x") == "Responses: 401 x" && super::who("Prover · h1") == "Prover · h1") }
 }

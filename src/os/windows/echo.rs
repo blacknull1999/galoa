@@ -1,11 +1,9 @@
-//! Micro đã khử tiếng loa, dùng bộ lọc có sẵn của Windows (Voice Capture DSP): nghe được người nói cả khi app đang đọc.
 use super::{api::{f as vt, *}, audio::WAVEFORMAT};
 use std::{ptr::null_mut, sync::mpsc::{channel, Receiver}, thread, time::Duration};
 
 #[repr(C)] struct Media { major: GUID, sub: GUID, fixed: i32, temporal: i32, size: u32, format: GUID, unk: H, n: u32, p: *const WAVEFORMAT }
 #[repr(C)] struct Out { buf: *mut Buf, status: u32, at: i64, len: i64 }
 #[repr(C)] struct Key { set: GUID, id: u32 }
-/// Vùng nhớ nhận tiếng, đóng vai IMediaBuffer. Chỉ sống trong `Echo` nên không cần đếm tham chiếu.
 #[repr(C)] struct Buf { vt: *const [usize; 6], data: [i16; 8000], len: u32 }
 unsafe extern "system" fn query(b: *mut Buf, _: *const GUID, o: *mut *mut Buf) -> i32 { *o = b; 0 }
 unsafe extern "system" fn count(_: *mut Buf) -> u32 { 1 }
@@ -23,7 +21,6 @@ const WAVE: GUID = GUID(0x05589f81, 0xc356, 0x11ce, [0xbf, 0x01, 0, 0xaa, 0, 0x5
 
 pub struct Echo { o: H, buf: Box<Buf>, _vt: Box<[usize; 6]> }
 impl Echo {
-    /// Thu trên luồng riêng vì bộ lọc chỉ giữ được chừng nửa giây; bỏ đầu nhận thì tắt micro.
     pub fn start() -> Option<Receiver<Vec<f32>>> {
         let ((ok, up), (tx, rx)) = (channel(), channel());
         thread::spawn(move || {
@@ -44,7 +41,6 @@ impl Echo {
             let mut s = null_mut();
             if vt::<unsafe extern "system" fn(H, *const GUID, *mut H) -> i32>(o, 0)(o, &STORE, &mut s) != 0 { return None }
             let set = |id, kind: u64, v: u64| vt::<unsafe extern "system" fn(H, *const Key, *const [u64; 3]) -> i32>(s, 6)(s, &Key { set: SET, id }, &[kind, v, 0]);
-            // Một micro, khử tiếng loa; bộ lọc tự mở micro và loa mặc định. Tự chỉnh độ to cho người nói nhỏ.
             let r = set(2, 3, 0);
             set(5, 11, 0xffff);
             set(9, 11, 0xffff);
@@ -55,7 +51,6 @@ impl Echo {
             (vt::<unsafe extern "system" fn(H) -> i32>(o, 18)(o) == 0).then_some(e)
         }
     }
-    /// Những gì đã thu từ lần đọc trước; None khi micro hỏng.
     fn read(&mut self) -> Option<Vec<f32>> {
         let mut x = vec![];
         loop {
@@ -64,7 +59,6 @@ impl Echo {
             let r = unsafe { vt::<unsafe extern "system" fn(H, u32, u32, *mut Out, *mut u32) -> i32>(self.o, 22)(self.o, 0, 1, &mut d, &mut s) };
             if r < 0 { return None }
             x.extend(self.buf.data[..self.buf.len as usize / 2].iter().map(|v| *v as f32 / 32768.0));
-            // Còn nữa thì lấy tiếp.
             if d.status & 0x0100_0000 == 0 { return Some(x) }
         }
     }

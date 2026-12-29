@@ -1,9 +1,6 @@
-//! Cửa công cụ: máy chủ MCP nhỏ trên chính máy này, để Claude Code và Codex tự gọi Lean, tìm trong Mathlib và nộp bài.
-//! Chỉ nghe ở 127.0.0.1, đường dẫn có mã ngẫu nhiên, và chỉ có đúng năm công cụ dưới đây.
 use super::json::{parse, V};
 use std::{hash::{BuildHasher, Hasher}, io::{Read, Write}, net::{TcpListener, TcpStream}, time::{Duration, Instant}};
 
-/// Tên, việc làm, tên tham số và ý nghĩa của nó.
 pub const LIST: [(&str, &str, &str, &str); 5] = [
     ("search", "Look up Mathlib declarations whose name or statement contains all the words.", "words", "words separated by spaces"),
     ("read", "Print the type and definition of a declaration.", "name", "full name of the declaration"),
@@ -19,7 +16,6 @@ impl Door {
         Ok(Door { l, path: format!("/{}", code()) })
     }
     pub fn url(&self) -> String { format!("http://{}{}", self.l.local_addr().map_or(String::new(), |a| a.to_string()), self.path) }
-    /// Trả lời mọi yêu cầu đang chờ. `call` nhận tên công cụ và tham số.
     pub fn serve(&self, call: &mut dyn FnMut(&str, &str) -> String) { while let Ok((s, _)) = self.l.accept() { let _ = self.one(s, call); } }
     fn one(&self, mut s: TcpStream, call: &mut dyn FnMut(&str, &str) -> String) -> Option<()> {
         let (head, body) = request(&mut s)?;
@@ -32,7 +28,6 @@ impl Door {
         s.flush().ok()
     }
 }
-/// Đọc trọn một yêu cầu HTTP: phần đầu và thân.
 pub fn request(s: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     s.set_nonblocking(false).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
@@ -48,9 +43,7 @@ pub fn request(s: &mut TcpStream) -> Option<(String, Vec<u8>)> {
         if got.len() >= h + 4 + want { break Some((head, got[h + 4..h + 4 + want].to_vec())) }
     }
 }
-/// Mã ngẫu nhiên: mỗi `RandomState` mới lấy hạt giống ngẫu nhiên của hệ điều hành.
 pub fn code() -> String { let r = || std::collections::hash_map::RandomState::new().build_hasher().finish(); format!("{:016x}{:016x}", r(), r()) }
-/// Một tin JSON-RPC; tin báo không có `id` thì không trả lời.
 fn reply(v: &V, call: &mut dyn FnMut(&str, &str) -> String) -> Option<V> {
     if !v.has("id") { return None }
     let r = match v.s("method") {

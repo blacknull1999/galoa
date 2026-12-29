@@ -1,6 +1,3 @@
-//! What the original's tests ask for: proofs, a checker that accepts nothing else, theorems found
-//! without a question, hypotheses that are not needed, and drawings.
-
 use porism::check::{check, holds};
 use porism::engine::api::{Answer, solve};
 use porism::engine::board::Board;
@@ -63,7 +60,6 @@ fn imo(name: &str) -> String {
     all.into_iter().find(|p| p.0.ends_with(name)).unwrap().1
 }
 
-// ---------- the search ----------
 
 #[test]
 fn outcomes() {
@@ -96,7 +92,6 @@ fn ideas_come_first() {
     assert!(r.status == "proved" && r.attempts == 3);
 }
 
-/// AD = BE for equilateral triangles BCD and CAE that both lie outside, not if one is inside.
 #[test]
 fn a_proof_for_one_picture() {
     let text = "a b c = triangle a b c; d = on_circle d b c, on_circle d c b; \
@@ -126,7 +121,6 @@ fn olympiad_problems() {
     assert_eq!((all.len(), alone), (30, 22));
 }
 
-/// The figure as numbers stays inside its square and says something about every deduction.
 #[test]
 fn outlines() {
     let read = Proof::read(&proof(EULER)).unwrap();
@@ -138,7 +132,6 @@ fn outlines() {
     assert!(ruled.into_iter().all(|s| !s.1.is_empty()));
 }
 
-/// Whatever a hand does to a figure, its points stay where their constructions want them.
 #[test]
 fn figures_move() {
     for (name, text) in read_problems("tests/imo_ag_30.txt").unwrap() {
@@ -164,7 +157,6 @@ fn figures_move() {
     }
 }
 
-// ---------- the checker ----------
 
 fn field<'a>(j: &'a mut Json, key: &str) -> &'a mut Json {
     match j {
@@ -190,7 +182,6 @@ fn increase(term: &mut Json, at: usize) {
     }
 }
 
-/// The proof after a change, and whether the checker rejects it.
 fn rejected(proof: &Json, change: impl FnOnce(&mut Json)) -> bool {
     let mut broken = proof.clone();
     change(&mut broken);
@@ -213,7 +204,6 @@ fn rejects_what_is_no_proof() {
                 increase(&mut list(field(field(step(p, k), "claim"), "terms"))[0], 0)
             };
             assert!(rejected(&proof, wrong), "a wrong coefficient in step {k}");
-            // a premise can follow from the others, and then the step is still right
             for i in 0..steps[k].get("premises").unwrap().list().len() {
                 tried += 1;
                 let less = |p: &mut Json| {
@@ -257,7 +247,6 @@ fn rejects_what_is_no_proof() {
     assert!(rejected(&proof(SIMSON), moved), "a diagram that is not one");
 }
 
-/// Two angles with equal sines are equal or supplementary; at 90 degrees nobody can see which.
 #[test]
 fn rejects_equal_sines_at_a_right_angle() {
     let equal = r#"{"sys":"log","terms":[[1,"p","x"],[-1,"q","x"]]}"#;
@@ -289,7 +278,6 @@ fn rejects_equal_sines_at_a_right_angle() {
     }
 }
 
-// ---------- theorems without a question, and hypotheses that are not needed ----------
 
 fn said(figure: &str) -> (Vec<String>, i64) {
     let found = json::parse(&discover(figure, None, None, 3, 20).unwrap()).unwrap();
@@ -346,7 +334,6 @@ fn hypotheses_that_are_not_needed() {
     assert_eq!(dropped(ALTITUDES), (vec![], vec![], 0));
 }
 
-// ---------- words, drawings, ideas ----------
 
 #[test]
 fn words_and_drawings() {

@@ -1,10 +1,7 @@
-//! Bài đọc của bài hình: lời giải và các bước máy đã kiểm ở bên trái, hình vẽ ở bên phải. Rê vào một bước thì hình tô đúng những gì bước đó nói tới.
 use super::{app::*, canvas::{blend, fade}, geom::*, kit::Ui, lang::{self, t}, view::Col};
 use crate::engine::{geo::SIDE, project::{Mark, Part, Project}};
 
-/// Các bước của mọi ý được đánh số liền nhau; đây là số của bước đầu trong từng ý.
 fn starts(p: &Project) -> Vec<usize> { p.geo.iter().scan(0, |n, g| { let a = *n; *n += g.rows.len(); Some(a) }).collect() }
-/// Một nét của hình, `k` là độ phóng.
 pub fn trace(u: &mut Ui, m: &Mark, at: (f32, f32), k: f32, c: u32, w: f32) {
     let p = |i: usize| (at.0 + m.at[i] * k, at.1 + m.at[i + 1] * k);
     match m.at.len() {
@@ -23,7 +20,6 @@ impl App {
         let up = { let most = self.long.get("read").copied().unwrap_or(0.0); let x = self.up.entry("read").or_insert(0.0); *x = x.clamp(0.0, most.max(0.0)); *x };
         let w = (v.w() - 60.0).min(660.0);
         let mut c = Col { x: v.x + (v.w() - w) / 2.0, w, y: v.y + 30.0 - up, view: v };
-        // Số trong ngoặc của bài hình là số bước, nên công thức không đánh số.
         let (top, mut eq) = (c.y, super::rich::BARE);
         self.marks.clear();
         let old = u.c.clip(v);
@@ -64,7 +60,6 @@ impl App {
         if self.roll(v, "read", c.y - top + 30.0) != up { u.m.busy = true }
         self.bar(u, v, "read", false);
 
-        // Hình của ý đang xem, đứng yên khi bài đọc cuộn; dưới nó là những gì đề cho.
         let q = rc(v.r, r.y, side, r.h());
         u.c.fill(rc(q.x, q.y, 1.0, q.h()), 0.0, th.line);
         let n = hot.or(self.pick).map_or(0, |i| from.iter().rposition(|a| *a <= i).unwrap_or(0));
@@ -103,7 +98,6 @@ impl App {
         if self.roll(v, "info", c.y - top + 24.0) != up { u.m.busy = true }
         self.bar(u, v, "info", false);
     }
-    /// Hình vẽ; `lit` là những nét của bước đang chỉ tới.
     fn shape(&self, u: &mut Ui, g: &Part, at: (f32, f32), k: f32, lit: &[Mark], view: R) {
         let th = u.th;
         let old = u.c.clip(view);
@@ -116,7 +110,6 @@ impl App {
             let ((x, y), c) = ((at.0 + d.at[0] * k, at.1 + d.at[1] * k), if d.new { th.amber } else { th.ink });
             u.c.fill(rc(x - 4.5, y - 4.5, 9.0, 9.0), 4.5, th.bg);
             u.c.fill(rc(x - 3.2, y - 3.2, 6.4, 6.4), 3.2, c);
-            // Tên giữ nguyên cỡ và khoảng cách tới điểm khi hình phóng to.
             u.c.line(&d.name, Font { size: 15, face: 3 }, rc(x + d.tag[0] - d.at[0] - 25.0, y + d.tag[1] - d.at[1] - 12.0, 50.0, 24.0), 0.5, c);
         }
         u.c.unclip(old);

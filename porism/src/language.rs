@@ -1,15 +1,6 @@
-//! The AlphaGeometry problem language, read independently of the engine.
-//!
-//! ```text
-//! a b c = triangle a b c; h = on_tline h b a c, on_tline h c a b ? perp a h b c
-//! ```
-//!
-//! The table of constructions is the only thing shared with the engine.
-
 use crate::defs::{DEFINITIONS, Definition};
 use std::fmt;
 
-/// A predicate applied to points, for example `perp a h b c`.
 #[derive(Clone, PartialEq)]
 pub struct Fact {
     pub predicate: String,
@@ -17,21 +8,18 @@ pub struct Fact {
     pub numbers: Vec<i64>,
 }
 
-/// One use of a construction, with every argument spelled out.
 #[derive(Clone, PartialEq)]
 pub struct Call {
     pub name: String,
     pub args: Vec<String>,
 }
 
-/// New points and the one or more constructions that place them.
 #[derive(Clone, PartialEq)]
 pub struct Clause {
     pub points: Vec<String>,
     pub calls: Vec<Call>,
 }
 
-/// A figure described by clauses, and possibly a statement to prove about it.
 #[derive(Clone)]
 pub struct Problem {
     pub clauses: Vec<Clause>,
@@ -84,7 +72,6 @@ impl Call {
         definition(&self.name).map_or(vec![], |d| d.params.split(' ').collect())
     }
 
-    /// What stands for a parameter.
     pub fn value(&self, param: &str) -> Option<&str> {
         let place = self.params().iter().position(|p| *p == param)?;
         self.args.get(place).map(String::as_str)
@@ -111,14 +98,12 @@ impl Call {
 }
 
 impl Clause {
-    /// The hypotheses this clause adds.
     pub fn facts(&self) -> Vec<Fact> {
         self.calls.iter().flat_map(Call::facts).collect()
     }
 }
 
 impl Problem {
-    /// All hypotheses, in order.
     pub fn facts(&self) -> Vec<Fact> {
         self.clauses.iter().flat_map(Clause::facts).collect()
     }
@@ -145,7 +130,6 @@ impl Problem {
         }
         let mut goal = goal.split_whitespace();
         if let Some(predicate) = goal.next() {
-            // other systems' names for similar and congruent mirror images; here the picture decides
             let predicate = match predicate {
                 "simtrir" => "simtri",
                 "contrir" => "contri",
@@ -187,7 +171,6 @@ fn call(text: &str, new: &[String], known: &[String]) -> Result<Call, String> {
     Ok(Call { name: d.name.into(), args })
 }
 
-/// Reads a benchmark file: a line with the name, then a line with the problem.
 pub fn read_problems(path: &str) -> Result<Vec<(String, String)>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));

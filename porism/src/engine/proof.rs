@@ -1,11 +1,3 @@
-//! From a closed figure back to a proof.
-//!
-//! While recording, the closure keeps every step it could make at each level, including redundant
-//! ones, so there are usually many ways to derive a relation. A premise is certified by writing it
-//! as a rational combination of conclusions from lower levels. Among the possible combinations we
-//! look for one whose complete ancestry is small, by exchanging elements of the basis, and then try
-//! to delete steps from the finished proof.
-
 use super::field::{self as fp, Fe};
 use super::figure::{Figure, NCONST, NONE, PAIR, PRIMES, Rule};
 use super::problem::{Fact, Name, Problem};
@@ -14,10 +6,8 @@ use crate::text::g17;
 use std::fmt::Write;
 
 const NO_LIMIT: u32 = u32::MAX;
-/// Terms in a combination while it is being shortened.
 const LONGEST: usize = 256;
 
-/// A step and its rational coefficient.
 #[derive(Clone, Copy)]
 struct Coef {
     step: u32,
@@ -26,14 +16,11 @@ struct Coef {
 }
 type Combo = Vec<Coef>;
 
-/// A combination of steps over the field.
 type Support = Vec<(u32, Fe)>;
 
-/// Sparse rows, one behind the other.
 #[derive(Default)]
 struct Rows {
     data: Vec<(u32, Fe)>,
-    /// where each row ends
     end: Vec<u32>,
 }
 
@@ -48,21 +35,16 @@ impl Rows {
     }
 }
 
-/// The steps of one system: a basis, and how the other steps depend on it.
 struct Pool {
     nv: usize,
     item: Vec<u32>,
     pivot: Vec<u32>,
-    /// rows in reduced form, sparse
     row: Rows,
-    /// each row as a combination of the basis steps
     comb: Rows,
-    /// a step and how it depends on the basis; short ones only, the others are never used
     circuits: Vec<u32>,
     parts: Rows,
 }
 
-/// Memory of a finished call of `certify`, which calls itself.
 #[derive(Default)]
 struct Scratch {
     v: Vec<Fe>,
@@ -74,9 +56,7 @@ struct Scratch {
 struct Prover<'a> {
     f: &'a Figure,
     words: usize,
-    /// ancestors of each step that was settled, itself included
     ancestors: Vec<Option<Box<[u64]>>>,
-    /// chosen certificate of each premise; None if there is none
     cert: Vec<Vec<Option<Combo>>>,
     spare: Vec<Scratch>,
 }
@@ -133,7 +113,6 @@ impl Pool {
         q
     }
 
-    /// Writes r over the basis rows whose level is below `limit`; `coef` gets one entry per row.
     fn reduce(&self, f: &Figure, r: &[Term], limit: u32, v: &mut Vec<Fe>, coef: &mut Vec<Fe>) -> bool {
         v.clear();
         v.resize(self.nv, 0);
@@ -156,12 +135,11 @@ impl Pool {
     }
 }
 
-/// s with its k-th step replaced by the circuit; false if that is impossible or too long.
 fn exchange(step: u32, circuit: &[(u32, Fe)], s: &Support, k: usize, out: &mut Support) -> bool {
     let Some(&(_, mu)) = circuit.iter().find(|c| c.0 == s[k].0) else {
         return false;
     };
-    let alpha = fp::mul(s[k].1, fp::inv(mu)); // s = ... + alpha (e - sum mu_j b_j)
+    let alpha = fp::mul(s[k].1, fp::inv(mu));
     out.clone_from(s);
     for &(at, c) in circuit {
         let c = fp::neg(fp::mul(alpha, c));
@@ -182,7 +160,6 @@ fn exchange(step: u32, circuit: &[(u32, Fe)], s: &Support, k: usize, out: &mut S
 }
 
 impl Prover<'_> {
-    /// The weight of everything needed for a support, on top of `base`; `set` is what is needed.
     fn price(&mut self, pools: &[Pool], s: &Support, base: &[u64], set: &mut Vec<u64>) -> u32 {
         set.clear();
         set.extend_from_slice(base);
@@ -195,7 +172,6 @@ impl Prover<'_> {
         set.iter().map(|x| x.count_ones()).sum()
     }
 
-    /// The cheapest combination found that gives the relation; adds what it needs to `base`.
     fn certify(&mut self, pools: &[Pool], sys: usize, r: &[Term], limit: u32, base: &mut Vec<u64>) -> Option<Combo> {
         let q = &pools[sys];
         let Scratch { mut v, mut coef, mut set, mut t } = self.spare.pop().unwrap_or_default();
@@ -237,7 +213,6 @@ impl Prover<'_> {
         s.iter().map(|&(step, c)| fp::to_frac(c).map(|(num, den)| Coef { step, num, den })).collect()
     }
 
-    /// Chooses the certificates of a step's premises.
     fn settle(&mut self, pools: &[Pool], id: u32) {
         let i = id as usize;
         if self.ancestors[i].is_some() {
@@ -256,10 +231,8 @@ impl Prover<'_> {
 }
 
 pub struct Proof {
-    /// indices of steps, increasing
     steps: Vec<u32>,
     premises: Vec<Vec<Combo>>,
-    /// a certificate for each relation of the goal
     goal: Vec<Combo>,
 }
 
@@ -285,7 +258,6 @@ fn prove_within(f: &Figure, goal: &Fact, allowed: Option<&[bool]>) -> Option<Pro
 }
 
 impl Proof {
-    /// The figure must have been closed while recording.
     pub fn find(f: &Figure, goal: &Fact) -> Option<Proof> {
         let mut best = prove_within(f, goal, None)?;
         let mut again = true;
@@ -309,7 +281,6 @@ impl Proof {
         Some(best)
     }
 
-    /// Steps first, then the terms of all certificates.
     pub fn weight(&self) -> usize {
         1000 * self.steps.len() + self.premises.iter().flatten().map(Vec::len).sum::<usize>()
     }
@@ -371,14 +342,12 @@ fn relation(names: &[Name], sys: u8, terms: &[Term]) -> String {
     format!("{{\"sys\":\"{sys}\",\"terms\":[{}]}}", terms.join(","))
 }
 
-/// The points of a step, some of which are numbers.
 fn show_points(names: &[Name], rule: Rule, points: &[u8]) -> String {
     let show = |(j, &q): (usize, &u8)| {
         let number = match rule {
             Rule::Scale | Rule::Stewart => j >= 4,
             Rule::Ceva if j <= 8 => j == 8,
             Rule::Same => j == 5,
-            // the constants of the law of sines follow a mark
             Rule::Sines | Rule::Arcsine | Rule::Ceva => points[j - j % 3] == NONE,
             _ => false,
         };

@@ -1,9 +1,7 @@
-//! Tải Lean 4 và Mathlib về máy khi người dùng bật. Mất mạng thì lần sau tải tiếp; đúng mã SHA-256 mới mở.
 use super::{ai::Stop, hash::Sha, lean, net, proc};
 use std::{fs, io::{Read, Write}, path::Path, process::Stdio};
 
 pub const VERSION: &str = "4.35.0";
-/// Dung lượng ghi trên nút bật: tải về, và chỗ chiếm sau khi mở ra.
 pub const SIZE: &str = "10 GB";
 const PACKS: [(&str, &str, u64, &str); 5] = [
     ("windows", "x86_64", 902262322, "5fc033e93e1a7bc59c5ebf311103d2c9cd18d4b3eddda4ffa3414e8adb0ef79e"),
@@ -16,7 +14,6 @@ fn pack() -> Option<(String, u64, &'static str)> {
     let os = match std::env::consts::OS { "macos" => "darwin", o => o };
     PACKS.iter().find(|p| p.0.starts_with(os) && p.1 == std::env::consts::ARCH).map(|p| (format!("lean-{VERSION}-{}", p.0), p.2, p.3))
 }
-/// Làm nốt những phần còn thiếu. `tell` nhận phần trăm của cả việc.
 pub fn install(stop: &Stop, tell: &dyn Fn(u32)) -> Result<(), String> {
     let home = lean::home();
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
@@ -43,7 +40,6 @@ pub fn install(stop: &Stop, tell: &dyn Fn(u32)) -> Result<(), String> {
         run(c, stop, &|_| {})?;
     }
     tell(45);
-    // Gọi `lake` bằng đường dẫn đầy đủ: để thư mục của Lean lên đầu PATH thì git nạp nhầm thư viện của nó.
     let mut c = proc::quiet(&lean::exe("lake").ok_or("PART")?);
     c.args(["exe", "cache", "get"]).current_dir(&m).env("MATHLIB_CACHE_DIR", home.join("cache"));
     run(c, stop, &|s| if let Some(n) = s.rsplit("= ").next().and_then(|x| x.split('%').next()?.trim().parse::<u32>().ok()) { tell(45 + n.min(100) * 54 / 100) })?;
@@ -66,7 +62,6 @@ fn run(mut c: std::process::Command, stop: &Stop, say: &dyn Fn(&str)) -> Result<
     }
     if ch.wait().is_ok_and(|s| s.success()) { Ok(()) } else { Err(tail.trim().lines().rev().take(3).collect::<Vec<_>>().join(" ")) }
 }
-/// Tải có nối tiếp, chỉ qua https từ GitHub, hoặc từ Hugging Face cho mô hình giọng nói; mã SHA-256 mới quyết định có dùng không.
 pub fn fetch(url: &str, to: &Path, size: u64, sha: &str, stop: &Stop, tell: &dyn Fn(u64)) -> Result<(), String> {
     let part = to.with_extension("part");
     let hash = |p: &Path| -> Option<String> { let (mut f, mut s, mut b) = (fs::File::open(p).ok()?, Sha::new(), vec![0; 1 << 20]); loop { let n = f.read(&mut b).ok()?; if n == 0 { break } s.add(&b[..n]) } Some(s.end().iter().map(|x| format!("{x:02x}")).collect()) };
@@ -102,7 +97,6 @@ fn piece(url: &str, part: &Path, stop: &Stop, tell: &dyn Fn(u64)) -> Result<(), 
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn has_a_pack_for_this_machine() { assert!(pack().is_some_and(|p| p.2.len() == 64 && p.1 > 1 << 29)) }
-    /// Tải thật một tệp nhỏ, dừng giữa chừng rồi tải tiếp: `cargo test resumes -- --ignored`
     #[test] #[ignore] fn resumes() {
         let d = std::env::temp_dir().join(format!("{}-tai-{}", crate::ID, std::process::id()));
         fs::create_dir_all(&d).unwrap();

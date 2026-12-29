@@ -1,10 +1,7 @@
-//! Chữ có liên kết: lời văn toán (nghiêng, mũ, chỉ số, công thức đứng riêng, canh đều hai bên) và mã Lean.
 use super::{font::Fonts, geom::*};
 
-/// Một chữ đã đặt chỗ. `y` là đường chân; `link` 0 là không có.
 #[derive(Clone, Copy)] pub struct Bit { pub face: u8, pub id: u16, pub x: f32, pub y: f32, pub size: f32, pub link: u16, pub dim: bool }
-/// `spots` là các khung của liên kết, đánh số từ 1 theo `links`.
-#[derive(Default)] pub struct Rich { pub bits: Vec<Bit>, pub spots: Vec<(R, u16)>, pub links: Vec<String>, /** Từng dòng: mép trên, và chữ đầu tiên của nó. */ pub rows: Vec<(f32, usize)>, pub w: f32, pub h: f32, /** Số công thức đứng riêng đã đánh, tính cả các đoạn trước. */ pub eq: usize }
+#[derive(Default)] pub struct Rich { pub bits: Vec<Bit>, pub spots: Vec<(R, u16)>, pub links: Vec<String>, pub rows: Vec<(f32, usize)>, pub w: f32, pub h: f32, pub eq: usize }
 #[derive(Clone, Copy)] struct Cell { c: char, id: u16, face: u8, size: f32, up: f32, wide: f32, link: u16, dim: bool }
 
 impl Rich {
@@ -24,8 +21,6 @@ fn cell(f: &mut Fonts, c: char, face: usize, size: f32, up: f32, link: u16) -> C
 fn han(c: char) -> bool { matches!(c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xff60) }
 
 pub const BARE: usize = usize::MAX;
-/// Dàn lời văn. `face` 0 là chữ thường, 2 là chữ có chân.
-/// `from` là số công thức đã đánh ở những đoạn trước, `BARE` là không đánh số.
 pub fn text(f: &mut Fonts, s: &str, face: usize, size: f32, w: f32, from: usize) -> Rich {
     let (mut o, step, mut y, mut eq) = (Rich::default(), (size * 1.55).round(), 0.0, from);
     for p in s.split('\n') {
@@ -58,7 +53,6 @@ pub fn text(f: &mut Fonts, s: &str, face: usize, size: f32, w: f32, from: usize)
             l.push(cell(f, c, fc, if level.is_empty() { size } else { size * 0.7 }, up * size, link));
         }
         if shown.is_some() {
-            // Công thức đứng riêng: ở giữa, đánh số bên phải.
             if eq != BARE { eq += 1 }
             y += step * 0.3;
             let long: f32 = l.iter().map(|c| c.wide).sum();
@@ -90,7 +84,6 @@ pub fn text(f: &mut Fonts, s: &str, face: usize, size: f32, w: f32, from: usize)
     (o.h, o.eq) = (y, eq);
     o
 }
-/// Dàn mã Lean, mỗi tên trong `known` thành một liên kết. Trả thêm chỗ bắt đầu của từng dòng.
 pub fn code(f: &mut Fonts, s: &str, size: f32, w: f32, known: &dyn Fn(&str) -> bool) -> (Rich, Vec<f32>) {
     let (mut o, step, mut y, mut tops, mut deep) = (Rich::default(), (size * 1.5).round(), 0.0, vec![], false);
     let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '.' | '!' | '?' | '«' | '»');

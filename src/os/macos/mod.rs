@@ -1,4 +1,3 @@
-//! Phần riêng của macOS.
 mod objc;
 mod window;
 pub mod place;
@@ -8,7 +7,6 @@ use std::{ffi::c_void, path::PathBuf};
 
 pub const PACK: &str = "-macos.zip";
 pub fn data_dir() -> PathBuf { home().join("Library/Application Support").join(crate::ID) }
-/// Phông thứ `i` (chữ chính, chữ Trung, ký hiệu, emoji), xếp theo thứ tự nên dùng. Bộ đọc phông chỉ đọc được đường viền TrueType nên không dùng PingFang.
 pub fn font_files(face: usize, i: usize) -> Vec<PathBuf> {
     const NAMES: [[&[&str]; 4]; 9] = [
         [&["Supplemental/Arial.ttf", "SFNS.ttf"], &["STHeiti Light.ttc", "Supplemental/Arial Unicode.ttf"], &["Apple Symbols.ttf", "Supplemental/Arial Unicode.ttf"], &["Supplemental/Arial Unicode.ttf"]],
@@ -32,7 +30,6 @@ type Ref = *mut c_void;
     fn SecKeychainItemDelete(i: Ref) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")] extern "C" { fn CFRelease(p: Ref); }
-/// Khoá nằm trong Keychain; trong tệp của app chỉ có tên ngẫu nhiên để tìm lại nó.
 pub fn crypt(d: &mut [u8], open: bool) -> Option<Vec<u8>> { unsafe {
     let (s, z) = (crate::ID.as_bytes(), std::ptr::null_mut());
     if !open {
@@ -51,5 +48,4 @@ pub fn crypt(d: &mut [u8], open: bool) -> Option<Vec<u8>> { unsafe {
     SecKeychainItemFreeContent(z, p);
     Some(r)
 } }
-/// Bỏ mọi khoá của app khi gỡ.
 fn forget() { unsafe { for _ in 0..1000 { let (s, mut i) = (crate::ID.as_bytes(), std::ptr::null_mut()); if SecKeychainFindGenericPassword(std::ptr::null_mut(), s.len() as u32, s.as_ptr(), 0, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), &mut i) != 0 { break } let bad = SecKeychainItemDelete(i) != 0; CFRelease(i); if bad { break } } } }

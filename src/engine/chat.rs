@@ -1,13 +1,10 @@
-//! Nói chuyện về một bài. Mô hình trả lời như chat thường; khi đề đã đủ dữ kiện nó tự ra lệnh giải, đang giải thì chuyển lời dặn cho hội đồng.
 use super::{ai::{Ai, Reply, Stop, Turn}, project::{cut, Line, Project, STAGES}, prompts, Event};
 use std::sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc::Sender, Arc, Mutex};
 
-/// Chỗ duy nhất giữ một bài đang mở: người chat và dây chuyền giải cùng sửa ở đây nên không đè lên nhau.
-pub struct Room { p: Mutex<Project>, /** Bài đã xoá thì không ghi lại nữa. */ gone: AtomicBool, /** Lượt trả lời đang chạy. */ pub talk: Mutex<Option<Stop>>, out: Sender<Event>, wake: fn() }
+pub struct Room { p: Mutex<Project>, gone: AtomicBool, pub talk: Mutex<Option<Stop>>, out: Sender<Event>, wake: fn() }
 impl Room {
     pub fn new(p: Project, out: Sender<Event>, wake: fn()) -> Room { Room { p: Mutex::new(p), gone: AtomicBool::new(false), talk: Mutex::new(None), out, wake } }
     pub fn get(&self) -> Project { self.p.lock().unwrap_or_else(|e| e.into_inner()).clone() }
-    /// Sửa, lưu, rồi báo giao diện; báo khi còn giữ khoá để tin cũ không tới sau tin mới.
     pub fn edit<T>(&self, f: impl FnOnce(&mut Project) -> T) -> T {
         let mut p = self.p.lock().unwrap_or_else(|e| e.into_inner());
         let t = f(&mut p);
@@ -18,8 +15,7 @@ impl Room {
     pub fn gone(&self) -> bool { self.gone.load(SeqCst) }
 }
 
-#[derive(Debug, Default, PartialEq)] pub struct Answer { pub text: String, /** Đề đã chốt, bắt đầu giải. */ pub solve: Option<String>, /** Đề đó là bài hình. */ pub geometry: Option<bool>, /** Lời dặn cho hội đồng. */ pub hint: Option<String>, /** Câu hỏi, mỗi gợi ý trả lời một dòng bắt đầu bằng `- `. */ pub ask: Option<String>, /** Đề chuẩn chờ người dùng chốt. */ pub form: Option<String> }
-/// Tách lời nói khỏi các lệnh `@solve`, `@geometry` (cũng là giải, cho bài hình), `@tell`, `@ask`, `@form`, mỗi lệnh kết thúc bằng `@end`.
+#[derive(Debug, Default, PartialEq)] pub struct Answer { pub text: String, pub solve: Option<String>, pub geometry: Option<bool>, pub hint: Option<String>, pub ask: Option<String>, pub form: Option<String> }
 pub fn orders(s: &str) -> Answer {
     let (mut a, mut l) = (Answer::default(), s.lines());
     while let Some(x) = l.next() {
@@ -33,7 +29,6 @@ pub fn orders(s: &str) -> Answer {
     a.text = a.text.trim().into();
     a
 }
-/// Tình trạng của bài, đưa cho mô hình để nó trả lời đúng.
 fn state(p: &Project) -> String {
     if !p.settled { return "not started; the problem is not settled yet".into() }
     let step = ["formal statement", "solving and cutting into lemmas", "proving the lemmas", "splitting what is stuck", "shortening", "final check and prose", "finished"][p.stage.min(STAGES)];
@@ -55,8 +50,6 @@ fn turns(p: &Project) -> Vec<Turn> {
     if let Some(t) = o.last_mut() { t.text = format!("<state>\n{}\n</state>\n\n{}", state(p).trim(), t.text) }
     o
 }
-/// Trả lời tin mới nhất. Tệp kèm được chép ra chữ trước, một lần, và nằm lại trong câu của người dùng.
-/// Agent đầu lỗi thì agent sau trả lời thay. `aloud` là câu trả lời sẽ được đọc to.
 pub fn reply(ais: &[Arc<Ai>], room: &Room, stop: &Stop, aloud: bool) -> Result<Answer, String> {
     let first = |go: &dyn Fn(&Ai) -> Result<Reply, String>| { let mut why = None; let k = super::ai::lead(ais); for a in ais.iter().skip(k).chain(ais.iter().take(k)) { match go(a) { Err(e) if !stop.on() => { why.get_or_insert(e); } r => return r } } Err(why.unwrap_or_else(|| "NO_KEY".into())) };
     let p = room.get();
@@ -71,9 +64,7 @@ pub fn reply(ais: &[Arc<Ai>], room: &Room, stop: &Stop, aloud: bool) -> Result<A
 }
 impl Project {
     pub fn tell(&mut self, who: &str, kind: &str, text: &str) { if !text.trim().is_empty() { self.chat.push(Line { who: who.into(), kind: kind.into(), text: text.trim().into() }) } }
-    /// Số tin người dùng đã gửi.
     pub fn asks(&self) -> usize { self.chat.iter().filter(|l| l.who == "user").count() }
-    /// Chốt đề. Người dùng chỉ gửi một tin thì giữ nguyên văn, không dùng bản viết lại; `s` rỗng là lấy đề chuẩn vừa đưa ra, chưa có thì gom mọi tin.
     pub fn settle(&mut self, s: &str) {
         let form = self.chat.iter().rev().find(|l| l.kind == "form").map(|l| l.text.clone()).filter(|_| s.is_empty());
         let s = form.as_deref().unwrap_or(s);
@@ -83,7 +74,6 @@ impl Project {
         if !one { self.title = cut(self.input.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim(), 70); let s = self.input.clone(); self.tell("ai", "go", &s) }
         self.settled = true;
     }
-    /// Đổi đề giữa chừng: giữ cuộc nói chuyện, bỏ mọi thứ đã làm cho đề cũ.
     pub fn restart(&mut self, s: &str) {
         for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() { if f.path().extension().is_some_and(|e| e == "jsonl" || e == "false") { let _ = std::fs::remove_file(f.path()); } }
         let mut p = Project::new(s.into(), self.lang);
@@ -110,10 +100,10 @@ mod tests { use super::*;
         let mut p = Project::with("Chứng minh 1 = 1", 3, &[]).unwrap();
         assert!(!p.settled && p.asks() == 1);
         let mut q = p.clone();
-        q.settle("bản viết lại"); // một tin thì giữ nguyên văn của người dùng
+        q.settle("bản viết lại");
         assert!(q.settled && q.input == "Chứng minh 1 = 1" && q.chat.len() == 1);
         p.tell("ai", "", "Trên tập nào?"); p.tell("user", "", "Số thực");
-        let mut q = p.clone(); q.tell("ai", "form", "Đề chuẩn"); q.settle(""); assert!(q.input == "Đề chuẩn" && q.settled); // bấm nút chốt
+        let mut q = p.clone(); q.tell("ai", "form", "Đề chuẩn"); q.settle(""); assert!(q.input == "Đề chuẩn" && q.settled);
         p.settle("Chứng minh 1 = 1 trong ℝ");
         assert!(p.input == "Chứng minh 1 = 1 trong ℝ" && p.title == p.input && p.chat.last().unwrap().kind == "go");
         let t = turns(&p);

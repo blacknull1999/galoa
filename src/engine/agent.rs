@@ -1,10 +1,8 @@
-//! Vòng lặp của một ghế, theo kiểu pi: lõi nhỏ, vài công cụ, lịch sử là cây trong tệp JSONL nên rẽ nhánh và mở lại được; lời dặn chen vào giữa chừng tới sau lượt đang chạy; dài quá thì tóm tắt.
 use super::{ai::{Ai, Stop, Turn}, json::{parse, V}, lean, prompts, tools::Door};
 use std::{fs, io::Write, path::PathBuf, sync::{Arc, Mutex}};
 
-const FULL: usize = 240_000; // dài hơn mức này thì tóm tắt phần cũ
+const FULL: usize = 240_000;
 #[derive(Clone, Debug, PartialEq)] pub struct Entry { pub id: usize, pub parent: Option<usize>, pub kind: String, pub text: String }
-/// Lịch sử của một ghế. Không xoá gì: tóm tắt hay rẽ nhánh đều là mục mới trỏ về mục cũ.
 pub struct Session { path: PathBuf, pub list: Vec<Entry>, pub leaf: Option<usize> }
 impl Session {
     pub fn open(path: PathBuf) -> Session {
@@ -22,7 +20,6 @@ impl Session {
         id
     }
     fn walk(&self) -> Vec<&Entry> { let (mut v, mut at) = (vec![], self.leaf); while let Some(e) = at.and_then(|i| self.list.get(i)) { v.push(e); if e.kind == "summary" { break } at = e.parent } v.reverse(); v }
-    /// Cuộc nói chuyện gửi cho mô hình: từ bản tóm tắt gần nhất tới lá, hai lượt cùng vai liền nhau thì gộp.
     pub fn turns(&self) -> Vec<Turn> {
         let mut o: Vec<Turn> = vec![];
         for e in self.walk() { let user = e.kind != "assistant"; match o.last_mut() { Some(t) if t.user == user => { t.text += "\n\n"; t.text += &e.text } _ => o.push(Turn { user, text: e.text.clone() }) } }
@@ -31,9 +28,8 @@ impl Session {
 }
 
 #[derive(Clone, Debug, PartialEq)] pub enum Move { Lean(String), Search(String), Read(String), Done(String), Wrong(String) }
-/// Đọc các việc mô hình muốn làm: `@lean`, `@search`, `@read`, `@done`, `@false`, khối nhiều dòng kết thúc bằng `@end`.
 pub fn moves(s: &str) -> Vec<Move> {
-    let s = s.replace("@end", "\n@end\n"); // AI hay viết dính chữ khác vào `@end`
+    let s = s.replace("@end", "\n@end\n");
     let (mut o, mut l) = (vec![], s.lines());
     while let Some(x) = l.next() {
         let Some((k, rest)) = x.trim().strip_prefix('@').map(|x| x.split_once(char::is_whitespace).unwrap_or((x, ""))) else { continue };
@@ -52,22 +48,19 @@ pub fn moves(s: &str) -> Vec<Move> {
     o
 }
 
-/// Việc nằm trong lời của agent; không có lệnh nào thì lấy khối mã Lean cuối cùng nếu nó chứng minh một thứ gì đó.
 fn written(s: &str) -> Vec<Move> {
     let m: Vec<Move> = moves(s).into_iter().take(6).collect();
     if !m.is_empty() { return m }
     s.split("```lean").skip(1).filter_map(|b| b.split("```").next()).filter(|b| ["theorem ", "lemma "].iter().any(|w| b.contains(w))).last().map(|b| Move::Lean(lean::body(b))).into_iter().collect()
 }
 
-/// Lời dặn chen giữa chừng, và chỗ ghi lại diễn biến.
 #[derive(Clone, Default)] pub struct Mail(Arc<Mutex<Vec<String>>>);
 impl Mail { pub fn put(&self, s: String) { self.0.lock().unwrap_or_else(|e| e.into_inner()).push(s) } pub fn take(&self) -> Vec<String> { std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner())) } }
 pub type Note<'a> = &'a (dyn Fn(&str, &str) + Sync);
-pub struct Job<'a> { pub ai: &'a Ai, pub system: String, pub effort: &'a str, pub most: usize, pub stop: Stop, pub mail: Mail, pub note: Note<'a>, /** Đoạn `@lean` nào đã là bài hoàn chỉnh thì nộp luôn, khỏi đợi mô hình nói thêm một lượt. */ pub whole: &'a (dyn Fn(&str) -> bool + Sync) }
+pub struct Job<'a> { pub ai: &'a Ai, pub system: String, pub effort: &'a str, pub most: usize, pub stop: Stop, pub mail: Mail, pub note: Note<'a>, pub whole: &'a (dyn Fn(&str) -> bool + Sync) }
 #[derive(Debug, PartialEq)] pub enum End { Done(String), Wrong(String), Tired(String), Failed(String) }
 
 impl Job<'_> {
-    /// Chạy tới khi `accept` nhận một bài nộp, hết lượt, bị dừng hoặc mô hình cho là đề sai. `tryit` chạy thử mã giữa chừng.
     pub fn run(&self, s: &mut Session, tryit: &dyn Fn(&str) -> String, accept: &dyn Fn(&str) -> Result<(), String>) -> End {
         if self.ai.hands() { return self.work(s, tryit, accept) }
         let mut best = (String::new(), 0);
@@ -88,7 +81,6 @@ impl Job<'_> {
         }
         End::Tired(best.0)
     }
-    /// Làm một việc; `best` giữ bài khá nhất và số lần tìm liền nhau không ra gì. Err là xong hẳn: bài được nhận, hoặc mô hình cho là đề sai.
     fn step(&self, m: Move, best: &mut (String, usize), tryit: &dyn Fn(&str) -> String, accept: &dyn Fn(&str) -> Result<(), String>) -> Result<String, End> {
         Ok(match m {
             Move::Lean(c) if (self.whole)(&c) && accept(&c).is_ok() => { (self.note)("pass", ""); return Err(End::Done(c)) }
@@ -99,14 +91,11 @@ impl Job<'_> {
             Move::Wrong(w) => return Err(End::Wrong(w)),
         })
     }
-    /// Agent có harness tự lo vòng lặp và gọi thẳng công cụ của app; app trả lời từng lần gọi, chen lời dặn vào cuối kết quả, và dừng nó ngay khi Lean nhận bài.
-    /// Lịch sử vẫn ghi vào cùng một cây, nên vòng sau agent khác đọc tiếp được.
     fn work(&self, s: &mut Session, tryit: &dyn Fn(&str) -> String, accept: &dyn Fn(&str) -> Result<(), String>) -> End {
         let door = match Door::open() { Ok(d) => d, Err(e) => return End::Failed(e) };
         let hands = |t: &str| t.replace(prompts::TOOLS, prompts::HANDS);
         let system = hands(&self.system);
         let (mut best, mut left, mut end, mut idle) = ((String::new(), 0), self.most * 3, None, 0);
-        // Agent tự dừng khi chưa có gì được nhận thì nhắc làm tiếp, nhiều nhất hai lần.
         loop {
             for m in self.mail.take() { (self.note)("steer", &m); s.add("steer", &format!("[Message from the user]\n{m}")); }
             if let Err(e) = self.fit(s) { return End::Failed(e) }
@@ -137,7 +126,6 @@ impl Job<'_> {
             let r = match r { Ok(r) => r, Err(e) => return End::Failed(e) };
             s.add("assistant", &r.text);
             (self.note)("say", &format!("{}\u{1f}{}", r.tokens, r.text));
-            // Có agent viết bài ra chữ thay vì gọi công cụ: vẫn đem cho Lean chấm, và lượt chữ có việc để làm thì không tính là đã bỏ cuộc.
             let mut out = String::new();
             for m in written(&r.text) {
                 if left == 0 { break }
@@ -161,7 +149,6 @@ impl Job<'_> {
         Ok(())
     }
 }
-/// Hỏi một câu cần trả lời bằng JSON; sai dạng thì hỏi lại một lần.
 pub fn typed(ai: &Ai, system: &str, q: &str, effort: &str, stop: &Stop, good: &dyn Fn(&V) -> Result<(), String>) -> Result<(V, u64), String> {
     let (mut t, mut spent, mut last) = (vec![super::ai::user(q)], 0, String::new());
     for _ in 0..3 {
@@ -192,7 +179,7 @@ mod tests { use super::*;
         let mut s = Session::open(p.clone());
         let a = s.add("user", "đề"); s.add("assistant", "hướng 1"); s.leaf = Some(a); s.add("steer", "thử khác"); s.add("assistant", "hướng 2");
         assert_eq!(s.turns().iter().map(|t| &*t.text).collect::<Vec<_>>(), ["đề\n\nthử khác", "hướng 2"]);
-        let s = Session::open(p.clone()); // mở lại từ tệp
+        let s = Session::open(p.clone());
         assert!(s.list.len() == 4 && s.turns().len() == 2);
         let mut s = s; s.add("summary", "tóm"); assert_eq!(s.turns().len(), 1);
         fs::remove_file(p).unwrap();

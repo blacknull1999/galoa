@@ -1,15 +1,3 @@
-//! The law of sines.
-//!
-//! In a triangle, log(side) - log sin(opposite angle) is the same for the three sides. Draw a graph
-//! whose nodes are the triangles and the classes of equal or supplementary angles, with one edge
-//! per corner of a triangle, labelled by the opposite side. The law says that the label is the sum
-//! of a potential at the class (log sin) and one at the triangle (log of the circumdiameter). So the
-//! alternating sum of labels around every cycle is zero, and that is all the law can say about
-//! lengths. A breadth-first search finds the potentials; an edge that disagrees closes a cycle that
-//! proves something new. Cycles through two triangles are similar triangles and the angle bisector
-//! theorem; through three, Menelaus and Ceva. Two classes with the same potential have the same
-//! sine.
-
 use super::field::{self as fp, Fe};
 use super::figure::{Figure, NONE, Rule, at, var};
 use super::system::{DIR, LOG, Rel};
@@ -17,11 +5,9 @@ use std::cell::Cell;
 
 const NSPECIAL: usize = 4;
 const SPECIAL: [i32; NSPECIAL] = [90, 30, 45, 60];
-/// Corners on a path; a relation has at most twice as many terms, and the constants.
 const MAXPATH: usize = 12;
 const NO: u32 = u32::MAX;
 
-/// A triangle entered at one corner and left at another; t == NO: two special angles.
 #[derive(Clone, Copy)]
 struct Visit {
     t: u32,
@@ -29,7 +15,6 @@ struct Visit {
     leave: i32,
 }
 
-/// A step of the shortest path: the class to go to, and how.
 #[derive(Clone, Copy)]
 struct Hop {
     seen: u32,
@@ -38,7 +23,6 @@ struct Hop {
     depth: usize,
 }
 
-/// A corner: rays from p to y and z.
 #[derive(Clone, Copy)]
 struct Angle {
     p: u8,
@@ -46,14 +30,12 @@ struct Angle {
     z: u8,
 }
 
-/// Maps field elements to small numbers, first come first served.
 #[derive(Default)]
 struct Index {
     slots: Vec<(Fe, u32)>,
 }
 
 impl Index {
-    /// Empties the table and makes room for `n` keys.
     fn reset(&mut self, n: usize) {
         self.slots.clear();
         self.slots.resize((2 * n).next_power_of_two(), (0, NO));
@@ -80,48 +62,38 @@ impl Index {
 struct Graph {
     index: Index,
     n: usize,
-    // triangles
     v: Vec<[u8; 3]>,
     cls: Vec<[u32; 3]>,
     opp: Vec<[Fe; 3]>,
     tpot: Vec<Fe>,
     tcomp: Vec<u32>,
-    /// corner that leads to the parent class
     tup: Vec<u8>,
-    // classes of angles
     size: Vec<f64>,
     cpot: Vec<Fe>,
     ccomp: Vec<u32>,
-    /// edge 3t + e that leads to the parent triangle; NO at a root
     cup: Vec<u32>,
-    /// the corners in each class
     start: Vec<u32>,
     edge: Vec<u32>,
-    /// class of the angle at i between j and k
     angle: Vec<u32>,
     queue: Vec<u32>,
-    // for the shortest path to a class
     mark: u32,
     walk: Vec<u32>,
     hops: Vec<Hop>,
 }
 
 thread_local! {
-    /// One graph per thread, to use its memory again.
     static GRAPH: Cell<Option<Box<Graph>>> = const { Cell::new(None) };
 }
 
-/// The rules that need the graph. `before`: how much the figure knew when the round began.
 pub fn apply(f: &mut Figure, before: u64) {
     let mut w = GRAPH.take().unwrap_or_default();
     w.search(f);
     if f.added == before {
-        w.ceva(f); // slow, so it runs when nothing else applies
+        w.ceva(f);
     }
     GRAPH.set(Some(w));
 }
 
-/// Twice the logarithm of the sine.
 fn special_log(r: &mut Rel, angle: i32, k: i32) {
     match angle {
         30 => r.put(0, -2 * k),
@@ -134,7 +106,6 @@ fn special_log(r: &mut Rel, angle: i32, k: i32) {
     }
 }
 
-/// 2 if the path needs halves, otherwise 1.
 fn factor(p: &[Visit]) -> i32 {
     if p.iter().any(|v| v.t == NO) { 2 } else { 1 }
 }
@@ -151,7 +122,7 @@ impl Graph {
         self.size.clear();
         self.angle.resize(n * n * n, 0);
         let half_turn = Figure::turns(1);
-        let class = |x: Fe| x.min(fp::sub(half_turn, x)); // up to the supplement
+        let class = |x: Fe| x.min(fp::sub(half_turn, x));
         for a in SPECIAL {
             self.index.put(class(fp::int(a as i64)), self.size.len() as u32);
             self.size.push(a as f64);
@@ -164,7 +135,6 @@ impl Graph {
                         continue;
                     }
                     let (ij, ik, jk) = (at(i, j), at(i, k), at(j, k));
-                    // the class of the angle between two directions
                     let mut corner = |b: usize, c: usize| {
                         let v = fp::sub(dir[c], dir[b]);
                         let v = if val[c] > val[b] { v } else { fp::add(v, half_turn) };
@@ -211,7 +181,6 @@ impl Graph {
         &self.edge[self.start[c] as usize..self.start[c + 1] as usize]
     }
 
-    /// Finds the potentials, and adds what the edges that disagree with them say.
     fn search(&mut self, f: &mut Figure) {
         self.build(f);
         let (nt, nc) = (self.v.len(), self.size.len());
@@ -276,7 +245,6 @@ impl Graph {
             self.ccomp[next] = comp;
             self.queue.push(next as u32);
         }
-        // classes of one component with equal potentials
         self.index.reset(nc);
         for c in 0..nc {
             if self.ccomp[c] == NO {
@@ -290,7 +258,6 @@ impl Graph {
         }
     }
 
-    /// Corners passed on the way from a class to the root of its component, and the root.
     fn climb(&self, mut c: usize, out: &mut Vec<Visit>) -> Option<usize> {
         while self.cup[c] != NO {
             if out.len() == 32 {
@@ -303,11 +270,10 @@ impl Graph {
         Some(c)
     }
 
-    /// The path from class a to class b along the tree, unless it is too long.
     fn tree_path(&self, a: usize, b: usize, max: usize) -> Option<Vec<Visit>> {
         let (mut x, mut y) = (Vec::with_capacity(32), Vec::with_capacity(32));
         let (ra, rb) = (self.climb(a, &mut x)?, self.climb(b, &mut y)?);
-        let mut meet = None; // the paths may meet in a triangle
+        let mut meet = None;
         if ra == rb {
             while let (Some(p), Some(q)) = (x.last(), y.last()) {
                 if p.t != q.t {
@@ -322,7 +288,6 @@ impl Graph {
                 x.pop();
                 y.pop();
             }
-            // without a triangle in common, the C engine still counts one more corner
             if x.len() + y.len() + 1 > max {
                 return None;
             }
@@ -349,7 +314,6 @@ impl Graph {
         }
     }
 
-    /// The shortest path from class a to class b along edges that agree with the potentials.
     fn short_path(&mut self, a: usize, b: usize, max: usize) -> Option<Vec<Visit>> {
         let by = Visit { t: NO, enter: 0, leave: 0 };
         if self.hops.len() < self.size.len() {
@@ -360,7 +324,6 @@ impl Graph {
         self.walk.clear();
         self.walk.push(b as u32);
         let mut head = 0;
-        // backwards from b, to read it forwards
         while head < self.walk.len() && self.hops[a].seen != self.mark {
             let x = self.walk[head] as usize;
             head += 1;
@@ -397,9 +360,6 @@ impl Graph {
         Some(out)
     }
 
-    /// A path of corners from class a to class b; the shortest one if it is going to be written
-    /// down. Whether there is one of `max` corners must not depend on the tree, which changes when
-    /// points are added: a larger figure has to prove at least as much.
     fn path(&mut self, f: &Figure, a: usize, b: usize, max: usize) -> Option<Vec<Visit>> {
         let tree = if f.recording { None } else { self.tree_path(a, b, max) };
         tree.filter(|p| !p.is_empty())
@@ -407,7 +367,6 @@ impl Graph {
             .filter(|p| !p.is_empty())
     }
 
-    /// The sum of log sin(enter) - log sin(leave) along the path, times k.
     fn put_path(&self, r: &mut Rel, p: &[Visit], sign: i32, k: i32) {
         for x in p {
             if x.t == NO {
@@ -432,14 +391,11 @@ impl Graph {
         })
     }
 
-    /// The corner e of triangle t: the vertex, then the others in order.
     fn corner(&self, t: u32, e: i32) -> [u8; 3] {
         let (v, e) = (self.v[t as usize], e as usize);
         [v[e], v[(e + 1) % 3], v[(e + 2) % 3]]
     }
 
-    /// Two corners in the same class: the angles are equal or supplementary. A corner is a triangle
-    /// and a vertex; (NO, angle) is a constant. With `known`, the relation must already follow.
     fn same_angle(&self, f: &Figure, a: (u32, i32), b: (u32, i32), known: bool) -> Option<Rel> {
         match (a.0 == NO, b.0 == NO) {
             (true, true) => None,
@@ -452,7 +408,6 @@ impl Graph {
         }
     }
 
-    /// Premises: consecutive corners of a path are in the same class.
     fn links(&self, f: &Figure, p: &[Visit], closed: bool) -> Vec<Rel> {
         let end = p.len() - !closed as usize;
         let link = |i: usize| {
@@ -465,7 +420,6 @@ impl Graph {
         (0..end).filter_map(link).filter(|r| !r.terms().is_empty()).collect()
     }
 
-    /// The edge from class c to corner e of triangle t closes a cycle with a nonzero sum.
     fn add_cycle(&mut self, f: &mut Figure, c: usize, t: usize, e: usize) {
         let up = self.tup[t];
         let mut p = vec![Visit { t: t as u32, enter: e as i32, leave: up as i32 }];
@@ -483,9 +437,6 @@ impl Graph {
         if f.recording { self.points(p).collect() } else { vec![] }
     }
 
-    /// Classes a and b have the same sine, so the angles are equal or supplementary, and the diagram
-    /// tells which. It does not if they are right angles: then one of them must be known to be
-    /// right.
     fn add_arcsine(&mut self, f: &mut Figure, a: usize, b: usize) {
         let right = (self.size[b] - 90.0).abs() < 1e-4;
         if right && b >= NSPECIAL {
@@ -511,12 +462,7 @@ impl Graph {
         });
     }
 
-    // Two equal angles, cut in the same ratio of sines, are cut at the same place: if APB = A'P'B'
-    // and sin APX : sin XPB = sin A'P'X' : sin X'P'B', then APX = A'P'X'. With both angles at one
-    // vertex this is Ceva's theorem and its relatives, such as isogonal conjugates.
 
-    /// That the angle a, which is in the class of corner e of triangle t, equals it or its
-    /// supplement.
     fn tie(&self, f: &Figure, t: u32, e: i32, a: Angle) -> Option<Rel> {
         let a = [a.p, a.y, a.z];
         let r = if t == NO {
@@ -543,7 +489,6 @@ impl Graph {
         if comp.contains(&NO) || fp::add(pot[0], pot[3]) != fp::add(pot[1], pot[2]) {
             return false;
         }
-        // which classes are joined by paths
         let (from, to) = if comp[0] != comp[1] { ([0, 1], [2, 3]) } else { ([0, 2], [1, 3]) };
         if comp[from[0]] != comp[to[0]] || comp[from[1]] != comp[to[1]] {
             return false;
@@ -565,7 +510,6 @@ impl Graph {
             return false;
         };
         if u.len() + v.len() > MAXPATH {
-            // the tree may take the long way round
             u = self.short_path(ends[0].0, ends[0].1, MAXPATH - 1).unwrap_or_default();
             v = self.short_path(ends[1].0, ends[1].1, MAXPATH - 1).unwrap_or_default();
             if u.len() + v.len() > MAXPATH {
@@ -599,7 +543,6 @@ impl Graph {
         })
     }
 
-    /// One corner per pair of rays: larger triangles on the same rays say the same thing.
     fn rays(&self, f: &Figure, c: usize, out: &mut Vec<Angle>) {
         out.clear();
         for &edge in self.corners(c) {
@@ -618,8 +561,6 @@ impl Graph {
         }
     }
 
-    /// Classes that look equal on the diagram, but are not known to be. Uses the graph and the
-    /// potentials of the last search.
     fn ceva(&mut self, f: &mut Figure) {
         let n = f.n as u8;
         let mut order: Vec<u32> = (NSPECIAL as u32..self.size.len() as u32)
@@ -642,7 +583,6 @@ impl Graph {
         }
     }
 
-    /// Looks for a cut that makes the angles s and t of two classes equal.
     fn compare(&mut self, f: &mut Figure, n: u8, s: &[Angle], t: &[Angle]) {
         for k in 0..s.len() * t.len() * 4 {
             let (mut a, mut c) = (s[k / 4 / t.len()], t[k / 4 % t.len()]);
@@ -652,7 +592,6 @@ impl Graph {
             if k & 2 != 0 {
                 (c.y, c.z) = (c.z, c.y);
             }
-            // y is the common side, z the cut; look for the other sides
             for b in 0..n {
                 if b == a.p || f.turn(a.p, a.y, b) == 0 || f.turn(a.p, a.z, b) == 0 {
                     continue;
@@ -673,7 +612,6 @@ impl Graph {
     }
 }
 
-/// That the angle at a corner is g degrees or its supplement.
 fn constant(f: &Figure, [p, y, z]: [u8; 3], g: i32, known: bool) -> Option<Rel> {
     [g, -g].into_iter().find_map(|g| {
         let mut r = Rel::new(DIR);

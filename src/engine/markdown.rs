@@ -1,6 +1,3 @@
-//! Chữ từ trình duyệt gửi về: dọn sạch, và đổi nội dung dán có định dạng (HTML của Word, trang web) thành markdown.
-
-/// Chỉ còn chữ, xuống dòng và dấu cách thường; không quá một dòng trống liền nhau.
 pub fn clean(s: &str) -> String {
     let s: String = s.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control() && !matches!(*c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')).map(|c| if c == '\u{a0}' { ' ' } else { c }).collect();
     let (mut o, mut gap) = (String::new(), 0);
@@ -14,16 +11,13 @@ fn entity(s: &str) -> Option<(String, usize)> {
         else { match k { "amp" => '&', "lt" => '<', "gt" => '>', "quot" => '"', "apos" => '\'', "nbsp" => ' ', "le" => '≤', "ge" => '≥', "ne" => '≠', "times" => '×', "divide" => '÷', "minus" => '−', "plusmn" => '±', "isin" => '∈', "forall" => '∀', "exist" => '∃', "infin" => '∞', "radic" => '√', "sum" => '∑', "int" => '∫', "pi" => 'π', "alpha" => 'α', "beta" => 'β', "hellip" => '…', "ndash" => '–', "mdash" => '—', "middot" => '·', "sup2" => '²', "sup3" => '³', "rarr" => '→', _ => return None } };
     Some((c.to_string(), end + 1))
 }
-/// Giá trị của thuộc tính `k` trong một thẻ.
 fn attr(tag: &str, k: &str) -> String {
     let Some(i) = tag.to_ascii_lowercase().find(&format!("{k}=")) else { return String::new() };
     let r = &tag[i + k.len() + 1..];
     match r.chars().next() { Some(q @ ('"' | '\'')) => r[1..].split(q).next(), _ => r.split([' ', '>']).next() }.unwrap_or("").into()
 }
-/// Đổi HTML thành markdown. Công thức KaTeX và MathJax lấy đúng mã TeX kèm trong đó. Thẻ lạ thì bỏ thẻ, giữ chữ.
 pub fn from_html(s: &str) -> String {
     let (mut o, mut r) = (String::new(), s);
-    // Độ sâu của phần bị bỏ: tên thẻ đang bỏ và số lần nó lồng nhau.
     let mut skip: Option<(String, usize)> = None;
     let (mut lists, mut pre, mut tex): (Vec<usize>, bool, bool) = (vec![], false, false);
     fn line(o: &mut String) { while o.ends_with(' ') { o.pop(); } if !o.is_empty() && !o.ends_with('\n') { o.push('\n') } }

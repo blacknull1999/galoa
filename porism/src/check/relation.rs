@@ -1,11 +1,6 @@
-//! What a claim says: a linear equation between directions, logarithms of lengths, lengths or
-//! squared lengths, with exact rational coefficients.
-
 use crate::json::Json;
 use crate::language::Fact;
 
-/// A fraction in lowest terms with a positive denominator. Operations give None when a number
-/// outgrows 127 bits, which no honest proof comes near.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Fraction {
     pub num: i128,
@@ -47,8 +42,6 @@ pub enum System {
     Sqr,
 }
 
-/// An unknown: a pair of points in alphabetical order, or a number, which is one degree in `Dir` and
-/// a prime standing for its logarithm in `Log`.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Key {
     Pair(String, String),
@@ -59,11 +52,9 @@ pub fn pair(a: &str, b: &str) -> Key {
     Key::Pair(a.min(b).into(), a.max(b).into())
 }
 
-/// `sum(c * u) = 0` over the unknowns of one system; a direction is meant modulo 180 degrees.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Relation {
     pub system: System,
-    /// in the order of the keys, without zeros
     pub terms: Vec<(Key, Fraction)>,
 }
 
@@ -71,7 +62,6 @@ const DEGREE: Key = Key::Number(1);
 const PRIMES: [i64; 4] = [2, 3, 5, 7];
 
 impl Relation {
-    /// Adds up terms with equal keys.
     pub fn of(system: System, mut terms: Vec<(Key, Fraction)>) -> Option<Relation> {
         terms.sort_by(|a, b| a.0.cmp(&b.0));
         let mut kept: Vec<(Key, Fraction)> = vec![];
@@ -111,14 +101,12 @@ impl Relation {
         })
     }
 
-    /// The terms without whole degrees, and these.
     fn parts(&self) -> (Vec<&(Key, Fraction)>, Fraction) {
         let degree = |t: &&(Key, Fraction)| self.system == System::Dir && t.0 == DEGREE;
         let turn = self.terms.iter().find(degree).map_or(Fraction::whole(0), |t| t.1);
         (self.terms.iter().filter(|t| !degree(t)).collect(), turn)
     }
 
-    /// Equality of statements: up to a factor, and up to half-turns for directions.
     pub fn same_as(&self, other: &Relation) -> bool {
         let ((a, turn), (b, other_turn)) = (self.parts(), other.parts());
         if self.system != other.system || a.is_empty() || a.len() != b.len() {
@@ -139,7 +127,6 @@ impl Relation {
     }
 }
 
-// ---------- what the predicates mean ----------
 
 type Signed<'a> = (i64, &'a str, &'a str);
 
@@ -168,7 +155,6 @@ fn lengths(signed: &[Signed], ratio: (i64, i64)) -> Option<Relation> {
     linear(System::Log, signed, numbers)
 }
 
-/// A fact as a conjunction of relations; each one comes with its equivalent forms.
 pub fn statements(fact: &Fact) -> Result<Vec<Vec<Relation>>, String> {
     meaning(fact).ok_or_else(|| format!("no meaning is known for: {fact}"))
 }
@@ -176,7 +162,6 @@ pub fn statements(fact: &Fact) -> Result<Vec<Vec<Relation>>, String> {
 fn meaning(fact: &Fact) -> Option<Vec<Vec<Relation>>> {
     let p: Vec<&str> = fact.args.iter().map(String::as_str).collect();
     let two = |i: usize| Some((*p.get(i)?, *p.get(i + 1)?));
-    // c0 p0p1 + c1 p2p3 + ...
     let signed = |c: &[i64]| -> Option<Vec<Signed>> {
         let term = |(i, &c)| two(2 * i).map(|(a, b)| (c, a, b));
         if p.len() != 2 * c.len() { None } else { c.iter().enumerate().map(term).collect() }

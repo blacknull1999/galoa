@@ -1,5 +1,3 @@
-/- Xuất mọi khai báo của một mô-đun ra tệp: cây biểu thức dùng chung nút (dòng `E`), khai báo (dòng `D`),
-   và khai báo ở ngoài mà nó nhắc tới (dòng `X`). Phần Rust đọc tệp này để khử lặp, dựng đồ thị và so phát biểu. -/
 import Lean
 import Lean.Replay
 open Lean Meta
@@ -32,7 +30,6 @@ partial def put (e : Expr) : M Nat := do
     | _ => pure "?"
   modifyGet fun st => (st.out.size, { seen := st.seen.insert e st.out.size, out := st.out.push ("E\t" ++ s) })
 
-/-- Tham số vũ trụ đổi thành số thứ tự, để hai phát biểu chỉ khác tên tham số vẫn là một. -/
 def plain (c : ConstantInfo) (e : Expr) : Expr :=
   e.instantiateLevelParams c.levelParams ((List.range c.levelParams.length).map fun i => .param (.mkSimple s!"u{i}"))
 
@@ -45,7 +42,6 @@ def kind (env : Environment) (n : Name) : ConstantInfo → MetaM String
 def shown (n : Name) : MetaM String := do
   try return (← PrettyPrinter.ppSignature n).fmt.pretty 88 catch _ => return n.toString
 
-/-- Mọi khai báo của mô-đun, và tên những thứ ở ngoài mà chúng nhắc tới. -/
 def collect (env : Environment) (idx : Option ModuleIdx) (names : Array Name) : M (Array String × Std.HashSet Name) := do
   let mut rows : Array String := #[]
   let mut far : Std.HashSet Name := {}
@@ -78,7 +74,6 @@ def run (mod : Name) (path : String) : MetaM Unit := do
   let some idx := env.getModuleIdx? mod | throwError "missing module"
   save env (some idx) env.header.moduleData[idx.toNat]!.constNames path
 
-/-- Lần kiểm độc lập: đọc tệp `.olean` rồi cho nhân Lean kiểm lại từng khai báo từ đầu, không tin phần biên dịch. -/
 def recheck (olean path : String) : MetaM Unit := do
   let (d, _) ← readModuleData olean
   let mut m : Std.HashMap Name ConstantInfo := {}
@@ -86,8 +81,6 @@ def recheck (olean path : String) : MetaM Unit := do
   let env ← (← getEnv).replay m
   withEnv env <| save env none d.constNames path
 
-/- Tiến trình chờ sẵn: Mathlib chỉ nạp một lần, mỗi dòng vào là một đoạn mã, mỗi dòng ra là câu trả lời.
-   Đoạn nào cũng bắt đầu lại từ môi trường gốc nên không đoạn nào ảnh hưởng đoạn khác. -/
 def answer (base : Environment) (q : Json) : IO Json := do
   let get (k : String) := (q.getObjValAs? String k).toOption.getD ""
   let opts := ({} : Options).setBool `autoImplicit false
@@ -112,7 +105,6 @@ partial def loop (base : Environment) : IO Unit := do
   o.flush
   loop base
 
-/-- Chạy ở luồng riêng, vì lúc biên dịch Lean giữ mất đường vào ra của luồng chính. -/
 def serve : CoreM Unit := do
   let env ← getEnv
   let t ← IO.asTask (prio := .dedicated) (loop env)

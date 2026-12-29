@@ -1,5 +1,3 @@
-//! The prover: from the text of a problem to a proof.
-
 pub mod api;
 pub mod board;
 pub mod discover;

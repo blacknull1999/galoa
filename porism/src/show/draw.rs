@@ -1,10 +1,3 @@
-//! A proof as an animated drawing, in one SVG file without scripts.
-//!
-//! Top left, the figure is drawn hypothesis by hypothesis; then every deduction lights up the
-//! triangle, circle or line it is about. Top right, the same steps in words. Below, the argument as
-//! a piano roll: a row for every theorem, a note for every use of it, a thread from each fact to
-//! where it is used.
-
 use super::prose::{Row, lines, point, rule};
 use super::{Points, Premise, Proof, Step};
 use crate::check::relation::System;
@@ -12,7 +5,6 @@ use crate::language::{Call, Clause, Fact, Problem, definition};
 use std::f64::consts::PI;
 use std::fmt::Write;
 
-/// Short names for the rows of the piano roll.
 const SHORT: [(&str, &str); 26] = [
     ("given", "given"),
     ("line", "parallels"),
@@ -42,7 +34,6 @@ const SHORT: [(&str, &str); 26] = [
     ("ceva", "Ceva"),
 ];
 
-/// Constructions whose equal lengths are the radii of a circle one would draw.
 const ROUND: [&str; 12] = [
     "circle",
     "circumcenter",
@@ -58,7 +49,6 @@ const ROUND: [&str; 12] = [
     "2l1c",
 ];
 
-/// Colours: what is given is ink, what follows blue, what is invented orange, the goal green.
 struct Theme {
     surface: &'static str,
     border: &'static str,
@@ -118,12 +108,10 @@ const FIGURE: f64 = 470.0;
 const LEFT: f64 = 24.0;
 const TOP: f64 = 30.0;
 
-/// Adds to the drawing; writing to a string cannot fail.
 macro_rules! put {
     ($out:expr, $($text:tt)*) => { let _ = write!($out, $($text)*); };
 }
 
-/// A number with one decimal, or none if it is zero.
 fn f(x: f64) -> String {
     let text = format!("{x:.1}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -138,17 +126,12 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-// ---------- shapes ----------
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    /// a line through points
     Line,
-    /// a circle about the first point through the second
     About,
-    /// a circle through three
     Through,
-    /// a triangle
     Area,
 }
 use Kind::*;
@@ -167,7 +150,6 @@ fn segments(points: &[String]) -> Vec<Shape> {
     points.chunks_exact(2).map(|p| shape(Line, p)).collect()
 }
 
-/// What one would draw for a hypothesis or a goal.
 fn shapes_of_fact(fact: &Fact, circles: bool) -> Vec<Shape> {
     let p = &fact.args[..];
     match fact.predicate.as_str() {
@@ -179,7 +161,6 @@ fn shapes_of_fact(fact: &Fact, circles: bool) -> Vec<Shape> {
     }
 }
 
-/// How strongly a hypothesis is drawn, the strongest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Look {
     Strong,
@@ -188,7 +169,6 @@ enum Look {
     Invented,
 }
 
-/// The figure itself is strong, helper lines are weak or dashed.
 fn look_of(call: &Call) -> Look {
     let made = definition(&call.name).map_or(0, |d| d.made.split(' ').count());
     match call.name.as_str() {
@@ -199,7 +179,6 @@ fn look_of(call: &Call) -> Look {
     }
 }
 
-/// What one would draw for a construction.
 fn shapes_of_call(call: &Call) -> Vec<Shape> {
     let Some(d) = definition(&call.name) else {
         return vec![];
@@ -234,7 +213,6 @@ fn shapes_of_call(call: &Call) -> Vec<Shape> {
                 own.dedup();
                 let new = made.iter().find(|w| names.contains(w));
                 if let (Some(new), 4) = (new, own.len()) {
-                    // a bisector
                     let count = |w: &&&str| names.iter().filter(|x| x == w).count();
                     let corner = own.iter().filter(|w| !made.contains(w)).max_by_key(count);
                     let corner = corner.map_or(String::new(), |w| value(w));
@@ -250,7 +228,6 @@ fn shapes_of_call(call: &Call) -> Vec<Shape> {
     out
 }
 
-/// What a deduction is about.
 fn shapes_of_step(step: &Step) -> Vec<Shape> {
     let p = &step.points[..];
     let mut claimed: Vec<[String; 2]> =
@@ -265,7 +242,6 @@ fn shapes_of_step(step: &Step) -> Vec<Shape> {
         }
         "line" => return vec![shape(Line, p)],
         "sines" | "arcsine" => {
-            // a walk from corner to corner
             for c in p.chunks_exact(3) {
                 claimed.extend([0, 2].map(|i| [c[1].clone(), c[i].clone()]));
             }
@@ -282,7 +258,6 @@ fn shapes_of_step(step: &Step) -> Vec<Shape> {
     out
 }
 
-/// The points that a premise says are equally far from two others.
 fn centres(premise: &Premise) -> Vec<String> {
     let pairs: Vec<_> = premise.claim.pairs().collect();
     match pairs[..] {
@@ -293,7 +268,6 @@ fn centres(premise: &Premise) -> Vec<String> {
     }
 }
 
-// ---------- coordinates ----------
 
 type Xy = [f64; 2];
 
@@ -301,7 +275,6 @@ fn dist(a: Xy, b: Xy) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// The two points that are farthest apart, the first of several such pairs.
 fn farthest(points: &[Xy]) -> (Xy, Xy) {
     let mut best = (-1.0, ([0.0; 2], [0.0; 2]));
     for (i, &a) in points.iter().enumerate() {
@@ -314,7 +287,6 @@ fn farthest(points: &[Xy]) -> (Xy, Xy) {
     best.1
 }
 
-/// Diagram coordinates to pixels, and shapes to path data.
 struct Canvas<'a> {
     at: &'a Points,
     corner: Xy,
@@ -329,7 +301,6 @@ impl<'a> Canvas<'a> {
         let mut inside: Vec<Xy> = at.iter().map(|p| p.1).collect();
         c.fit(&inside);
         for s in keep.filter(|s| matches!(s.kind, About | Through)) {
-            // circles count too, unless they would make the rest small
             let before = c.scale;
             let ([x, y], r) = c.circle(s);
             inside.extend([[x - r, y - r], [x + r, y + r]]);
@@ -404,7 +375,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Equal for shapes that look the same.
     fn look(&self, s: &Shape) -> Vec<[i64; 2]> {
         let round = |x: f64| x.round_ties_even() as i64;
         if matches!(s.kind, Line | Area) {
@@ -416,7 +386,6 @@ impl<'a> Canvas<'a> {
         vec![self.pixel(centre).map(round), [round(radius * self.scale), i64::MAX]]
     }
 
-    /// Points along a shape, in pixels.
     fn trail(&self, s: &Shape) -> Vec<Xy> {
         const STEP: f64 = 5.0;
         if matches!(s.kind, Line | Area) {
@@ -441,7 +410,6 @@ impl<'a> Canvas<'a> {
     }
 }
 
-/// Turns the diagram so that the second and third point lie on a level, the first above.
 pub fn upright(points: &mut Points, problem: &Problem) {
     let at = |n: &String| points.iter().find(|p| p.0 == *n).map(|p| p.1);
     let first: Vec<Xy> = problem.points.iter().filter_map(at).take(3).collect();
@@ -458,7 +426,6 @@ pub fn upright(points: &mut Points, problem: &Problem) {
     }
 }
 
-/// A free spot next to every point: as far as possible from curves, points and labels.
 fn labels(canvas: &Canvas, names: &[String], drawn: &[&Shape]) -> Vec<Xy> {
     const SIZE: f64 = 14.0;
     const FAR: f64 = 40.0;
@@ -489,14 +456,11 @@ fn labels(canvas: &Canvas, names: &[String], drawn: &[&Shape]) -> Vec<Xy> {
     placed
 }
 
-// ---------- the drawing ----------
 
-/// A proof with the times, in seconds, at which its parts appear.
 struct Scene<'a> {
     proof: &'a Proof,
     colour: &'static Theme,
     invented: &'a [String],
-    /// when each step appears
     time: Vec<f64>,
     goal: f64,
 }
@@ -510,7 +474,6 @@ impl Scene<'_> {
     }
 }
 
-/// Draws a proof. `auxiliary` names the points the search added.
 pub fn svg(
     proof: &Proof,
     dark: bool,
@@ -524,7 +487,6 @@ pub fn svg(
     let old = |c: &&Clause| !c.points.iter().any(|p| auxiliary.contains(p));
     let own = clauses.iter().filter(old).count();
 
-    // when things happen
     let each = (2.8 / clauses.len().max(1) as f64).min(0.3);
     let invent = 0.4 + each * own as f64 + 0.9;
     let time = |i: usize| {
@@ -594,10 +556,8 @@ pub fn svg(
     ))
 }
 
-/// A shape of the figure, the clause it comes from, and how it is drawn.
 type Drawn = (Shape, usize, Look);
 
-/// Everything one would draw for the hypotheses.
 fn drawn(problem: &Problem, invented: &[String]) -> Vec<Drawn> {
     let mut out = vec![];
     for (k, clause) in problem.clauses.iter().enumerate() {
@@ -612,14 +572,12 @@ fn drawn(problem: &Problem, invented: &[String]) -> Vec<Drawn> {
     out
 }
 
-/// The canvas on which the figure fits; the given shapes matter more than the invented ones.
 fn frame<'a>(at: &'a Points, all: &[Drawn], corner: Xy, size: Xy) -> Canvas<'a> {
     let invented = |h: &&Drawn| h.2 == Look::Invented;
     let keep = all.iter().filter(|h| !invented(h)).chain(all.iter().filter(invented));
     Canvas::new(at, corner, size, keep.map(|h| &h.0))
 }
 
-/// Of two equal shapes the stronger one stays; the strongest come last, on top.
 fn strongest<'a>(canvas: &Canvas, all: &'a [Drawn]) -> impl Iterator<Item = &'a Drawn> {
     let mut order: Vec<&Drawn> = all.iter().collect();
     order.sort_by_key(|h| h.2);
@@ -635,14 +593,11 @@ fn strongest<'a>(canvas: &Canvas, all: &'a [Drawn]) -> impl Iterator<Item = &'a 
     order.into_iter().rev()
 }
 
-/// A stroke for programs that draw by themselves: a segment (x, y, x, y), a circle (x, y, radius)
-/// or a triangle (six numbers). `look`: 0 given, 1 helper, 2 dashed, 3 invented, 4 goal, 5 step.
 pub struct Mark {
     pub look: u8,
     pub at: Vec<f64>,
 }
 
-/// A point and the middle of its name.
 pub struct Dot {
     pub name: String,
     pub at: Xy,
@@ -653,11 +608,9 @@ pub struct Dot {
 pub struct Outline {
     pub dots: Vec<Dot>,
     pub marks: Vec<Mark>,
-    /// what each step of the proof is about
     pub steps: Vec<Vec<Mark>>,
 }
 
-/// The figure of a proof as numbers, in a square of side `size` with y downwards.
 pub fn outline(proof: &Proof, invented: &[String], size: f64) -> Result<Outline, String> {
     const MARGIN: f64 = 24.0;
     let problem = Problem::parse(&proof.problem)?;
@@ -698,7 +651,6 @@ pub fn outline(proof: &Proof, invented: &[String], size: f64) -> Result<Outline,
     })
 }
 
-/// The figure, its deductions one after another, its points and their names.
 fn figure(
     scene: &Scene,
     problem: &Problem,
@@ -810,7 +762,6 @@ fn figure(
     out + "</g></g>"
 }
 
-/// The proof in words; older lines scroll away.
 fn ledger(scene: &Scene, rows: &[Row], out: &mut String, x0: f64, y0: f64) {
     const PITCH: f64 = 19.0;
     let (x1, y1) = (WIDTH - 24.0, TOP + FIGURE - 24.0);
@@ -825,7 +776,6 @@ fn ledger(scene: &Scene, rows: &[Row], out: &mut String, x0: f64, y0: f64) {
     if hidden > 0 {
         *out += "<style>@keyframes scroll{0%{transform:none}";
         for k in 0..hidden {
-            // row window + k arrives, everything moves up
             let t = when[window + k];
             for (t, k) in [(t - 0.12, k), (t, k + 1)] {
                 let up = f(-(k as f64) * PITCH);
@@ -902,8 +852,6 @@ fn cut(text: &str, most: usize) -> String {
     format!("{}…", short.trim_end())
 }
 
-/// A row for every theorem, a note for every use, a thread from every fact to its uses. Returns
-/// where it ends.
 fn roll(scene: &Scene, out: &mut String, top: f64) -> f64 {
     const PITCH: f64 = 13.0;
     let (steps, colour) = (&scene.proof.steps, scene.colour);
@@ -916,7 +864,6 @@ fn roll(scene: &Scene, out: &mut String, top: f64) -> f64 {
     }
     rows.push("goal");
     let x0 = LEFT + 146.0;
-    // hypotheses stand closer together than deductions
     let givens = steps.iter().filter(|s| s.rule == "given").count() as f64;
     let units = 0.55 * givens + steps.len() as f64 - givens + 1.0;
     let wide = ((right - 14.0 - x0) / units).min(26.0);

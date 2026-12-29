@@ -1,9 +1,7 @@
-//! Chạy chương trình khác: nhóm tiến trình, tìm lệnh, lấy kết quả có giới hạn.
 use crate::os::{self, Job};
 #[allow(unused_imports)] pub use crate::os::quiet;
 use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, time::{Duration, Instant}};
 
-/// Tìm chương trình trong PATH rồi ở những nơi hay cài công cụ.
 pub fn which(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
     let names = |d: PathBuf| -> Vec<PathBuf> { if p.extension().is_some() { vec![d.join(p)] } else { os::NAMES.iter().map(|e| d.join(format!("{name}{e}"))).collect() } };
@@ -12,7 +10,6 @@ pub fn which(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).filter(|d| d.is_absolute()).chain(os::tool_dirs()).flat_map(names).find(|f| f.is_file())
 }
 
-/// Chạy lệnh, đưa `input` vào rồi lấy đủ đầu ra chuẩn và lỗi riêng nhau; dùng cho lệnh trả lời dài.
 pub fn ask(mut c: Command, input: &str, limit: Duration, stop: &dyn Fn() -> bool) -> Result<(i32, String, String), String> {
     const MOST: u64 = 32 << 20;
     let job = Job::new();
@@ -35,8 +32,7 @@ pub fn ask(mut c: Command, input: &str, limit: Duration, stop: &dyn Fn() -> bool
     let (o, e) = (console_text(&o.join().unwrap_or_default()), console_text(&e.join().unwrap_or_default()));
     if why.is_empty() { Ok((code, o, e)) } else { Err(why.into()) }
 }
-/// Chương trình chạy lâu, hỏi và đáp từng dòng. Bỏ đi thì nó cũng tắt.
-pub struct Talk { /** Dòng lỗi cuối cùng nó in ra. */ pub why: std::sync::Arc<std::sync::Mutex<String>>, job: Job, child: std::process::Child, to: Option<std::process::ChildStdin>, from: std::sync::mpsc::Receiver<String> }
+pub struct Talk { pub why: std::sync::Arc<std::sync::Mutex<String>>, job: Job, child: std::process::Child, to: Option<std::process::ChildStdin>, from: std::sync::mpsc::Receiver<String> }
 impl Talk {
     pub fn new(mut c: Command) -> Result<Talk, String> {
         let job = Job::new();
@@ -51,9 +47,7 @@ impl Talk {
         Ok(Talk { why, job, child, to, from })
     }
     pub fn say(&mut self, line: &str) -> Result<(), String> { use std::io::Write; let Some(to) = &mut self.to else { return Err("closed".into()) }; writeln!(to, "{line}").and_then(|_| to.flush()).map_err(|e| e.to_string()) }
-    /// Hết lời: chương trình chỉ đọc một lần thì bắt đầu làm từ đây.
     pub fn shut(&mut self) { self.to = None }
-    /// Dòng kế tiếp; None nếu chưa có gì trong `wait`, Err nếu chương trình đã tắt.
     pub fn hear(&self, wait: Duration) -> Result<Option<String>, ()> { use std::sync::mpsc::RecvTimeoutError::*; match self.from.recv_timeout(wait) { Ok(l) => Ok(Some(l)), Err(Timeout) => Ok(None), Err(Disconnected) => Err(()) } }
 }
 impl Drop for Talk { fn drop(&mut self) { self.job.kill(); let _ = self.child.wait(); } }

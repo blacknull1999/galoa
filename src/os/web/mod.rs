@@ -1,22 +1,17 @@
-//! Phần trình duyệt: cùng bộ tên với các hệ khác để `ui` chạy nguyên trong WebAssembly. Trình duyệt chỉ vẽ và nhận chuột phím;
-//! mọi việc khác gửi về máy chủ trong app (`src/web.rs`), nên những hàm của phần xử lý ở đây đều trả lỗi.
 #![allow(dead_code)]
 mod page;
 pub use page::{copy, system, wake, Edit};
 use std::{cell::RefCell, io, path::{Path, PathBuf}, process::{Child, Command}, time::Duration};
 
-/// Đang chạy trong trình duyệt: bỏ phần chỉ chủ máy mới dùng (agent, cài, gỡ, micro, nút cửa sổ).
 pub const WEB: bool = true;
 pub const PACK: &str = "";
 pub const SETUP: &str = "";
 pub const NAMES: &[&str] = &[];
-/// Đồng hồ của trang; đồng hồ của thư viện chuẩn không chạy ở đây.
 #[derive(Clone, Copy, PartialEq, PartialOrd)] pub struct Instant(f64);
 impl Instant { pub fn now() -> Instant { Instant(page::clock()) } pub fn elapsed(&self) -> Duration { Instant::now() - *self } }
 impl std::ops::Sub for Instant { type Output = Duration; fn sub(self, o: Instant) -> Duration { Duration::from_secs_f64((self.0 - o.0).max(0.0) / 1000.0) } }
 
 thread_local! { static FONTS: RefCell<Vec<&'static [u8]>> = const { RefCell::new(vec![]) }; }
-/// Phông mã nguồn mở do máy chủ gửi, theo thứ tự: thường, đậm, có chân, chân nghiêng, đều bề rộng.
 pub fn add_font(b: Vec<u8>) { FONTS.with(|f| f.borrow_mut().push(b.leak())) }
 pub fn font_files(face: usize, i: usize) -> Vec<PathBuf> { match i { 0 => vec![[0, 1, 2, 3, 4, 2, 1, 3, 2][face].to_string().into()], 1 => vec!["0".into()], _ => vec![] } }
 pub fn map_file(p: &Path) -> Option<&'static [u8]> { let i: usize = p.to_str()?.parse().ok()?; FONTS.with(|f| f.borrow().get(i).copied()) }

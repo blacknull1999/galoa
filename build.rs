@@ -1,4 +1,3 @@
-//! Gắn biểu tượng, phiên bản và manifest vào exe.
 use std::{env, fs, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets");
@@ -12,9 +11,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32") { return }
     page();
     if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|o| o != "windows") { return }
-    // Rust GNU: bản để thử, không có rc.exe nên bỏ biểu tượng và phiên bản.
     if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "gnu") { return println!("cargo:warning=Ban GNU chi de thu, khong gui cho nguoi khac") }
-    // Thiếu crt-static thì máy khác có thể báo thiếu vcruntime140.dll.
     assert!(env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.contains("crt-static")), "Hãy chạy cargo trong thư mục của app");
     let (out, v) = (PathBuf::from(env::var("OUT_DIR").unwrap()), env::var("CARGO_PKG_VERSION").unwrap());
     let name = env::var("CARGO_PKG_DESCRIPTION").unwrap();
@@ -26,35 +23,28 @@ fn main() {
     kits.sort();
     assert!(Command::new(kits.pop().expect("Thiếu rc.exe")).args(["/nologo", "/c65001", "/fo"]).arg(&res).arg(&src).status().unwrap().success());
     println!("cargo:rustc-link-arg-bins={}", res.display());
-    // DLL hệ thống chỉ nạp từ System32: tệp giả đặt cạnh bộ cài trong thư mục Tải xuống không chen vào được.
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
 }
-/// Dịch chính giao diện này sang WebAssembly cho trang web, đặt vào trong exe. Luôn cùng một bản với app nên hai bên không lệch nhau.
 fn page() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let dir = out.join("web");
     let mut c = Command::new(env::var("CARGO").unwrap());
-    // Bỏ cờ của bản đang build bên ngoài, chúng không hợp với WebAssembly.
     for (k, _) in env::vars() { if k.starts_with("CARGO_") && k != "CARGO_HOME" || matches!(&*k, "RUSTFLAGS" | "TARGET" | "HOST" | "OUT_DIR" | "PROFILE" | "OPT_LEVEL" | "DEBUG" | "NUM_JOBS" | "RUSTC_WORKSPACE_WRAPPER") { c.env_remove(k); } }
-    // Trang gửi cho người khác nên không mang theo đường dẫn, tức tên người dùng, của máy build.
     let rust = Command::new(env::var("RUSTC").unwrap()).args(["--print", "sysroot"]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     c.env("CARGO_ENCODED_RUSTFLAGS", format!("--remap-path-prefix={rust}=rust"));
     let ok = c.args(["build", "--release", "--target", "wasm32-unknown-unknown", "--target-dir"]).arg(&dir).status().is_ok_and(|s| s.success());
     assert!(ok, "Không dịch được trang web. Thiếu công cụ thì chạy: rustup target add wasm32-unknown-unknown");
     fs::copy(dir.join("wasm32-unknown-unknown/release").join(format!("{}.wasm", env::var("CARGO_PKG_NAME").unwrap())), out.join("page.wasm")).unwrap();
 }
-/// Giao diện và phần xử lý dùng chung cho mọi hệ điều hành. Lỡ viết riêng cho một hệ thì không cho build, để bản Windows chạy được là bản macOS và Linux cũng build được.
 fn one_code(d: &std::path::Path) {
     for e in fs::read_dir(d).into_iter().flatten().flatten() {
         let p = e.path();
         if p.is_dir() { one_code(&p); continue }
         let s = fs::read_to_string(&p).unwrap_or_default();
         let code = s.lines().position(|l| l.trim() == "#[cfg(test)]").unwrap_or(usize::MAX);
-        // Đường dẫn mẫu trong bài test thì được.
         for (i, l) in s.lines().enumerate() { for k in ["#[cfg(windows", "#[cfg(unix", "target_os", "std::os::", "os::windows", "os::unix", "extern \"", "C:\\"] { assert!(!l.contains(k) || k == "C:\\" && i > code, "{}:{}: `{k}` chỉ được nằm trong src/os/", p.display(), i + 1) } }
     }
 }
-/// Khoá bí mật lọt vào mã thì không cho build: ai có exe cũng lấy ra được.
 fn no_keys(d: &std::path::Path) {
     for e in fs::read_dir(d).into_iter().flatten().flatten() {
         let p = e.path();

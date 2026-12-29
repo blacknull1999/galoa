@@ -1,39 +1,22 @@
-//! A figure under a hand: its free points are put somewhere, and the others follow.
-//!
-//! `sketch::near` moves a figure in small steps and takes the nearest solution each time. Here the
-//! picture depends only on where the free points are, not on the way that led there: a point on a
-//! curve keeps its place on it, and where two curves meet twice, a point remains the solution that
-//! it was. So a figure that is pulled apart and put back is the same figure.
-
 use super::problem::{Call, Clause, Problem, Vec2};
 use super::sketch::{self, Curves, Locus, NOWHERE, Places, own_shape, polar, v2};
 use crate::defs::Sketch;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Habit {
-    /// nothing holds its points
     Free,
-    /// on a curve: at the same place of it
     Along,
-    /// one of up to two solutions, by number
     Place(usize),
-    /// the solution that is not an older point
     Apart(usize),
-    /// the one that is
     Together(usize),
-    /// the construction puts all its points at once, in one of a few ways, by seed
     Direct(u64),
-    /// the points move until the facts hold
     Shape,
 }
 use Habit::*;
 
-/// What a hand can change.
 #[derive(Clone)]
 struct Pose {
-    /// Free and Shape: where the points are
     at: Vec<Vec2>,
-    /// Along: a length on a line, an angle on a circle
     along: Vec<f64>,
 }
 
@@ -43,8 +26,6 @@ pub struct Board {
     how: Vec<Habit>,
 }
 
-/// On the line ab a place is a fraction of ab, so that a third of the way remains one. On other
-/// lines it is a length.
 fn unit(q: &Call, u: Vec2) -> f64 {
     if q.sketch() == Sketch::Line { 1.0 } else { 1.0 / u.norm() }
 }
@@ -66,11 +47,9 @@ fn at_place(q: &Call, l: &Locus, t: f64) -> Vec2 {
     }
 }
 
-/// What a clause leaves open.
 enum Found {
     Curve(Locus),
     Places(Places),
-    /// the points have been put
     Put,
     Nothing,
 }
@@ -85,8 +64,6 @@ fn solve(c: &Clause, pts: &mut [Vec2], seed: u64) -> Found {
     }
 }
 
-/// A clause may put its points directly, but leave the way to chance: a square lies on one side of
-/// its segment or on the other. A seed with which it puts them where they are.
 fn direct(c: &Clause, pts: &[Vec2], near: f64) -> Option<u64> {
     if own_shape(c) {
         return None;
@@ -101,7 +78,7 @@ fn direct(c: &Clause, pts: &[Vec2], near: f64) -> Option<u64> {
         let first = q[c.first as usize];
         if ways.iter().all(|w| w.dist(first) > 1e-9 || w.dist(first).is_nan()) {
             if ways.len() == 8 {
-                return None; // not a few ways, but a point that can move
+                return None;
             }
             ways.push(first);
         }
@@ -113,9 +90,6 @@ fn direct(c: &Clause, pts: &[Vec2], near: f64) -> Option<u64> {
     best
 }
 
-/// Points that came without a place get one that their construction allows, away from the others:
-/// the second point in which a line through A meets a circle through A is not A. It may well be a
-/// point that has nothing to do with the construction, by a theorem.
 fn settle(c: &Clause, pts: &mut [Vec2], size: f64, other: &mut u32) -> bool {
     let first = c.first as usize;
     match solve(c, pts, 1) {
@@ -161,7 +135,6 @@ fn settle(c: &Clause, pts: &mut [Vec2], size: f64, other: &mut u32) -> bool {
     }
 }
 
-/// One number that a hand can change, in units of length.
 #[derive(Clone, Copy)]
 enum Knob {
     X(usize),
@@ -170,8 +143,6 @@ enum Knob {
 }
 
 impl Board {
-    /// The figure of a text, at positions that may be rounded. NaN, or no positions at all, leaves
-    /// the choice to the engine.
     pub fn open(text: &str, at: &[Vec2]) -> Result<Board, String> {
         let p = Problem::parse(text)?;
         let n = p.npt();
@@ -238,7 +209,6 @@ impl Board {
         }
     }
 
-    /// Where the points are; NaN if the construction has no solution now.
     pub fn draw(&mut self) -> Vec<Vec2> {
         let mut pts = vec![NOWHERE; self.p.npt()];
         for k in 0..self.how.len() {
@@ -247,8 +217,6 @@ impl Board {
         pts
     }
 
-    /// How clause k finds its points again, learned from where they are. The bits of `other` say
-    /// for points without a place whether they take the second choice where there are two.
     fn learn(&mut self, k: usize, pts: &mut [Vec2], other: &mut u32) -> bool {
         let c = &self.p.clauses[k];
         let first = c.first as usize;
@@ -291,7 +259,6 @@ impl Board {
         pts[first].finite()
     }
 
-    /// Learns the whole figure from its picture. None if it cannot be drawn; whether the goal holds.
     fn learn_all(&mut self, picture: &[Vec2], mut other: u32) -> Option<bool> {
         let mut pts = picture.to_vec();
         for k in 0..self.how.len() {
@@ -302,13 +269,11 @@ impl Board {
         Some(self.p.goal.as_ref().is_some_and(|g| sketch::holds(g, &pts, 1e-7)))
     }
 
-    // ---------- moving ----------
 
     fn habit(&self, point: usize) -> Habit {
         self.how[self.p.owner[point] as usize]
     }
 
-    /// In how many directions a hand can move the point while the points before it stay.
     pub fn freedom(&self, point: usize) -> usize {
         match self.habit(point) {
             Free | Shape => 2,
@@ -317,9 +282,6 @@ impl Board {
         }
     }
 
-    /// The other points of a shape give way in small steps: in one long step a square could shrink
-    /// to a point. A shape of its own then moves as a whole, until the hand has the point where it
-    /// wants it.
     fn put_shape(&mut self, k: usize, point: usize, to: Vec2) {
         let range = self.p.clauses[k].points();
         let own = own_shape(&self.p.clauses[k]);
@@ -344,7 +306,6 @@ impl Board {
         }
     }
 
-    /// Moves a point as near to `to` as its construction allows.
     pub fn put(&mut self, point: usize, to: Vec2) {
         let k = self.p.owner[point] as usize;
         match self.how[k] {
@@ -361,8 +322,6 @@ impl Board {
         }
     }
 
-    /// Puts the points where another picture of the figure has them. Those that are NaN there keep
-    /// to their constructions, and to their choice where a construction has two solutions.
     pub fn place(&mut self, at: &[Vec2]) {
         let mut pts = vec![NOWHERE; self.p.npt()];
         for k in 0..self.how.len() {
@@ -411,7 +370,6 @@ impl Board {
         out
     }
 
-    /// Moves a point there by moving what it depends on, as little as possible; false if that fails.
     pub fn pull(&mut self, point: usize, to: Vec2) -> bool {
         if self.freedom(point) > 0 {
             self.put(point, to);
@@ -438,7 +396,6 @@ impl Board {
                 if moved.finite() { (moved - pts[point]) * (1.0 / h) } else { v2(0.0, 0.0) }
             };
             let j: Vec<Vec2> = q.iter().map(&mut slope).collect();
-            // J Jt, kept regular
             let (mut xx, mut xy, mut yy) = (1e-6, 0.0, 1e-6);
             for d in &j {
                 xx += d.x * d.x;
@@ -478,8 +435,6 @@ impl Board {
     }
 }
 
-/// Completes a picture of a text: every point goes where its construction wants it, and points that
-/// are NaN get a place, one where the goal holds if there is one.
 pub fn complete(text: &str, at: Vec<Vec2>) -> Option<Vec<Vec2>> {
     let pts = Board::open(text, &at).ok()?.draw();
     pts.iter().all(|p| p.finite()).then_some(pts)

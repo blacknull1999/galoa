@@ -1,12 +1,9 @@
-//! Proofs and discoveries for people: in words, and as an animated drawing.
-
 pub mod draw;
 pub mod prose;
 
 use crate::check::relation::System;
 use crate::json::Json;
 
-/// An unknown with its coefficient, in the order in which the engine wrote it.
 pub enum Term {
     Pair(i64, String, String),
     Number(i64, i64),
@@ -17,7 +14,6 @@ pub struct Claim {
     pub terms: Vec<Term>,
 }
 
-/// A claim and the earlier steps that it combines, with coefficients.
 pub struct Premise {
     pub claim: Claim,
     pub from: Vec<(usize, i64, i64)>,

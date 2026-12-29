@@ -1,13 +1,8 @@
-//! Auxiliary points: random constructions, judged by the diagram. A point through which an unusual
-//! number of lines and circles pass is worth a name.
-
 use super::field::{below, mix};
 use super::problem::{Call, Clause, Drawing, MAXP, Vec2, definition};
 use super::sketch::{self, remainder, v2};
 use std::sync::LazyLock;
 
-/// The menu of constructions: weight, old points, and up to two constructions. Letters are existing
-/// points; `x` is the new one.
 #[rustfmt::skip]
 const MENU: [(usize, usize, &[(&str, &str)]); 15] = [
     (24, 4, &[("on_line", "xab"), ("on_line", "xcd")]),
@@ -42,8 +37,6 @@ fn call(def: u8, args: impl IntoIterator<Item = u8>) -> Call {
     q
 }
 
-/// How conspicuous x is: lines and circles through x that already pass through two or three points,
-/// circles through x centred at one, points of the figure at the same distance from x.
 pub fn coincidences(pts: &[Vec2], x: Vec2) -> i32 {
     let n = pts.len();
     let mut d2 = [0.0; MAXP];
@@ -55,7 +48,7 @@ pub fn coincidences(pts: &[Vec2], x: Vec2) -> i32 {
         (ix[i], iy[i]) = (u[i].x / d2[i], u[i].y / d2[i]);
     }
     let mut score = 0;
-    let mut seen = 0u64; // points on a line through x that was counted
+    let mut seen = 0u64;
     for i in 0..n {
         let (mut line, mut circle) = (0, false);
         for j in 0..n {
@@ -71,11 +64,10 @@ pub fn coincidences(pts: &[Vec2], x: Vec2) -> i32 {
                 score += ((d2[i] - d2[j]).abs() < 1e-9 * d2[i]) as i32;
             }
             let d = pts[i] - pts[j];
-            circle |= (d.x * d.x + d.y * d.y - d2[i]).abs() < 1e-9 * d2[i]; // centred at i
+            circle |= (d.x * d.x + d.y * d.y - d2[i]).abs() < 1e-9 * d2[i];
         }
         score += 2 * line + 2 * circle as i32;
     }
-    // an inversion centred at x turns circles through x into lines
     for k in 2..n {
         for j in 1..k {
             let (ax, ay) = (ix[k] - ix[j], iy[k] - iy[j]);
@@ -98,7 +90,6 @@ pub fn coincidences(pts: &[Vec2], x: Vec2) -> i32 {
     score
 }
 
-/// A random construction and its point, if it can be drawn.
 pub fn random_clause(d: &mut Drawing, rng: &mut u64, recent: bool) -> Option<(Clause, Vec2)> {
     let (mut w, mut k) = (below(rng, TOTAL), 0);
     while w >= MENU[k].0 {
@@ -119,7 +110,6 @@ pub fn random_clause(d: &mut Drawing, rng: &mut u64, recent: bool) -> Option<(Cl
             }
         };
     }
-    // sometimes insist on the most recent auxiliary point
     if recent && mix(rng) & 1 == 1 {
         let last = (n - 1) as u8;
         if !pick[..count].contains(&last) {
@@ -138,7 +128,6 @@ pub fn random_clause(d: &mut Drawing, rng: &mut u64, recent: bool) -> Option<(Cl
     (ok && x.x.abs() < 12.0 && x.y.abs() < 12.0 && d.pts.iter().all(clear)).then_some((c, x))
 }
 
-/// Appends one auxiliary point to a drawing: the best of `contest` candidates.
 pub fn propose(d: &mut Drawing, rng: &mut u64, contest: usize, recent: bool) -> bool {
     if d.p.npt() >= MAXP || d.p.clauses.len() >= MAXP {
         return false;
@@ -161,15 +150,11 @@ pub fn propose(d: &mut Drawing, rng: &mut u64, contest: usize, recent: bool) -> 
 
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
-    /// ab
     Line,
-    /// around a through b
     Centred,
-    /// abc
     Through,
 }
 
-/// A curve through a point of the figure; `at`: its direction, or its centre.
 struct Curve {
     shape: Shape,
     p: [u8; 3],
@@ -187,13 +172,12 @@ fn put_curve(list: &mut Vec<Curve>, shape: Shape, p: [u8; 3], at: Vec2) {
     }
 }
 
-/// The lines and circles of the figure that pass through point g.
 fn curves_through(pts: &[Vec2], g: usize, rng: &mut u64) -> Vec<Curve> {
     let x = pts[g];
     let mut order: Vec<u8> =
         (0..pts.len() as u8).filter(|&i| pts[i as usize].far(x) > 1e-8).collect();
     for i in (1..order.len()).rev() {
-        order.swap(i, below(rng, i + 1)); // so that the names of a curve vary
+        order.swap(i, below(rng, i + 1));
     }
     let mut list = vec![];
     let mut inv = vec![];
@@ -227,10 +211,9 @@ fn curves_through(pts: &[Vec2], g: usize, rng: &mut u64) -> Vec<Curve> {
                 if e.cross(h).abs() > 1e-9 * l * (h.x.abs() + h.y.abs()) {
                     continue;
                 }
-                // the image of a circle is the line q . inv = 1 with q the diameter from g
                 let w = inv[b].cross(e);
                 if w.abs() < 1e-7 * l {
-                    continue; // a line, not a circle
+                    continue;
                 }
                 let centre = v2(x.x + e.y / w / 2.0, x.y - e.x / w / 2.0);
                 put_curve(&mut list, Shape::Through, [order[a], order[b], order[c]], centre);
@@ -240,8 +223,6 @@ fn curves_through(pts: &[Vec2], g: usize, rng: &mut u64) -> Vec<Curve> {
     list
 }
 
-/// A phantom: a point of the goal, constructed again from two curves that seem to pass through it.
-/// If the new point can be shown to have the property, and to be the old one, that is a proof.
 pub fn phantom(d: &mut Drawing, rng: &mut u64) -> bool {
     let n = d.p.npt();
     let Some(goal) = d.p.goal.filter(|_| n < MAXP && d.p.clauses.len() < MAXP) else {
@@ -250,7 +231,7 @@ pub fn phantom(d: &mut Drawing, rng: &mut u64) -> bool {
     let g = goal.points()[below(rng, goal.n as usize)] as usize;
     let c = &d.p.clauses[d.p.owner[g] as usize];
     if c.npt != 1 || c.calls[0].narg < 3 {
-        return false; // a free point
+        return false;
     }
     let list = curves_through(&d.pts, g, rng);
     let m = list.len();

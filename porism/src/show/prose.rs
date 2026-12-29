@@ -1,8 +1,3 @@
-//! Proofs a person can read.
-//!
-//! A claim is a linear equation in one of four languages: directions of lines, logarithms of
-//! lengths, lengths, squared lengths. This module turns it back into the sentence it came from.
-
 use super::{Claim, Premise, Proof, Term};
 use crate::check::relation::{Fraction, Key, System, statements};
 use crate::json::Json;
@@ -40,12 +35,10 @@ const RULES: [(&str, &str); 29] = [
     ("ceva", "equal angles cut in the same ratio of sines"),
 ];
 
-/// The name of a theorem.
 pub fn rule(name: &str) -> &str {
     RULES.iter().find(|r| r.0 == name).map_or(name, |r| r.1)
 }
 
-/// `x1` becomes X₁, `pa` becomes Pa: a capital starts a new point.
 pub fn point(name: &str) -> String {
     let small = |c: char| match c.to_digit(10) {
         Some(d) => char::from_u32('₀' as u32 + d).unwrap_or(c),
@@ -76,7 +69,6 @@ fn and(words: &[String]) -> String {
     }
 }
 
-/// The sentence of a relation, for example `AB ⟂ CD` or `AB · CD = AC · BD`.
 pub fn claim(c: &Claim) -> String {
     match c.system {
         System::Dir => direction(c),
@@ -86,7 +78,6 @@ pub fn claim(c: &Claim) -> String {
     }
 }
 
-/// The sentence of a fact, for example `B, C, O on a line`.
 pub fn hypothesis(fact: &Fact) -> String {
     let sentence = |forms: &Vec<crate::check::relation::Relation>| {
         let term = |(key, c): &(Key, Fraction)| match key {
@@ -101,9 +92,7 @@ pub fn hypothesis(fact: &Fact) -> String {
     }
 }
 
-// ---------- discoveries ----------
 
-/// What was discovered, for example `AD, BE and CF meet in one point`.
 pub fn finding(fact: &Json) -> String {
     let text = |key: &str| fact.get(key).and_then(Json::str);
     let sets: Vec<Vec<String>> =
@@ -176,7 +165,6 @@ fn times(c: i64, what: &str) -> String {
     if c == 1 { what.into() } else { format!("{c} {what}") }
 }
 
-// ---------- directions ----------
 
 type Pair<'a> = (&'a str, &'a str);
 
@@ -191,7 +179,7 @@ fn direction(c: &Claim) -> String {
         let copies = |(c, a, b): (i64, _, _)| std::iter::repeat_n((a, b), (sign * c).max(0) as usize);
         c.pairs().flat_map(copies).collect()
     };
-    let (plus, minus) = (side(1), side(-1)); // plus - minus + degrees = 0
+    let (plus, minus) = (side(1), side(-1));
     let extra = (-degrees).rem_euclid(180);
     let name = |p: &Pair| segment(p.0, p.1);
     match (&plus[..], &minus[..]) {
@@ -208,7 +196,6 @@ fn direction(c: &Claim) -> String {
             _ => format!("{} = {extra}°", angle(m, p)),
         },
         (&[p, q], &[m, n]) => {
-            // an angle between two lines that share a point has three letters
             let ways = [
                 ((m, p), (q, n)),
                 ((n, p), (q, m)),
@@ -235,7 +222,6 @@ fn direction(c: &Claim) -> String {
     }
 }
 
-/// The directed angle from line m to line p.
 fn angle(m: Pair, p: Pair) -> String {
     if shared(m, p) == 1 {
         let v = if m.0 == p.0 || m.0 == p.1 { m.0 } else { m.1 };
@@ -245,7 +231,6 @@ fn angle(m: Pair, p: Pair) -> String {
     format!("∡({}, {})", segment(m.0, m.1), segment(p.0, p.1))
 }
 
-// ---------- products of lengths ----------
 
 fn product(claim: &Claim) -> String {
     let side = |sign: i64| -> Vec<(i64, String)> {
@@ -253,7 +238,7 @@ fn product(claim: &Claim) -> String {
         there.map(|(c, a, b)| (c * sign, segment(a, b))).collect()
     };
     let (mut left, mut right) = (side(1), side(-1));
-    let (mut above, mut below) = (1i128, 1i128); // left * above = right * below
+    let (mut above, mut below) = (1i128, 1i128);
     for (c, prime) in claim.numbers() {
         let power = (prime as i128).saturating_pow(c.unsigned_abs() as u32);
         let part = if c > 0 { &mut above } else { &mut below };
@@ -285,7 +270,6 @@ fn product(claim: &Claim) -> String {
     format!("{} = {}", side(&left, above), side(&right, below))
 }
 
-// ---------- sums ----------
 
 fn sum(claim: &Claim, mark: &str) -> String {
     let side = |sign: i64| -> Vec<(i64, Pair)> {
@@ -296,7 +280,6 @@ fn sum(claim: &Claim, mark: &str) -> String {
     let name = |t: &(i64, Pair)| segment(t.1.0, t.1.1);
     let ones = plus.iter().chain(&minus).all(|t| t.0 == 1);
     if let ("²", true, [p, q], [m, n]) = (mark, ones, &plus[..], &minus[..]) {
-        // PA² − PB² = QA² − QB²
         let (m, n) = if shared(p.1, m.1) >= shared(p.1, n.1) { (m, n) } else { (n, m) };
         return format!("{}² − {}² = {}² − {}²", name(p), name(m), name(n), name(q));
     }
@@ -309,9 +292,7 @@ fn sum(claim: &Claim, mark: &str) -> String {
     if turned { format!("{right} = {left}") } else { format!("{left} = {right}") }
 }
 
-// ---------- whole proofs ----------
 
-/// Where a premise comes from: `3 − ½·7` are steps with coefficients.
 fn source(from: &Premise, number: &[usize]) -> String {
     let mut total: Vec<(usize, Fraction)> = vec![];
     for &(step, num, den) in &from.from {
@@ -348,7 +329,6 @@ fn source(from: &Premise, number: &[usize]) -> String {
     text
 }
 
-/// The number of an earlier claim if that is all there is, perhaps read backwards.
 fn alone(source: &str) -> Option<&str> {
     let digits = source.trim_start_matches('−');
     (!digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())).then_some(digits)
@@ -358,15 +338,11 @@ pub struct Row {
     pub number: String,
     pub claim: String,
     pub reason: String,
-    /// the theorem, `given`, or `goal`
     pub rule: String,
-    /// what it is applied to
     pub uses: String,
-    /// the step it comes from; none for the goal
     pub step: Option<usize>,
 }
 
-/// The proof as rows. One hypothesis can be several equations; it is said once.
 pub fn lines(proof: &Proof) -> Vec<Row> {
     let mut rows: Vec<Row> = vec![];
     let mut number: Vec<usize> = vec![];
@@ -408,7 +384,6 @@ pub fn lines(proof: &Proof) -> Vec<Row> {
     rows
 }
 
-/// The proof as plain text.
 pub fn render(proof: &Proof) -> String {
     const WIDTH: usize = 100;
     let rows = lines(proof);

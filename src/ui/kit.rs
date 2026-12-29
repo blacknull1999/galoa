@@ -1,11 +1,8 @@
-//! Bộ phần tử dùng chung kiểu iPhone. Mỗi loại một hàm, mọi màn hình gọi lại hàm này nên trông giống nhau.
 use super::{canvas::*, geom::*, lang, rich::Rich, theme::{self, Theme}, app::Act};
 use std::collections::HashMap;
 
-/// Các giá trị đang chuyển động, theo tên.
 #[derive(Default)] pub struct Moves { now: HashMap<&'static str, f32>, pub dt: f32, pub busy: bool }
 impl Moves {
-    /// Giá trị `key` lúc này, đang tiến tới `to`. Lần đầu gặp thì đứng ngay ở đích.
     pub fn go(&mut self, key: &'static str, to: f32) -> f32 {
         let v = self.now.entry(key).or_insert(to);
         *v += (to - *v) * (1.0 - (-self.dt * 18.0).exp());
@@ -15,21 +12,15 @@ impl Moves {
 }
 pub struct Ui<'a> {
     pub c: Canvas<'a>, pub m: &'a mut Moves, pub th: Theme,
-    /// Vùng bấm được, ghi ngay lúc vẽ nên luôn khớp với hình. Vùng sau nằm trên.
     pub zones: Vec<(R, Act)>, pub mouse: (f32, f32),
-    /// false: vẽ nhưng không bấm được (trang đang bị che).
     pub live: bool,
 }
 impl Ui<'_> {
     pub fn over(&self, r: R) -> bool { self.live && r.has(self.mouse) }
     pub fn zone(&mut self, r: R, a: Act) { if self.live { let (x, y) = self.c.at; self.zones.push((rc(r.x + x, r.y + y, r.w(), r.h()), a)) } }
-    /// Nút chỉ có biểu tượng.
     pub fn icon(&mut self, name: &'static str, r: R, c: u32, a: Act) { if self.over(r) { let h = self.th.hover; self.c.fill(r, r.h() / 2.0, h) } self.c.icon(name, 18.0, r, c); self.zone(r, a) }
-    /// Thẻ gom một nhóm hàng.
     pub fn card(&mut self, r: R) { let c = self.th.card; self.c.fill(r, 14.0, c) }
-    /// Hàng bấm được trong thẻ, chữ màu `c`; `side` 0 trái, 0.5 giữa.
     pub fn row(&mut self, r: R, s: &str, side: f32, c: u32, a: Act) { if self.over(r) { let h = self.th.hover; self.c.fill(r, 14.0, h) } self.c.line(s, text(15), rc(r.x + 16.0, r.y, r.w() - 32.0, r.h()), side, c); self.zone(r, a) }
-    /// Nút viên thuốc nhỏ, rộng vừa chữ, mép phải ở `r`. Trả về mép trái.
     pub fn pill(&mut self, r: f32, y: f32, s: &str, full: bool, a: Act) -> f32 {
         let (th, l) = (self.th, self.c.lay(s, med(13), 300.0, 1));
         let q = rc(r - l.w - 26.0, y, l.w + 26.0, 28.0);
@@ -39,7 +30,6 @@ impl Ui<'_> {
         self.zone(q, a);
         q.x
     }
-    /// Khối chữ có liên kết, chỉ vẽ phần trong `view`. `look` cho màu, việc khi bấm, và có đang nổi bật không.
     pub fn rich(&mut self, l: &Rich, x: f32, y: f32, ink: u32, view: R, look: &dyn Fn(&str) -> (u32, Act, bool)) {
         let all: Vec<(u32, Act, bool)> = l.links.iter().map(|n| look(n)).collect();
         for (r, k) in &l.spots {
@@ -58,9 +48,7 @@ impl Ui<'_> {
             self.c.bit(b.face, b.id, b.size, x + b.x, py, c);
         }
     }
-    /// Vạch ngăn giữa hai hàng, ở mép dưới `r`.
     pub fn rule(&mut self, r: R) { let c = self.th.line; self.c.fill(rc(r.x + 16.0, r.b - 0.5, r.w() - 16.0, 1.0), 0.0, c) }
-    /// Hàng có công tắc trượt.
     pub fn toggle(&mut self, r: R, s: &str, key: &'static str, on: bool, a: Act) {
         let (t, th) = (self.m.go(key, on as u8 as f32), self.th);
         self.c.line(s, text(15), rc(r.x + 16.0, r.y, r.w() - 95.0, r.h()), 0.0, th.ink);
@@ -71,7 +59,6 @@ impl Ui<'_> {
         self.c.slide(k, 13.5, th.white);
         self.zone(r, a);
     }
-    /// Hàng có nhiều lựa chọn: chỉ hiện lựa chọn đang dùng, bấm vào mới mở danh sách (`menu`).
     pub fn choice(&mut self, r: R, s: &str, now: &str, a: Act) {
         let th = self.th;
         if self.over(r) { self.c.fill(r, 14.0, th.hover) }
@@ -80,7 +67,6 @@ impl Ui<'_> {
         self.c.icon("pick", 16.0, rc(r.r - 34.0, r.y, 20.0, r.h()), th.dim);
         self.zone(r, a);
     }
-    /// Danh sách nổi mở ra từ hàng `from`, mục đang dùng có dấu tích. Thiếu chỗ bên dưới thì mở lên trên, dài quá thì cuộn theo `up`.
     pub fn menu(&mut self, all: R, from: R, t: f32, items: &[&str], sel: usize, up: &mut f32, act: fn(usize) -> Act) {
         if t <= 0.0 { return }
         let (th, n) = (self.th, 42.0);
@@ -106,7 +92,6 @@ impl Ui<'_> {
         }
         self.c.unclip(old);
     }
-    /// Bảng xác nhận trượt lên từ dưới `all`. `t` 0 là ẩn, 1 là hiện hết.
     pub fn sheet(&mut self, all: R, t: f32, ask: &str, yes: &str, a: Act) {
         if t <= 0.0 { return }
         let th = self.th;

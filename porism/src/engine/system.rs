@@ -1,13 +1,5 @@
-//! Systems of homogeneous linear equations over F_p, kept solved.
-//!
-//! The solution space is one random solution `x` and a basis of directions. A relation follows from
-//! the equations exactly when it vanishes on `x`, which costs a few additions. An equation that
-//! does not follow moves `x` and drops one direction. Rows are only as long as the space has
-//! dimensions, which keeps a closed figure small.
-
 use super::field::{self as fp, Fe};
 
-/// The four systems: directions, logarithms of lengths, lengths, squared lengths.
 pub const DIR: usize = 0;
 pub const LOG: usize = 1;
 pub const LEN: usize = 2;
@@ -22,7 +14,6 @@ pub struct Term {
     pub c: i32,
 }
 
-/// sum of c * v = 0
 #[derive(Clone, Copy)]
 pub struct Rel {
     pub sys: u8,
@@ -39,7 +30,6 @@ impl Rel {
         &self.t[..self.n as usize]
     }
 
-    /// Adds c * v; v < 0 is the pair of a point with itself, which counts for nothing.
     pub fn put(&mut self, v: i16, c: i32) {
         if v < 0 || c == 0 {
             return;
@@ -65,15 +55,12 @@ pub struct System {
     stride: usize,
     pub x: Vec<Fe>,
     basis: Vec<Fe>,
-    /// nonzero entries in each column
     nz: Vec<u32>,
-    /// memory that `add` uses again and again
     gradient: Vec<Fe>,
     changed: Vec<u32>,
 }
 
 impl System {
-    /// Known values, without any freedom.
     pub fn fixed(x: &[Fe]) -> System {
         System { nv: x.len(), x: x.to_vec(), ..System::default() }
     }
@@ -83,7 +70,6 @@ impl System {
         &self.basis[v * self.stride..][..self.nf]
     }
 
-    /// Makes `to`, whose memory is used again, a copy with room for `nv` variables.
     pub fn copy_to(&self, nv: usize, to: &mut System) {
         let stride = self.nf + nv - self.nv;
         (to.nv, to.nf, to.stride) = (self.nv, self.nf, stride);
@@ -100,7 +86,6 @@ impl System {
         to.nz.extend_from_slice(&self.nz[..self.nf]);
     }
 
-    /// New variables are unconstrained: a random value and a direction of their own.
     pub fn grow(&mut self, nv: usize, rng: &mut u64) {
         let new = nv - self.nv;
         if self.nf + new > self.stride {
@@ -128,14 +113,12 @@ impl System {
         r.iter().fold(0, |s, t| fp::add(s, fp::scale(self.x[t.v as usize], t.c)))
     }
 
-    /// Intersects the space with the hyperplane whose gradient along each direction is `g` and on
-    /// which x is off by `value`.
     fn cut(&mut self, g: &[Fe], value: Fe) {
         let idx = &mut self.changed;
         idx.clear();
         idx.extend((0..self.nf as u32).filter(|&k| g[k as usize] != 0));
         let Some(piv) = idx.iter().copied().min_by_key(|&k| self.nz[k as usize]) else {
-            return; // a contradiction: cannot happen for a relation that is true
+            return;
         };
         let (piv, last) = (piv as usize, self.nf - 1);
         let inv = fp::inv(g[piv]);
@@ -153,13 +136,12 @@ impl System {
                 }
                 *x = fp::sub(*x, fp::mul(f, value));
             }
-            row[piv] = row[last]; // the column of the pivot is now zero
+            row[piv] = row[last];
         }
         nz[piv] = nz[last];
         self.nf = last;
     }
 
-    /// Adds an equation that is off by `value`, which is not zero.
     pub fn add(&mut self, r: &[Term], value: Fe) {
         let mut g = std::mem::take(&mut self.gradient);
         g.clear();
@@ -175,7 +157,6 @@ impl System {
         self.gradient = g;
     }
 
-    /// Variables whose values determine a solution, one per direction of the basis.
     pub fn frame(&self) -> Vec<u16> {
         let mut frame = Vec::with_capacity(self.nf);
         let mut e = Echelon::new(self.nf);
@@ -191,8 +172,6 @@ impl System {
         frame
     }
 
-    /// `big` knows everything `self` knows and has more variables. How many independent relations
-    /// does it hold between the variables of `self` that do not follow from `self`?
     pub fn gain(&self, frame: &[u16], big: &System) -> usize {
         let mut e = Echelon::new(big.nf);
         let new = |v: &&u16| {
@@ -202,7 +181,6 @@ impl System {
         frame.iter().filter(new).count()
     }
 
-    /// The same, and adds these relations.
     pub fn learn(&mut self, frame: &[u16], big: &System) -> usize {
         let (n, width) = (self.nf, big.nf);
         let mut e = Echelon { width, stride: width + n, rows: vec![], lead: vec![] };
@@ -215,7 +193,6 @@ impl System {
                 continue;
             }
             gain += 1;
-            // a combination w of the frame that is constant on every solution of `big`
             let mut g = vec![0; self.nf];
             let mut value = 0;
             for (&w, &v) in e.last()[width..].iter().zip(frame) {
@@ -236,7 +213,6 @@ impl System {
     }
 }
 
-/// Rows in echelon form over the first `width` columns.
 struct Echelon {
     width: usize,
     stride: usize,
@@ -249,7 +225,6 @@ impl Echelon {
         Echelon { width, stride: width, rows: vec![], lead: vec![] }
     }
 
-    /// Space for the next row, all zero.
     fn start(&mut self) -> &mut [Fe] {
         let at = self.lead.len() * self.stride;
         self.rows.truncate(at);
@@ -261,7 +236,6 @@ impl Echelon {
         &self.rows[self.lead.len() * self.stride..]
     }
 
-    /// Reduces the new row by the others; keeps it if it is independent.
     fn reduce(&mut self) -> bool {
         let (rows, row) = self.rows.split_at_mut(self.lead.len() * self.stride);
         for (i, &l) in self.lead.iter().enumerate() {

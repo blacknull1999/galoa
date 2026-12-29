@@ -1,8 +1,6 @@
-//! SHA-256, để kiểm tệp tải về. Nạp dần được nên tệp lớn không phải nằm hết trong RAM.
 pub struct Sha { h: Vec<u32>, k: Vec<u32>, rest: Vec<u8>, len: u64 }
 impl Sha {
     pub fn new() -> Sha {
-        // Hằng số là phần lẻ của căn bậc hai và bậc ba các số nguyên tố đầu tiên, tính bằng số nguyên cho chính xác.
         let primes = (2u32..).filter(|n| (2..*n).take_while(|d| d * d <= *n).all(|d| n % d != 0));
         let root = |n: u32, k: u32| { let (mut lo, mut hi) = (0u128, 1u128 << 37); while hi - lo > 1 { let m = (lo + hi) / 2; if m.pow(k) <= (n as u128) << (32 * k) { lo = m } else { hi = m } } lo as u32 };
         Sha { k: primes.clone().take(64).map(|p| root(p, 3)).collect(), h: primes.take(8).map(|p| root(p, 2)).collect(), rest: vec![], len: 0 }

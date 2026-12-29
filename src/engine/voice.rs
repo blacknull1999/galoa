@@ -1,14 +1,9 @@
-//! Nhận giọng tiếng Việt ngay trên máy, tự viết, không thư viện: đọc tệp mô hình, tính phổ âm thanh, chạy mạng, ra chữ.
-//! Mạng gồm lớp tích chập đầu vào, 4 chồng lớp chú ý chạy ở 50, 25, 12,5 và 25 khung mỗi giây, rồi bộ sinh chữ từng mảnh.
 use std::{cell::{Cell, RefCell}, collections::HashMap, fs::File, io::{BufReader, Read}, ops::Range, path::Path, sync::{atomic::{AtomicUsize, Ordering::*}, Arc, Condvar, Mutex, OnceLock}};
 
 pub const RATE: usize = 16000;
-/// Đoạn dài nhất nhận trong một lần, theo khung 20 ms.
 const MAX_T: usize = 1100;
-/// Số cột trong một dải trọng số.
 const NR: usize = 16;
 
-// ---- Chia việc cho nhiều nhân ----
 struct Job { f: *const (dyn Fn(usize) + Sync), n: usize, next: AtomicUsize, left: AtomicUsize }
 unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
@@ -16,7 +11,6 @@ impl Job {
     fn run(&self) {
         struct Tick<'a>(&'a AtomicUsize);
         impl Drop for Tick<'_> { fn drop(&mut self) { self.0.fetch_sub(1, Release); } }
-        // Còn việc thì người gọi còn đợi, nên `f` vẫn sống.
         loop { let i = self.next.fetch_add(1, Relaxed); if i >= self.n { return } let _t = Tick(&self.left); unsafe { (*self.f)(i) } }
     }
 }
@@ -31,7 +25,6 @@ fn pool() -> &'static Pool {
                 BUSY.set(true);
                 let mut seen = 0;
                 loop {
-                    // Việc tới dồn dập nên ngóng một chút rồi mới ngủ.
                     for _ in 0..3000 { if p.turn.load(Acquire) != seen { break } std::hint::spin_loop() }
                     let mut g = p.job.lock().unwrap();
                     while p.turn.load(Acquire) == seen { g = p.bell.wait(g).unwrap() }
@@ -45,7 +38,6 @@ fn pool() -> &'static Pool {
         p
     })
 }
-/// Gọi `f(0..n)`, nhiều nhân cùng làm nếu `big`.
 pub fn par(n: usize, big: bool, f: &(dyn Fn(usize) + Sync)) {
     if n < 2 || !big || BUSY.get() { (0..n).for_each(f); return }
     let p = pool();
@@ -59,29 +51,24 @@ pub fn par(n: usize, big: bool, f: &(dyn Fn(usize) + Sync)) {
     let mut k = 0u32;
     while j.left.load(Acquire) > 0 { k += 1; if k % 256 == 0 { std::thread::yield_now() } else { std::hint::spin_loop() } }
 }
-/// Con trỏ ghi chung; mỗi việc chỉ ghi phần riêng của nó.
 #[derive(Clone, Copy)] pub struct Out(pub *mut f32);
 unsafe impl Send for Out {}
 unsafe impl Sync for Out {}
 impl Out { pub fn ptr(&self) -> *mut f32 { self.0 } #[allow(clippy::mut_from_ref)] pub unsafe fn at(&self, i: usize, n: usize) -> &mut [f32] { std::slice::from_raw_parts_mut(self.0.add(i), n) } }
 
-// ---- Phép tính nhanh ----
 #[cfg(not(target_arch = "x86_64"))] pub fn avx() -> bool { false }
 #[cfg(target_arch = "x86_64")] pub fn avx() -> bool { static A: OnceLock<bool> = OnceLock::new(); *A.get_or_init(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c")) }
-/// Biên dịch `f` cho AVX2 khi máy có.
 #[inline(always)] pub fn fast<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(target_arch = "x86_64")] { #[target_feature(enable = "avx2,fma")] unsafe fn go<R>(f: impl FnOnce() -> R) -> R { f() } if avx() { return unsafe { go(f) } } }
     f()
 }
 #[inline(always)] pub fn exp(x: f32) -> f32 {
     let t = (x * std::f32::consts::LOG2_E).clamp(-126.0, 126.0);
-    // Làm tròn bằng cách cộng rồi trừ 1,5 x 2^23; số nguyên nằm sẵn trong các bit thấp.
     let r = t + 12582912.0;
     let f = t - (r - 12582912.0);
     let p = 1.0 + f * (std::f32::consts::LN_2 + f * (0.2402265 + f * (0.0555041 + f * (0.0096181 + f * 0.0013334))));
     p * f32::from_bits((r.to_bits() << 23).wrapping_add(0x3f800000))
 }
-/// ln(1 + u) với u trong 0..=1.
 #[inline(always)] fn ln1(u: f32) -> f32 { let s = u / (2.0 + u); let z = s * s; 2.0 * s * (1.0 + z * (1.0 / 3.0 + z * (0.2 + z * (1.0 / 7.0 + z * (1.0 / 9.0 + z / 11.0))))) }
 #[inline(always)] fn sigmoid(x: f32) -> f32 { 1.0 / (1.0 + exp(-x)) }
 #[inline(always)] fn tanh(x: f32) -> f32 { 1.0 - 2.0 / (exp(2.0 * x) + 1.0) }
@@ -92,18 +79,14 @@ fn scale(x: &mut [f32], s: f32) { for v in x { *v *= s } }
 fn square(x: &[f32]) -> f32 { fast(|| { let mut a = [0f32; 8]; for c in x.chunks_exact(8) { for i in 0..8 { a[i] += c[i] * c[i] } } a.iter().sum() }) }
 pub fn softmax(x: &mut [f32]) { fast(|| { let m = x.iter().fold(f32::MIN, |a, b| if *b > a { *b } else { a }); let mut a = [0f32; 8]; for c in x.chunks_mut(8) { for (v, s) in c.iter_mut().zip(&mut a) { *v = exp(*v - m); *s += *v } } let s = 1.0 / a.iter().sum::<f32>(); for v in x.iter_mut() { *v *= s } }) }
 
-// ---- Ma trận ----
-/// Trọng số xếp theo dải 16 đầu ra: số thực, số thực 16 bit, hoặc 4 bit kèm thang cho mỗi nhóm.
 enum W { Real(Vec<f32>), Half(Vec<u16>), Four { code: Vec<u8>, scale: Vec<f32>, group: usize } }
 pub struct Mat { pub n: usize, k: usize, w: W, pub b: Vec<f32> }
 impl Mat {
-    /// `f(đầu ra, đầu vào)` là trọng số.
     pub fn new(n: usize, k: usize, b: Vec<f32>, f: impl Fn(usize, usize) -> f32) -> Mat {
         let mut w = vec![0.0; n.div_ceil(NR) * NR * k];
         for (j, p) in w.chunks_exact_mut(NR * k).enumerate() { for q in 0..k { for o in 0..NR.min(n - j * NR) { p[q * NR + o] = f(j * NR + o, q) } } }
         Mat { n, k, w: W::Real(w), b }
     }
-    /// Như `new` nhưng giữ 16 bit cho nhẹ RAM; máy không đổi nhanh được thì để nguyên.
     pub fn small(n: usize, k: usize, b: Vec<f32>, f: impl Fn(usize, usize) -> f32) -> Mat {
         #[cfg(not(target_arch = "x86_64"))] unsafe fn go(_: &[f32]) -> Vec<u16> { unreachable!() }
         #[cfg(target_arch = "x86_64")] #[target_feature(enable = "avx2,f16c")] unsafe fn go(w: &[f32]) -> Vec<u16> { use std::arch::x86_64::*; let mut o = vec![0u16; w.len()]; for (o, w) in o.chunks_exact_mut(8).zip(w.chunks_exact(8)) { _mm_storeu_si128(o.as_mut_ptr().cast(), _mm256_cvtps_ph(_mm256_loadu_ps(w.as_ptr()), 0)) } o }
@@ -111,7 +94,6 @@ impl Mat {
         if let (W::Real(w), true) = (&m.w, avx()) { m.w = W::Half(unsafe { go(w) }) }
         m
     }
-    /// y = x W + b cho `m` hàng của x.
     pub fn mul(&self, x: &[f32], m: usize) -> Vec<f32> {
         let (n, k) = (self.n, self.k);
         debug_assert_eq!(x.len(), m * k);
@@ -131,13 +113,11 @@ impl Mat {
         y
     }
 }
-/// Đổi số 16 bit ra số thực; chỉ gọi khi máy có AVX2, độ dài chia hết cho 8.
 pub fn unhalf(w: &[u16], o: &mut [f32]) {
     #[cfg(not(target_arch = "x86_64"))] unsafe fn go(_: &[u16], _: &mut [f32]) { unreachable!() }
     #[cfg(target_arch = "x86_64")] #[target_feature(enable = "avx2,f16c")] unsafe fn go(w: &[u16], o: &mut [f32]) { use std::arch::x86_64::*; for (o, w) in o.chunks_exact_mut(8).zip(w.chunks_exact(8)) { _mm256_storeu_ps(o.as_mut_ptr(), _mm256_cvtph_ps(_mm_loadu_si128(w.as_ptr().cast()))) } }
     unsafe { go(w, o) }
 }
-/// Trải một dải 4 bit thành số thực.
 fn widen(code: &[u8], scale: &[f32], group: usize, out: &mut [f32]) {
     fast(|| for ((c, o), s) in code.chunks_exact(8 * group).zip(out.chunks_exact_mut(NR * group)).zip(scale.chunks_exact(NR)) {
         let s: &[f32; NR] = s.try_into().unwrap();
@@ -147,7 +127,6 @@ fn widen(code: &[u8], scale: &[f32], group: usize, out: &mut [f32]) {
         }
     })
 }
-/// `m` hàng nhân một dải; ghi `c` cột ra `y`, các hàng cách nhau `n`.
 unsafe fn panel(x: &[f32], m: usize, k: usize, w: &[f32], b: &[f32; NR], y: *mut f32, n: usize, c: usize) {
     let mut i = 0;
     while i < m {
@@ -174,9 +153,7 @@ unsafe fn tile<const R: usize>(a: *const f32, k: usize, w: &[f32], b: &[f32; NR]
     for (s, t) in s.iter().zip(t) { _mm256_storeu_ps(t.as_mut_ptr(), s[0]); _mm256_storeu_ps(t.as_mut_ptr().add(8), s[1]) }
 }
 
-// ---- Tệp mô hình ----
-/// Một khối số: số thực, hoặc mã nguyên 4 hay 8 bit kèm thang.
-struct Raw { dims: Vec<usize>, /** Số ô mỗi hàng trong tệp; hàng nguyên được đệm cho tròn nhóm. */ wide: usize, bits: u8, group: usize, data: Vec<u8>, scale: Vec<f32> }
+struct Raw { dims: Vec<usize>, wide: usize, bits: u8, group: usize, data: Vec<u8>, scale: Vec<f32> }
 impl Raw {
     fn at(&self, r: usize, c: usize) -> f32 {
         let i = r * self.wide + c;
@@ -191,12 +168,9 @@ type Res<T> = Result<T, String>;
 impl Bin {
     fn raw(&mut self, k: &str, n: usize) -> Res<Raw> { self.0.remove(k).filter(|r| r.len() == n).ok_or_else(|| format!("mô hình thiếu {k}")) }
     fn vec(&mut self, k: &str, n: usize) -> Res<Vec<f32>> { let r = self.raw(k, n)?; let w = n / r.rows(); Ok((0..n).map(|i| r.at(i / w, i % w)).collect()) }
-    /// Hàng `at` rộng `n` của bảng `k`.
     fn row(&mut self, k: &str, at: usize, n: usize) -> Res<Vec<f32>> { let r = self.0.remove(k).filter(|r| r.rows() > at && r.len() == r.rows() * n).ok_or("BAD_FILE")?; Ok((0..n).map(|i| r.at(at, i)).collect()) }
-    /// Bốn cửa của LSTM.
     fn gate(&mut self, k: &str) -> Res<Mat> { let (r, b) = (self.raw(&format!("decoder.lstm.weight_{k}_l0"), 4 * DD * DD)?, self.vec(&format!("decoder.lstm.bias_{k}_l0"), 4 * DD)?); Ok(Mat::small(4 * DD, DD, b, |o, i| r.at(o, i))) }
     fn one(&mut self, k: &str) -> Res<f32> { Ok(self.vec(k, 1)?[0]) }
-    /// Lớp tuyến tính `k`; `perm` đổi thứ tự đầu vào.
     fn mat_by(&mut self, k: &str, n: usize, w: usize, bias: bool, perm: impl Fn(usize) -> usize) -> Res<Mat> {
         let r = self.raw(&format!("{k}.weight"), n * w)?;
         let b = if bias { self.vec(&format!("{k}.bias"), n)? } else { vec![] };
@@ -205,7 +179,6 @@ impl Bin {
     fn mat(&mut self, k: &str, n: usize, w: usize) -> Res<Mat> {
         if self.0.get(&format!("{k}.weight")).is_none_or(|r| r.bits != 4 || w % r.group != 0 || n % NR != 0) { return self.mat_by(k, n, w, true, |i| i) }
         let (r, b) = (self.raw(&format!("{k}.weight"), n * w)?, self.vec(&format!("{k}.bias"), n)?);
-        // Giữ nguyên 4 bit cho nhẹ RAM, chỉ xếp lại theo dải.
         let mut code = vec![0u8; n * w / 2];
         let out = Out(code.as_mut_ptr().cast());
         par(n / NR, true, &|j| {
@@ -237,7 +210,6 @@ pub fn half(h: u16) -> f32 {
     let v = if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e - 15) };
     if h >> 15 == 1 { -v } else { v }
 }
-/// Các số và chữ mô tả mô hình.
 struct Meta(HashMap<String, usize>, HashMap<String, String>);
 impl Meta { fn num(&self, k: &str) -> usize { self.0.get(k).copied().unwrap_or(0) } }
 fn open(path: &Path) -> Res<(Bin, Meta, Vec<String>)> {
@@ -273,7 +245,6 @@ fn open(path: &Path) -> Res<(Bin, Meta, Vec<String>)> {
     Ok((Bin(t), m, pieces))
 }
 
-// ---- Phổ âm thanh: 80 dải mel, mỗi 10 ms một khung ----
 const MEL: usize = 80;
 struct Ears { win: Vec<f32>, mel: Vec<(usize, Vec<f32>)>, turn: Vec<(f32, f32)> }
 impl Ears {
@@ -289,7 +260,6 @@ impl Ears {
     }
     fn frame(&self, x: &[f32], i: usize, out: &mut [f32]) {
         let (n, from) = (x.len() as isize, i as isize * 160 - 120);
-        // Ngoài hai đầu thì soi gương.
         let mut w = [0f32; 400];
         for (j, v) in w.iter_mut().enumerate() { let mut s = from + j as isize; while s < 0 || s >= n { s = if s < 0 { -s - 1 } else { 2 * n - 1 - s } } *v = x[s as usize] }
         let mean = w.iter().sum::<f32>() / 400.0;
@@ -308,7 +278,6 @@ impl Ears {
     }
 }
 
-// ---- Mạng ----
 const HEADS: usize = 4;
 const Q: usize = 48;
 const V: usize = 64;
@@ -319,12 +288,11 @@ struct Conv { inp: Mat, taps: Vec<f32>, mean: Vec<f32>, out: Mat }
 struct Layer { ff1: [Mat; 2], norm_in: (f32, f32), qkp: Mat, rel: Vec<f32>, vg: Mat, mean: Vec<f32>, out: Mat, conv: Option<(Conv, [Mat; 2])>, norm: [f32; 4] }
 struct Stack { every: usize, dim: usize, down: Mat, up: Mat, gain: f32, keep: Vec<f32>, layers: Vec<Layer> }
 type Act = fn(&mut [f32]);
-struct Front { /** Hàm kích hoạt sau các tích chập và ở giữa khối cuối. */ act: [Act; 2], c: [Mat; 3], dw: Vec<f32>, dwb: Vec<f32>, pw1: Mat, pw2: Mat, out: Mat }
+struct Front { act: [Act; 2], c: [Mat; 3], dw: Vec<f32>, dwb: Vec<f32>, pw1: Mat, pw2: Mat, out: Mat }
 struct Writer { emb: Vec<f32>, c1: Vec<f32>, c2: Vec<f32>, c2b: Vec<f32>, inp: Mat, out: Mat, gate: f32, lang: Vec<f32>, proj: Mat }
-/// Kiểu Zapformer: tiếng Việt, Hàn, Nhật và phần lớn các gói.
 struct Zap { front: Front, lang: Vec<f32>, stacks: Vec<Stack>, last: (f32, f32), writer: Writer }
 enum Net { Zap(Zap), Zip(zip::Net) }
-pub struct Model { ears: Ears, net: Net, enc: Mat, pick: Mat, /** Số khung nhảy tới; gói cổ điển không có. */ jump: Option<Mat>, /** Các mảnh chữ của ngôn ngữ đang chọn. */ own: Vec<Range<usize>>, pieces: Vec<String> }
+pub struct Model { ears: Ears, net: Net, enc: Mat, pick: Mat, jump: Option<Mat>, own: Vec<Range<usize>>, pieces: Vec<String> }
 
 const D0: usize = 256;
 const FW: usize = 19;
@@ -333,7 +301,6 @@ const DD: usize = 512;
 const KERNEL: usize = 31;
 
 fn rms(x: &mut [f32], d: usize, (s, eps): (f32, f32)) { for r in x.chunks_exact_mut(d) { let m = s / (square(r) / d as f32 + (eps * eps).max(1e-12)).sqrt(); scale(r, m) } }
-/// Vị trí tương đối giữa hai khung, 64 tần số, phần cos rồi phần sin; hàng `MAX_T - 1` là khoảng cách 0.
 fn places() -> Vec<f32> {
     use std::f64::consts::{E, PI};
     let (lo, hi) = (0.001f64.ln(), 1.001f64.ln());
@@ -396,7 +363,6 @@ impl Zap {
         let (mut e, tc) = self.front.run(f, t);
         scale(&mut e, 0.15);
         for r in e.chunks_exact_mut(D0) { add(r, &self.lang) }
-        // Đủ bội của 4 khung: lặp lại khung cuối.
         while e.len() / D0 % 4 != 0 { e.extend_from_within(e.len() - D0..) }
         for s in &self.stacks { s.run(&mut e) }
         let n = tc.div_ceil(2);
@@ -406,18 +372,15 @@ impl Zap {
     }
 }
 impl Model {
-    /// Mở gói ở `path` cho ngôn ngữ `lang` trong gói đó.
     pub fn load(path: &Path, lang: &str) -> Res<Model> {
         let (mut b, m, pieces) = open(path)?;
         let at = (0..m.num("n_langs")).find(|i| m.1.get(&format!("lang.{i}")).is_some_and(|l| l == lang)).ok_or("BAD_FILE")?;
         let (words, base, size) = (pieces.len(), m.num("shared"), m.num("lang_size"));
-        // Phần chung, phần riêng của ngôn ngữ này, và có gói cho dùng cả phần của ngôn ngữ đầu.
         let mut own = vec![0..base.min(words), (base + at * size).min(words)..(base + (at + 1) * size).min(words)];
         if m.num("first_block_all") > 0 && at > 0 { own.push(base.min(words)..(base + size).min(words)) }
         let net = if m.1.get("arch").is_some_and(|a| a == "zapformer") { Net::Zap(Zap::load(&mut b, at, words)?) } else { Net::Zip(zip::Net::load(&mut b, &m, at)?) };
         Ok(Model { ears: Ears::new(), net, enc: b.mat("joiner.encoder_proj", DD, DD)?, pick: b.mat("joiner.output_linear", words, DD)?, jump: if b.0.contains_key("joiner.duration_linear.weight") { Some(b.mat("joiner.duration_linear", 5, DD)?) } else { None }, own, pieces })
     }
-    /// Nghe cả đoạn; trả về các từ kèm giây bắt đầu và kết thúc.
     pub fn hear(&self, x: &[f32]) -> Vec<Word> {
         let x = &x[..x.len().min((MAX_T - 8) * 320)];
         let t = (x.len() + 80) / 160;
@@ -428,7 +391,6 @@ impl Model {
         let (e, n) = match &self.net { Net::Zap(z) => z.encode(&f, t), Net::Zip(z) => z.encode(&f, t) };
         self.write(&e, n)
     }
-    /// Sinh chữ: mỗi bước chọn một mảnh chữ (0 là không có gì) và số khung nhảy tới.
     fn write(&self, e: &[f32], n: usize) -> Vec<Word> {
         let e = self.enc.mul(e, n);
         let best = |v: &[f32], from: usize| (from..v.len()).fold(from, |a, j| if v[j] > v[a] { j } else { a });
@@ -445,7 +407,6 @@ impl Model {
             if id == 0 { i += d.map_or(1, |d| best(&d, 1)); stuck = 0; continue }
             past.push(id);
             w = next(&past);
-            // Mã đặc biệt và dấu ngoặc kép không phải chữ.
             if id != 12 && !self.pieces[id].starts_with('<') {
                 let (p, at) = (&self.pieces[id], i as f32 * 0.04);
                 match (p.strip_prefix('▁'), out.last_mut()) { (None, Some(o)) => { o.text += p; o.end = at } (s, _) => out.push(Word { text: s.unwrap_or(p).into(), start: at, end: at }) }
@@ -461,7 +422,6 @@ impl Model {
 }
 #[derive(Clone, PartialEq, Debug)] pub struct Word { pub text: String, pub start: f32, pub end: f32 }
 
-/// Tích chập 3x3 trên lưới khung x tần số x kênh.
 fn conv(x: &[f32], t: usize, f: usize, m: &Mat, st: usize, sf: usize, pad: usize, act: Act) -> (Vec<f32>, usize, usize) {
     let c = m.k / 9;
     let (to, fo) = ((t - 3) / st + 1, (f + 2 * pad - 3) / sf + 1);
@@ -482,7 +442,6 @@ fn conv(x: &[f32], t: usize, f: usize, m: &Mat, st: usize, sf: usize, pad: usize
 }
 impl Front {
     fn load(b: &mut Bin, c: [(&str, usize); 3], d: usize, act: [Act; 2]) -> Res<Front> {
-        // Tích chập 3x3: đầu vào xếp theo điểm rồi tới kênh.
         let mut conv = |n: usize| { let ((k, o), i) = (c[n], if n == 0 { 1 } else { c[n - 1].1 }); b.mat_by(&format!("encoder_embed.{k}"), o, 9 * i, true, move |p| p % i * 9 + p / i) };
         let c = [conv(0)?, conv(1)?, conv(2)?];
         let e = "encoder_embed.convnext";
@@ -524,7 +483,6 @@ impl Conv {
         let z = self.inp.mul(&x.iter().map(|v| v * 3.0).collect::<Vec<_>>(), t);
         let mut h = vec![0f32; t * d];
         let mut sum = vec![0f32; d];
-        // Mỗi khung chỉ nhìn 31 khung vừa qua và trung bình từ đầu tới giờ.
         fast(|| for (i, h) in h.chunks_exact_mut(d).enumerate() {
             let at = |i: usize| &z[i * 2 * d..(i * 2 + 1) * d];
             for j in 0..KERNEL.min(i + 1) { for ((h, w), x) in h.iter_mut().zip(&self.taps[(KERNEL - 1 - j) * d..(KERNEL - j) * d]).zip(at(i - j)) { *h += w * x } }
@@ -590,7 +548,6 @@ impl Stack {
     }
 }
 impl Writer {
-    /// Trạng thái sau 6 mảnh chữ gần nhất.
     fn run(&self, past: &[usize]) -> Vec<f32> {
         let mut h = vec![0f32; 4 * DD];
         for (t, h) in h.chunks_exact_mut(DD).enumerate() {
@@ -608,7 +565,6 @@ impl Writer {
 
 #[cfg(test)]
 mod tests { use super::*;
-    /// Đo tỉ lệ chữ sai với giọng thật: ASR_DIR có các gói `.tzf`, ASR_PCM có `<tên>-0.pcm` (16 bit, 16 kHz) và `<tên>.txt`, ASR_SET là các cặp `gói:ngôn ngữ:tên`.
     #[test] #[ignore] fn packs() {
         let e = |k: &str| std::env::var(k).unwrap();
         for p in e("ASR_SET").split_whitespace() {

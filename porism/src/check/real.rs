@@ -1,15 +1,9 @@
-//! Real numbers with 256 binary digits, about 77 decimal ones.
-//!
-//! A number is ±m · 2^exp with m in [1/2, 1), kept in four 64-bit words. Logarithms and angles are
-//! read from a table of 512 steps and corrected by a short series.
-
 use std::cmp::Ordering;
 use std::ops::{Add, Mul, Neg, Sub};
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Real {
-    /// the lowest word first; the highest bit is set, or all are zero
     m: [u64; 4],
     exp: i32,
     neg: bool,
@@ -46,7 +40,6 @@ impl Real {
         self.m[3] == 0
     }
 
-    /// m · 2^exp, with leading zeros removed.
     fn normal(m: [u64; 4], exp: i32, neg: bool) -> Real {
         let zeros = match m.iter().rposition(|&w| w != 0) {
             None => return ZERO,
@@ -86,12 +79,10 @@ impl Real {
         }
     }
 
-    /// |self| < |other|
     pub fn below(self, other: Real) -> bool {
         self.cmp_abs(&other) == Ordering::Less
     }
 
-    /// 1 / self by Newton's method, from sixteen digits; zero for zero.
     pub fn inverse(self) -> Real {
         if self.is_zero() {
             return ZERO;
@@ -104,7 +95,6 @@ impl Real {
         Real { exp: r.exp - exp, neg: self.neg, ..r }
     }
 
-    /// The square root and its inverse; zero for what is not positive.
     pub fn sqrt(self) -> (Real, Real) {
         if self.is_zero() || self.neg {
             return (ZERO, ZERO);
@@ -119,10 +109,9 @@ impl Real {
         (Real { exp: root.exp + half, ..root }, Real { exp: r.exp - half, ..r })
     }
 
-    /// The natural logarithm of a positive number.
     pub fn ln(self) -> Real {
         let t = &*TABLES;
-        let m = Real { exp: 1, neg: false, ..self }; // 1 to 2
+        let m = Real { exp: 1, neg: false, ..self };
         let k = ((m.to_f64() - 1.0) * STEPS as f64).round() as usize;
         let c = Real::from(1.0 + k as f64 / STEPS as f64);
         let near = t.series((m - c) * (m + c).inverse(), false);
@@ -130,7 +119,6 @@ impl Real {
         whole + t.ln[k] + near + near
     }
 
-    /// The direction of (x, y).
     pub fn atan2(y: Real, x: Real) -> Real {
         let t = &*TABLES;
         let steep = x.below(y);
@@ -157,7 +145,6 @@ impl From<f64> for Real {
         let bits = x.abs().to_bits();
         let (e, f) = ((bits >> 52) as i32, bits & ((1 << 52) - 1));
         let (m, e) = if e == 0 { (f, 1) } else { (f | 1 << 52, e) };
-        // x = m · 2^(e - 1075), and the word stands for m / 2^64
         Real::normal([0, 0, 0, m], e - 1075 + 64, x < 0.0)
     }
 }
@@ -215,7 +202,6 @@ impl Mul for Real {
         if self.is_zero() || other.is_zero() {
             return ZERO;
         }
-        // the lowest two of the eight words are left out: they are far below the last digit
         let mut w = [0u64; 8];
         for i in 0..4 {
             let mut carry = 0u128;
@@ -240,16 +226,12 @@ impl Mul for Real {
 const STEPS: usize = 512;
 
 struct Tables {
-    /// 1, 1/3, 1/5, ...
     odd: [Real; 14],
-    /// ln(1 + k/STEPS)
     ln: Vec<Real>,
-    /// atan(k/STEPS)
     atan: Vec<Real>,
 }
 
 impl Tables {
-    /// atan z, or without the changes of sign artanh z, for |z| < 1/1000.
     fn series(&self, z: Real, signs: bool) -> Real {
         let q = if signs { -(z * z) } else { z * z };
         z * self.odd.iter().rev().fold(ZERO, |s, &c| c + q * s)

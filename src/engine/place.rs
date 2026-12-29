@@ -1,16 +1,13 @@
-//! Vị trí của các điểm: điều kiện như "K nằm trong tam giác", "AB < AC" mà ngôn ngữ dựng hình không nói được. Đo từng điều kiện trên hình, và tìm hình thỏa mọi điều kiện của đề.
 use super::ai::Stop;
 use porism::{engine::{board::{complete, Board}, problem::Vec2}, language::{Fact, Problem}, show::prose};
 
 type Corner = [String; 3];
-#[derive(Clone, Debug, PartialEq)] enum Kind { Order, Inside, Outside, Same, Opposite, Less, Differ, Convex, /** Tổng các góc bên trái so với tổng bên phải hoặc một số đo, độ. */ Angle(Vec<Corner>, char, Vec<Corner>, f64) }
-/// Một điều kiện. `claim` là phần vị trí của điều phải chứng minh: chỉ đo lại, không dùng để chọn hình.
+#[derive(Clone, Debug, PartialEq)] enum Kind { Order, Inside, Outside, Same, Opposite, Less, Differ, Convex, Angle(Vec<Corner>, char, Vec<Corner>, f64) }
 #[derive(Clone, Debug, PartialEq)] pub struct Rule { pub text: String, pub claim: bool, kind: Kind, on: Vec<String> }
 
 fn far(a: Vec2, b: Vec2) -> f64 { (a.x - b.x).hypot(a.y - b.y) }
 fn cross(a: Vec2, b: Vec2, c: Vec2) -> f64 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
 fn dot(a: Vec2, b: Vec2, c: Vec2) -> f64 { (b.x - a.x) * (c.x - a.x) + (b.y - a.y) * (c.y - a.y) }
-/// Khoảng cách có dấu từ `p` tới đường thẳng `ab`.
 fn side(p: Vec2, a: Vec2, b: Vec2) -> f64 { cross(a, b, p) / far(a, b).max(1e-300) }
 fn degrees(a: Vec2, o: Vec2, b: Vec2) -> f64 { cross(o, a, b).abs().atan2(dot(o, a, b)).to_degrees() }
 
@@ -40,13 +37,10 @@ impl Rule {
         if !fits { return Err(bad(&format!("`{word}` needs {need}"))) }
         Ok(Rule { claim, on, kind, text })
     }
-    /// Mọi điểm nó nhắc tới đều có trong đề này.
     pub fn fits(&self, p: &Problem) -> bool { self.on.iter().all(|n| p.points.contains(n)) }
-    /// Dương là thỏa, càng lớn càng rõ; âm là sai. Không phụ thuộc cỡ hình.
     fn margin(&self, at: &dyn Fn(&str) -> Vec2, size: f64) -> f64 {
         let p: Vec<Vec2> = self.on.iter().map(|n| at(n)).collect();
         let least = |l: &mut dyn Iterator<Item = f64>| l.fold(f64::MAX, f64::min);
-        // Đa giác lồi: mọi đỉnh nằm một phía của mỗi cạnh.
         let within = |x: Vec2, c: &[Vec2]| { let l: Vec<f64> = (0..c.len()).map(|i| side(x, c[i], c[(i + 1) % c.len()])).collect(); least(&mut l.iter().copied()).max(least(&mut l.iter().map(|x| -x))) / size };
         match &self.kind {
             Kind::Order => least(&mut p.windows(3).map(|w| { let d = far(w[0], w[2]).max(1e-300); if side(w[1], w[0], w[2]).abs() > 1e-6 * size { -1.0 } else { dot(w[0], w[1], w[2]).min(dot(w[2], w[1], w[0])) / d / size } })),
@@ -62,7 +56,6 @@ impl Rule {
             }
         }
     }
-    /// Viết cho người đọc.
     pub fn say(&self) -> String {
         let p: Vec<String> = self.on.iter().map(|x| prose::point(x)).collect();
         let sum = |l: &[Corner]| l.iter().map(|c| format!("∠{}", c.iter().map(|x| prose::point(x)).collect::<String>())).collect::<Vec<_>>().join(" + ");
@@ -76,7 +69,6 @@ impl Rule {
     }
 }
 
-/// Điều `f` có đúng trên hình không. Loại điều kiện không biết đo thì coi là sai.
 fn holds(f: &Fact, at: &dyn Fn(&str) -> Vec2) -> bool {
     let p: Vec<Vec2> = f.args.iter().map(|a| at(a)).collect();
     let num = |i: usize| f.numbers.get(i).map_or(f64::NAN, |x| *x as f64);
@@ -100,9 +92,7 @@ fn holds(f: &Fact, at: &dyn Fn(&str) -> Vec2) -> bool {
     }
 }
 
-/// Một hình của đề đang được thử: chê bao nhiêu, và thoáng tới đâu.
 struct Judge<'a> { p: &'a Problem, facts: Vec<Fact>, rules: Vec<&'a Rule> }
-/// Điều kiện phải thỏa rõ chừng này thì mắt mới thấy.
 const CLEAR: f64 = 0.02;
 impl Judge<'_> {
     fn at<'b>(&'b self, v: &'b [Vec2]) -> impl Fn(&str) -> Vec2 + 'b { move |n| self.p.points.iter().position(|x| x == n).map_or(Vec2 { x: f64::NAN, y: f64::NAN }, |i| v[i]) }
@@ -110,7 +100,6 @@ impl Judge<'_> {
         let size = v.iter().flat_map(|a| v.iter().map(|b| far(*a, *b))).fold(1e-300, f64::max);
         self.rules.iter().map(|r| r.margin(&self.at(v), size)).map(|x| if x.is_nan() { -1.0 } else { x }).collect()
     }
-    /// (tổng phần sai, độ thoáng). Hình hỏng thì không có.
     fn rate(&self, v: &[Vec2]) -> Option<(f64, f64)> {
         if !v.iter().all(|a| a.x.is_finite() && a.y.is_finite()) { return None }
         let l = || (0..v.len()).flat_map(|i| (0..i).map(move |j| far(v[i], v[j])));
@@ -120,7 +109,6 @@ impl Judge<'_> {
         Some((m.iter().map(|x| (CLEAR - x).max(0.0)).sum(), m.iter().copied().fold(near / wide, f64::min)))
     }
 }
-/// Tìm hình của `text` thỏa mọi giả thiết, kể cả điều kiện vị trí; trong các hình ấy lấy hình thoáng nhất. Không có thì nói điều kiện nào không thỏa được.
 pub fn fit(text: &str, rules: &[Rule], stop: &Stop) -> Result<Vec<[f64; 2]>, String> {
     let text = text.split('?').next().unwrap_or("").trim();
     let p = Problem::parse(text)?;
@@ -135,7 +123,6 @@ pub fn fit(text: &str, rules: &[Rule], stop: &Stop) -> Result<Vec<[f64; 2]>, Str
         loop {
             let t = start.elapsed().as_secs_f32();
             if stop.on() || t > 8.0 || found.is_some_and(|f| t > f + 0.7) { break }
-            // Bí thì gieo lại từ đầu, nếu không thì nhích từ hình đang tốt nhất.
             if idle > 250 && found.is_none() { now = None; idle = 0 }
             let from = now.as_ref().map_or(&first, |x| &x.1);
             let size = from.iter().map(|a| far(*a, from[0])).fold(0.0, f64::max);
@@ -146,7 +133,6 @@ pub fn fit(text: &str, rules: &[Rule], stop: &Stop) -> Result<Vec<[f64; 2]>, Str
             let pick = |x: f64, n: usize| ((x.abs() * n as f64) as usize).min(n.max(1) - 1);
             let r = jump(Vec2 { x: 0.0, y: 0.0 }, 1.0);
             let v = if now.is_none() { for &i in &free { b.put(i, jump(from[0], size)) } b.draw() }
-                // Chỗ dựng có hai nghiệm thì lấy nghiệm gần điểm được kéo tới.
                 else if r.x > 0.4 || free.is_empty() { let mut v = from.clone(); let i = pick(r.y, v.len()); v[i] = jump(v[i], size); match complete(text, v) { Some(v) => v, None => { idle += 1; continue } } }
                 else { let i = free[pick(r.y, free.len())]; b.put(i, jump(from[i], step)); b.draw() };
             idle += 1;
@@ -165,7 +151,6 @@ pub fn fit(text: &str, rules: &[Rule], stop: &Stop) -> Result<Vec<[f64; 2]>, Str
     if !bad.is_empty() { return Err(format!("No diagram of this figure satisfies all of <where>. On the closest one these fail: {}", bad.join("; "))) }
     Ok(v.iter().map(|a| [a.x, a.y]).collect())
 }
-/// Những điều kiện sai trên một hình có sẵn, kể cả phần `claim`; `goal` là điều phải chứng minh.
 pub fn wrong(p: &Problem, rules: &[Rule], points: &[(String, [f64; 2])]) -> Vec<String> {
     let v: Vec<Vec2> = p.points.iter().map(|n| points.iter().find(|x| x.0 == *n).map_or(Vec2 { x: f64::NAN, y: f64::NAN }, |x| Vec2 { x: x.1[0], y: x.1[1] })).collect();
     let j = Judge { p, facts: vec![], rules: rules.iter().filter(|r| r.fits(p)).collect() };
@@ -190,7 +175,6 @@ mod tests { use super::*;
         for s in ["order a m b", "convex a b c d", "inside m a b c d; same c d a b; opposite a c b d", "outside c a b d", "less b c a b", "differ a b b c", "angle a b c = 90", "angle a b c + b c d = 180", "angle b a c < a c b", "angle a c b > 45"] { assert!(ok(s) == !s.starts_with("inside m"), "{s}") }
         for s in ["order m a b", "order a c b", "convex a c b d", "outside m a b d; inside c a b d", "same a c b d", "less a b b c", "differ a b c d", "angle a b c < 90", "angle b a c = a c b"] { assert!(!ok(s), "{s}") }
     }
-    /// IMO 2024 bài 4 và 2026 bài 2: trước đây được giải trên hình trái với đề.
     #[test] fn finds_the_figure_of_the_problem() {
         let s = Stop::default();
         for (t, w) in [

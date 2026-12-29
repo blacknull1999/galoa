@@ -1,4 +1,3 @@
-//! Trang của một bài: chat, bài đọc, bản đồ, hội đồng, mã Lean. Ba khung nhìn (lời văn, đồ thị, mã) cùng nổi bật một khai báo khi rê hay bấm vào nó ở bất kỳ đâu.
 use super::{app::*, canvas::*, font::Lay, geom::*, kit::*, lang::{self, t}, map::{self, Plan}, rich::Rich, theme::Theme};
 use crate::engine::{graph::{short, Graph, State, SOUND}, project::{links, Card, Project}, setup::VERSION};
 use std::{hash::{DefaultHasher, Hash, Hasher}, rc::Rc};
@@ -6,9 +5,7 @@ use std::{hash::{DefaultHasher, Hash, Hasher}, rc::Rc};
 const CLUSTERS: [u32; 8] = [0xff2b5bc7, 0xff2a7a4a, 0xff9a6409, 0xff8a3fa0, 0xff0e7c86, 0xffb0413e, 0xff5b6b1f, 0xff6a5acd];
 fn kind(g: &Graph, i: usize, th: &Theme) -> u32 { if g.nodes[i].kind == "theorem" { th.blue } else { th.green } }
 fn state(g: &Graph, i: usize, th: &Theme) -> u32 { match g.nodes[i].state { State::Proven => th.on, State::Waiting => th.amber, State::Open => th.red } }
-/// Tên các giả thiết mà lời văn nhắc tới.
 fn hyps(p: &Project) -> Vec<String> { let mut v: Vec<String> = p.text.cards.iter().filter(|c| c.name == p.goal).flat_map(|c| links(&c.text)).filter_map(|l| l.0.strip_prefix("h:").map(String::from)).collect(); v.sort(); v.dedup(); v }
-/// Màu, việc và độ nổi bật của một liên kết, trong lời văn hay trong mã.
 fn look<'a>(p: &'a Project, th: Theme, hot: Act) -> impl Fn(&str) -> (u32, Act, bool) + 'a {
     move |n| {
         if let Some(i) = p.graph.find(n) { return (kind(&p.graph, i, &th), Act::Decl(i), hot == Act::Decl(i)) }
@@ -17,18 +14,14 @@ fn look<'a>(p: &'a Project, th: Theme, hot: Act) -> impl Fn(&str) -> (u32, Act, 
         (th.amber, Act::Hyp(h.into()), hot == Act::Hyp(h.into()))
     }
 }
-/// Cột chữ đang được xếp từ trên xuống.
 pub struct Col { pub x: f32, pub w: f32, pub y: f32, pub view: R }
 impl Col {
     pub fn put(&mut self, u: &mut Ui, l: &Lay, c: u32) { if self.y + l.h > self.view.y && self.y < self.view.b { u.c.draw(l, self.x, self.y, c) } self.y += l.h }
     pub fn say(&mut self, u: &mut Ui, s: &str, f: Font, c: u32) { let l = u.c.lay(s, f, self.w, 99); self.put(u, &l, c) }
-    /// Đầu mục của bài đọc.
     pub fn head(&mut self, u: &mut Ui, s: &str, c: u32) { self.y += 26.0; self.say(u, s, serif(21), c); self.y += 8.0 }
-    /// Nhãn nhỏ chữ đều, viết hoa.
     pub fn tag(&mut self, u: &mut Ui, s: &str) { let c = u.th.dim; self.say(u, &s.to_uppercase(), mono(11), c); self.y += 6.0 }
 }
 
-/// Những điều cần biết về lời giải mà không thuộc lời giải: cảnh báo, và nhân Lean đã kiểm tra tới đâu.
 fn notes(p: &Project) -> Vec<(&'static str, String)> {
     let g = &p.graph;
     let mut o = vec![];
@@ -46,7 +39,6 @@ fn notes(p: &Project) -> Vec<(&'static str, String)> {
 impl App {
     pub fn project(&mut self, u: &mut Ui, r: R, p: &Project) {
         let th = u.th;
-        // Năm trang của bài, rồi nhật ký của cả app.
         u.c.fill(rc(r.x, 0.0, r.w(), TOP), 0.0, th.side);
         let mut x = r.x + 14.0 + self.lead();
         for (i, s) in lang::TABS.iter().enumerate().take(if crate::os::WEB { 5 } else { 6 }).filter(|x| p.geo.is_empty() || !matches!(x.0, 2 | 4)) {
@@ -62,13 +54,10 @@ impl App {
         if !p.geo.is_empty() && matches!(self.tab, 1 | 2 | 4) { return self.geometry(u, body, p) }
         match self.tab { 0 => self.chat(u, body, p), 1 => self.read(u, body, p), 2 => self.chart(u, body, p), 3 => self.council(u, body, p), 4 => self.lean(u, body, p), _ => self.logs(u, body) }
     }
-    /// Tiến độ của một bài: đường ngang sáu mốc là sáu bước, mũi tên ở cuối, rồi nút vuông dừng hoặc chạy tiếp, rồi nút ba chấm. Tên bài ở bên trái.
     fn track(&mut self, u: &mut Ui, q: R, p: &Project) {
         let th = u.th;
         let y = q.b - 30.0;
-        // Tâm hai nút nằm đúng trên đường ngang.
         let mid = y + 6.0;
-        // Tên bài, bấm vào thì mở bài đó.
         let name = rc(q.x, mid - 12.0, (q.w() * 0.22).min(140.0), 24.0);
         let mine = self.cur().is_some_and(|c| c.id == p.id);
         u.zone(name, Act::Pick(p.id.clone()));
@@ -84,7 +73,6 @@ impl App {
         }
         let l: Vec<(usize, Lay)> = p.path().iter().map(|&i| (i, u.c.lay(t(lang::STAGES[i]), text(11), 200.0, 1))).collect();
         let n = l.len() - 1;
-        // Mốc đầu và mốc cuối lùi vào nửa chữ, để chữ dưới mốc không tràn ra ngoài.
         let (from, end) = (name.r + 14.0 + l[0].1.w / 2.0, s.x - 10.0);
         let gap = (end - l[n].1.w.max(32.0) / 2.0 - from) / n as f32;
         u.c.fill(rc(from, mid - 1.0, end - from, 2.0), 1.0, th.line);
@@ -102,7 +90,6 @@ impl App {
             if p.settled { u.zone(b, Act::Step(p.id.clone(), i)) }
         }
     }
-    /// Ô nhập ở đáy trang, dùng cho Chat và Hội đồng. Trả về mép trên của nó, kể cả hàng tệp kèm.
     fn writer(&mut self, u: &mut Ui, r: R, x: f32, w: f32) -> f32 {
         let th = u.th;
         let line = self.edit.height(1, 5) / self.s;
@@ -116,18 +103,15 @@ impl App {
         self.fire(u, q);
         b.y - if extra { 44.0 } else { 8.0 }
     }
-    // Khung chat: cuộc nói chuyện ở trên, rồi tiến độ của mọi bài, rồi ô nhập.
     fn chat(&mut self, u: &mut Ui, r: R, p: &Project) {
         let th = u.th;
         let w = (r.w() - 60.0).min(760.0);
         let x = r.x + (r.w() - w) / 2.0;
         let low = self.writer(u, r, x, w);
         let l = self.tasks();
-        // Chỉ một đường mà đúng là của bài đang mở thì không cần ghi tên.
         let step = 40.0;
         let long = step * l.len() as f32;
         let wide = w.min(630.0);
-        // Nhiều bài quá thì phần tiến độ tự cuộn, không lấn cuộc nói chuyện.
         let v = rc(r.x, 0.0, r.w(), long.min(((r.h() - 300.0).max(step) / step).floor().min(3.0) * step));
         let v = R { y: low - v.b, b: low, ..v };
         let up = self.roll(v, "bars", long);
@@ -136,9 +120,7 @@ impl App {
         u.c.unclip(old);
         self.bar(u, v, "bars", false);
 
-        // Tin mới nhất dừng cách phần tiến độ một khoảng.
         let v = R { y: r.y, b: v.y - 20.0, ..r };
-        // Xếp từ dưới lên, tin mới nhất ở dưới cùng.
         let up = self.up.get("chat").copied().unwrap_or(0.0);
         let old = u.c.clip(v);
         let (mut y, mut long) = (v.b - 6.0 + up, 20.0);
@@ -160,7 +142,6 @@ impl App {
         for (who, kind, s) in tail.into_iter().chain(notes(p).into_iter().rev().map(|(k, s)| ("ai", k, s))).chain(p.chat.iter().rev().take(200).map(|l| (l.who.as_str(), l.kind.as_str(), l.text.clone()))) {
             let user = who == "user";
             let s = if kind == "error" { lang::error(&s) } else { s };
-            // Đề chuẩn và câu hỏi có khung; mỗi gợi ý trả lời là một dòng bấm được, khi đó là tin cuối.
             let go = matches!(kind, "go" | "ask" | "form");
             let last = !p.settled && !p.talking && p.chat.last().is_some_and(|l| l.kind == kind && l.text == s);
             let (s, picks): (String, Vec<String>) = if kind == "ask" { let f = |l: &str| l.trim().strip_prefix("- ").map(String::from); (s.lines().filter(|l| f(l).is_none()).collect::<Vec<_>>().join("\n"), s.lines().filter_map(f).collect()) } else { (s, vec![]) };
@@ -192,7 +173,6 @@ impl App {
         self.bar(u, v, "chat", true);
     }
 
-    // Bài đọc bên trái, đồ thị và mã của khai báo đang chọn bên phải.
     fn read(&mut self, u: &mut Ui, r: R, p: &Project) {
         let (th, g) = (u.th, &p.graph);
         let side = (r.w() * 0.34).clamp(230.0, 380.0);
@@ -207,14 +187,12 @@ impl App {
         let see = look(p, th, hot);
         let mut eq = 0;
         let rich = |me: &mut App, u: &mut Ui, c: &mut Col, s: &str, size: f32, eq: &mut usize| { let l = me.numbered(u, s, 2, size, c.w, eq); u.rich(&l.0, c.x, c.y, th.ink, v, &see); c.y += l.0.h };
-        // Bản PDF và TeX, khi mọi bước đã kết thúc.
         let room = if self.printed(p) { 170.0 } else { 0.0 };
         if room > 0.0 && c.y > v.y && u.live { super::sheet::buttons(u, c.x + c.w, c.y + 6.0); }
         let title = if p.text.title.is_empty() { &p.title } else { &p.text.title };
         c.w -= room; c.say(u, &crate::engine::paper::flat(title), serif(32), th.ink); c.w += room;
         if !p.text.subtitle.is_empty() { c.y += 4.0; c.say(u, &crate::engine::paper::flat(&p.text.subtitle), Font { size: 18, face: 3 }, th.dim) }
         c.y += 14.0;
-        // Trang này chỉ có lời giải; nhận xét và cảnh báo nằm ở Chat. Riêng lỗi của nút vừa bấm thì báo tại chỗ.
         if !self.said.is_empty() { let l = u.c.lay(&lang::error(&self.said), text(13), c.w, 6); c.put(u, &l, th.red); c.y += 8.0 }
         if !p.pasted { c.head(u, t(lang::PROBLEM), th.ink); rich(self, u, &mut c, if p.text.intro.is_empty() { &p.input } else { &p.text.intro }, 17.0, &mut eq) }
         let (goal, defs): (Vec<&Card>, Vec<&Card>) = p.text.cards.iter().partition(|k| k.name == p.goal);
@@ -231,7 +209,6 @@ impl App {
         if let (Some(k), Some(i)) = (goal.first(), g.goal) {
             c.head(u, t(lang::RESULT), th.ink);
             self.marks.push((i, c.y - top));
-            // Khẳng định nằm trong khung có viền, chấm xanh ở đầu.
             let inner = Col { x: c.x + 22.0, w: c.w - 44.0, y: c.y + 18.0, view: v };
             let l = self.numbered(u, &k.text, 2, 18.0, inner.w, &mut eq);
             let q = rc(c.x, c.y, c.w, l.0.h + 66.0);
@@ -243,13 +220,11 @@ impl App {
             u.rich(&l.0, inner.x, inner.y + 30.0, th.ink, v, &see);
             c.y = q.b + 8.0;
         }
-        // Chưa có lời văn thì hiện phát biểu Lean của ba luồng.
         let told = !p.text.proof.is_empty();
         let live: Vec<usize> = g.live().collect();
         let of = |f: &dyn Fn(usize) -> bool| -> Vec<usize> { let mut l: Vec<usize> = live.iter().copied().filter(|&i| g.nodes[i].kind == "theorem" && f(i)).collect(); l.sort_by_key(|&i| (g.nodes[i].depth, g.nodes[i].from)); l };
         let main = |i: usize| Some(i) == g.goal;
         for (name, list) in [(lang::LEMMAS, of(&|i| !main(i) && g.nodes[i].state == State::Proven)), (lang::OPEN, of(&|i| g.nodes[i].state == State::Open)), (lang::WAITING, of(&|i| !main(i) && g.nodes[i].state == State::Waiting)), (lang::PROOF, of(&|i| main(i) && g.nodes[i].state != State::Open))] {
-            // Có lời giải rồi thì chỉ kể những phần có lời; các bổ đề nằm trong đồ thị bên phải.
             let list: Vec<usize> = list.into_iter().filter(|&i| !told || g.nodes[i].state == State::Open || p.text.proof.iter().any(|k| k.name == g.nodes[i].name)).collect();
             if list.is_empty() { continue }
             c.head(u, t(name), if name == lang::OPEN { th.red } else { th.ink });
@@ -264,7 +239,6 @@ impl App {
         c.y += 60.0;
         u.c.unclip(old);
         let long = c.y - top + 30.0;
-        // Nội dung vừa ngắn đi thì vẽ thêm một lần cho đúng chỗ.
         if self.roll(v, "read", long) != up { u.m.busy = true }
         self.bar(u, v, "read", false);
         self.panel(u, rc(v.r, r.y, side, r.h()), p);
@@ -279,7 +253,6 @@ impl App {
         if q.y > c.view.y && q.b < c.view.b { u.zone(q, Act::Decl(i)) }
         c.y += l.h + 5.0;
     }
-    /// Đồ thị phát biểu và mã Lean gốc, đứng yên khi bài đọc cuộn.
     fn panel(&mut self, u: &mut Ui, r: R, p: &Project) {
         let (th, g) = (u.th, &p.graph);
         u.c.fill(rc(r.x, r.y, 1.0, r.h()), 0.0, th.line);
@@ -287,7 +260,6 @@ impl App {
         let mut c = Col { x: r.x + 16.0, w: r.w() - 32.0, y: r.y + 16.0, view: r };
         c.say(u, t(lang::GRAPH), med(13), th.ink);
         c.y += 6.0;
-        // Chú giải.
         let mut x = c.x;
         for (s, k) in [(lang::TH, th.blue), (lang::DF, th.green)] { u.c.fill(rc(x, c.y + 5.0, 7.0, 7.0), 3.5, k); x += u.c.line(t(s), text(12), rc(x + 12.0, c.y, 140.0, 17.0), 0.0, th.dim) + 24.0 }
         u.c.stroke((x, c.y + 8.5), (x + 14.0, c.y + 8.5), 1.2, th.dim);
@@ -301,7 +273,6 @@ impl App {
         let hot = self.hot();
         self.draw(u, g, &plan, (at.0, at.1, k), r, &|i| (kind(g, i, &th), if hot == Act::Decl(i) { 2 } else { 1 }), Act::Jump);
         c.y += plan.h * k + 20.0;
-        // Mã Lean gốc của khai báo đang chỉ tới, không có thì của định lý chính.
         let i = match &hot { Act::Decl(i) if *i < g.nodes.len() => *i, _ => goal };
         u.c.fill(rc(r.x, c.y, r.w(), 1.0), 0.0, th.line);
         c.y += 12.0;
@@ -324,13 +295,11 @@ impl App {
         let next = |i: usize| -> Vec<usize> { if says { g.nodes[i].says.iter().map(|&j| g.root(j)).filter(|&j| j != i).collect() } else { g.next(i) } };
         self.plans.entry(h.finish()).or_insert_with(|| Rc::new(map::plan(set, &next, &mut |i| u.c.lay(short(&g.nodes[i].name), mono(12), 170.0, 1).w + 30.0, gap))).clone()
     }
-    /// Vẽ đồ thị ở chỗ `at` (dời, phóng). `tone` cho màu và mức: 0 mờ, 1 thường, 2 nổi.
     fn draw(&mut self, u: &mut Ui, g: &Graph, p: &Plan, at: (f32, f32, f32), view: R, tone: &dyn Fn(usize) -> (u32, u8), act: fn(usize) -> Act) {
         let (th, k) = (u.th, at.2);
         let place = |r: R| R { x: at.0 + r.x * k, y: at.1 + r.y * k, r: at.0 + r.r * k, b: at.1 + r.b * k };
         let spot = |i: usize| p.at.iter().find(|a| a.0 == i).map(|a| place(a.1));
         let old = u.c.clip(view);
-        // Cạnh mờ trước, cạnh nổi sau để nằm trên.
         for strong in [false, true] { for &(a, b) in &p.lines {
             let on = tone(a).1 == 2 && tone(b).1 > 0 || tone(b).1 == 2 && tone(a).1 > 0;
             if on != strong { continue }
@@ -363,7 +332,6 @@ impl App {
         }
         u.c.unclip(old);
     }
-    // Bản đồ: mọi khai báo, kéo và phóng được, bên phải là chi tiết.
     fn chart(&mut self, u: &mut Ui, r: R, p: &Project) {
         let (th, g) = (u.th, &p.graph);
         let side = 270.0;
@@ -375,7 +343,6 @@ impl App {
         let plan = self.plan(u, g, &set, false, 52.0);
         let fit = { let k = ((v.w() - 60.0) / plan.w.max(1.0)).min((v.h() - 60.0) / plan.h.max(1.0)).clamp(0.15, 1.25); ((v.w() - plan.w * k) / 2.0, (v.h() - plan.h * k) / 2.0, k) };
         let a = *self.at.get_or_insert(fit);
-        // Lưới nền dời theo bản đồ, dải tầng xen kẽ.
         let old = u.c.clip(v);
         let cell = 28.0 * a.2.max(0.5);
         let grid = blend(th.bg, th.line, 0.45);
@@ -395,7 +362,6 @@ impl App {
         self.draw(u, g, &plan, (v.x + a.0, v.y + a.1, a.2), v, &tone, Act::Decl);
         self.facts(u, rc(v.r, r.y, side, r.h()), p);
     }
-    /// Chi tiết của khai báo đang chọn; không chọn gì thì tổng quan.
     fn facts(&mut self, u: &mut Ui, r: R, p: &Project) {
         let (th, g) = (u.th, &p.graph);
         u.c.fill(r, 0.0, th.bg);
@@ -455,12 +421,10 @@ impl App {
         self.bar(u, r, "facts", false);
     }
 
-    // Diễn biến của hội đồng, mới nhất ở dưới cùng.
     fn council(&mut self, u: &mut Ui, r: R, p: &Project) {
         let th = u.th;
         let w = (r.w() - 72.0).min(760.0);
         let x = r.x + (r.w() - w) / 2.0;
-        // Dãy bước và nút dừng hoặc chạy tiếp ở trên cùng.
         let mut at = r.x + 24.0;
         for &i in p.path() {
             let (done, now) = (i < p.stage, i == p.stage && p.settled);
@@ -478,7 +442,6 @@ impl App {
         let low = self.writer(u, r, r.x + (r.w() - (r.w() - 60.0).min(760.0)) / 2.0, (r.w() - 60.0).min(760.0));
         let v = R { y: r.y + 41.0, b: low - 4.0, ..r };
         if p.log.is_empty() && p.error.is_empty() { u.c.line(t(lang::EMPTY), text(15), v, 0.5, th.dim); return }
-        // Xếp từ dưới lên và chỉ dàn những dòng cần thấy.
         let up = self.up.get("log").copied().unwrap_or(0.0);
         let old = u.c.clip(v);
         let mut y = v.b - 8.0 + up;
@@ -504,10 +467,8 @@ impl App {
         if self.roll(v, "log", long) != up { u.m.busy = true }
         self.bar(u, v, "log", true);
     }
-    /// Chữ thô, không hiểu dấu nào là định dạng.
     fn prose_plain(&mut self, u: &mut Ui, s: &str, face: usize, size: f32, w: f32) -> Rc<(Rich, Vec<f32>)> { if face == 4 { self.code(u, &Project::default(), s, size, w, &[]) } else { self.prose(u, s, face, size, w) } }
 
-    /// Nhật ký của cả app, dòng mới nhất ở dưới cùng.
     fn logs(&mut self, u: &mut Ui, r: R) {
         let th = u.th;
         let v = rc(r.x, r.y, r.w(), r.h() - 12.0);
@@ -531,7 +492,6 @@ impl App {
         u.pill(v.r - 18.0, v.y + 12.0, t(lang::COPY), false, Act::Copy);
     }
 
-    // Cả tệp Lean, có số dòng; dải màu bên trái là tình trạng của khai báo.
     fn lean(&mut self, u: &mut Ui, r: R, p: &Project) {
         let (th, g) = (u.th, &p.graph);
         if p.code.is_empty() { u.c.line(t(lang::EMPTY), text(15), r, 0.5, th.dim); return }
