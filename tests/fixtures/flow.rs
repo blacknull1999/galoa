@@ -72,11 +72,14 @@ pub const GOAL: &str = "theorem goal (a b : Nat) (ha : Even a) (hb : Even b) : E
 pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is even.</abstract><problem>Let a, b be even.</problem><theorem>The number a + b is [[Even|even]].</theorem><def name=\"Even\" title=\"Even number\">The number n = 2k.</def><proof>By [[h2|the lemma]] and [[missing|a missing place]].</proof>";
 
 #[test] fn looks_things_up_before_planning() {
-    assert_eq!(queries("<look>\n- infinite setOf prime\n\na b c d e f g\n</look>").unwrap(), ["infinite setOf prime", "a b c d e"]);
-    assert!(queries("nothing").is_err() && queries("<look>\n\n</look>").is_err());
-    let find = |q: &str| if q == "x" { vec!["theorem A".to_string(), "theorem B".into()] } else { vec!["theorem C".into(), "theorem A".into()] };
-    assert_eq!(gather(&["x".into(), "y".into()], &find), ["theorem A", "theorem C", "theorem B"]);
-    assert!(gather(&["x".into()], &|_| (0..999).map(|i| format!("{i} {}", "a".repeat(300))).collect()).iter().map(String::len).sum::<usize>() <= FACTS);
+    let (asks, words) = queries("Prove that\n  primes are endless.", "theorem goal (n : ℕ) :\n    ∃ p, n ≤ p ∧ Nat.Prime p := by sorry");
+    assert_eq!(asks, ["Prove that primes are endless.", "(n : ℕ) : ∃ p, n ≤ p ∧ Nat.Prime p", "∃ p, n ≤ p ∧ Nat.Prime p"]);
+    assert_eq!(words, "Prime");
+    assert_eq!(queries("", "lemma h : 1 = 1 := by sorry").0, [": 1 = 1", "1 = 1"]);
+    assert!(queries("", "").0.is_empty() && queries(&"é".repeat(5000), "").0[0].chars().count() == 600);
+    let list = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    assert_eq!(gather(&[list(&["theorem A", "theorem B"]), list(&["theorem C", "theorem A"])]), ["theorem A", "theorem C", "theorem B"]);
+    assert!(gather(&[(0..999).map(|i| format!("{i} {}", "a".repeat(300))).collect()]).iter().map(String::len).sum::<usize>() <= FACTS);
     let ask = |f: &str| prompts::outline("P", "theorem goal : True := by sorry", f, "goal", None, "");
     assert!(ask("theorem A").contains("<mathlib>\ntheorem A\n</mathlib>") && !ask("").contains("<mathlib>"));
 }
@@ -105,7 +108,6 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let p = drive(p, |v| {
         let (sys, (q, n)) = (v.s("instructions"), last(v));
         if sys.contains("You translate mathematics") { return if n == 0 { "<lean>\ntheorem goal : 1 = 2 := by exact foo\n</lean>".into() } else { format!("<lean>\nimport Mathlib\n-- added: a, b are natural numbers\n{EVEN} := by sorry\n</lean>") } }
-        if sys.contains("You choose what to look up") { return "<look>\neven add\n</look>".into() }
         if sys.contains("You solve mathematics") { return format!("{TOLD}<lean>\n{}\n</lean>", match n {
             0 => "theorem goal (a b : Nat) (ha : Even a) : Even (a + a) := ⟨a, by omega⟩".into(),
             1 => format!("theorem h9 (k : Nat) : k = k := by sorry\n{GOAL} := by sorry"),
@@ -126,7 +128,6 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let p = drive(p, |v| {
         let (sys, (q, _)) = (v.s("instructions"), last(v));
         let first = v.get("input").list()[0].s("content").to_string();
-        if sys.contains("You choose what to look up") { return "<look>\neven add\n</look>".into() }
         if sys.contains("You solve mathematics") {
             let sorry = |s: &str| format!("<lean>\n{s} := by sorry\n\n");
             let end = "  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n";
