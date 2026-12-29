@@ -17,6 +17,19 @@ const DRAFT: usize = 40_000;
 thread_local! { static NOTES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
 pub fn draft() -> String { let s = NOTES.take(); let n = s.chars().count(); s.chars().skip(n.saturating_sub(DRAFT)).collect::<String>().trim().into() }
 fn jot(v: &V) { let d = v.at("event.delta"); let s = match d.s("type") { "text_delta" => d.s("text"), "thinking_delta" => d.s("thinking"), _ => return }; NOTES.with_borrow_mut(|n| n.push_str(s)) }
+#[derive(Default)] struct Parts { kept: String, now: String }
+impl Parts {
+    fn hear(&mut self, v: &V) {
+        match v.at("event.type").str() {
+            "message_start" => self.now.clear(),
+            "content_block_delta" if v.at("event.delta.type").str() == "text_delta" => self.now.push_str(v.at("event.delta.text").str()),
+            "message_delta" if v.at("event.delta.stop_reason").str() == "max_tokens" => self.kept += &std::mem::take(&mut self.now),
+            "message_delta" if v.at("event.delta.stop_reason").str() == "tool_use" => self.kept.clear(),
+            _ => {}
+        }
+    }
+    fn whole(&self, last: &str) -> String { if self.kept.is_empty() { last.trim().into() } else { format!("{}{}", self.kept, if self.now.is_empty() { last } else { &self.now }).trim().into() } }
+}
 fn patience(effort: &str, door: bool) -> Duration { Duration::from_secs(match effort { _ if door => 2400, "high" => 2700, "medium" => 1800, _ => 900 }) }
 const WEB: &str = "web";
 fn claude_tools(door: &str) -> Vec<String> {
@@ -173,7 +186,7 @@ impl Ai {
                 c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--effort", effort, "--system-prompt-file"]).arg(&tell);
                 c.args(claude_tools(door)).env("MCP_TOOL_TIMEOUT", "900000");
                 for k in ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"] { c.env(k, "1"); }
-                c.env("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000");
+                c.env("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "128000");
                 c.args(PLAN);
                 if !self.model.is_empty() { c.args(["--model", exact(&self.model)]); }
                 if let Some((key, base)) = self.own()? { c.env("ANTHROPIC_API_KEY", key.open()).env("ANTHROPIC_BASE_URL", base); }
@@ -231,6 +244,7 @@ impl Line {
 fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, u64, Option<f64>), String> {
     let (start, mut text, mut why) = (std::time::Instant::now(), String::new(), String::new());
     NOTES.take();
+    let mut parts = Parts::default();
     loop {
         serve();
         if stop.on() { return Err("STOPPED".into()) }
@@ -244,11 +258,12 @@ fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()
         let count = |k: &[&str]| k.iter().map(|k| v.get("usage").n(k).unwrap_or(0.0).max(0.0) as u64).sum::<u64>();
         match v.s("type") {
             "result" => {
-                let t = v.s("result").trim();
+                let whole = parts.whole(v.s("result"));
+                let t = whole.as_str();
                 if v.b("is_error") || t.is_empty() { return Err(if t.is_empty() { v.s("subtype") } else { t }.chars().take(300).collect()) }
                 return Ok((t.into(), count(&["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]), v.n("total_cost_usd")))
             }
-            "stream_event" => jot(&v),
+            "stream_event" => { jot(&v); parts.hear(&v) }
             "item.completed" if v.at("item.type").str() == "reasoning" => NOTES.with_borrow_mut(|n| { n.push_str(v.at("item.text").str()); n.push('\n') }),
             "item.completed" if v.at("item.type").str() == "agent_message" => text = v.at("item.text").str().trim().into(),
             "error" => why = v.s("message").chars().take(300).collect(),
@@ -355,6 +370,16 @@ mod tests { use super::*;
         change(&mut c, 0, Tweak::Key(String::new())); assert!(!picks(&c)[0].key);
         for _ in 0..9 { change(&mut c, 0, Tweak::More) } assert_eq!(picks(&c).len(), MOST);
         for _ in 0..9 { change(&mut c, 0, Tweak::Less) } assert_eq!(picks(&c).len(), 1);
+    }
+    #[test] fn joins_an_answer_sent_in_parts() {
+        let start = r#"{"event":{"type":"message_start"}}"#;
+        let text = |s: &str| format!(r#"{{"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"{s}"}}}}}}"#);
+        let end = |s: &str| format!(r#"{{"event":{{"type":"message_delta","delta":{{"stop_reason":"{s}"}}}}}}"#);
+        let run = |l: &[String], last: &str| { let mut p = Parts::default(); for x in l { p.hear(&parse(x).unwrap()) } p.whole(last) };
+        assert_eq!(run(&[start.into(), text("<lean> a "), end("max_tokens"), start.into(), text("b </lean>"), end("end_turn")], "b </lean>"), "<lean> a b </lean>");
+        assert_eq!(run(&[start.into(), text("let me look"), end("tool_use"), start.into(), text("done"), end("end_turn")], "done"), "done");
+        assert_eq!(run(&[start.into(), text("cut"), end("max_tokens"), start.into(), text("off"), end("tool_use"), start.into(), text("done"), end("end_turn")], "done"), "done");
+        assert_eq!(run(&[], " plain "), "plain");
     }
     #[test] fn adds_up_what_a_problem_costs() {
         let mut b = Bill::default();

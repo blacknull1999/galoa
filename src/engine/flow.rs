@@ -503,6 +503,7 @@ impl Run {
         let mut work: Vec<(usize, Vec<Turn>, Vec<String>)> = todo.chunks(each).zip(&team).map(|(l, &who)| (who, vec![ai::user(prompts::prove(&brief(&p.code, &r, &l[l.len() - 1]), &l.join(", ")))], l.to_vec())).collect();
         for effort in ["low", "medium", "medium"] {
             let fail = Mutex::new(None);
+            let hard = Mutex::new(vec![]);
             let got: Vec<(String, String)> = std::thread::scope(|s| {
                 let l: Vec<_> = work.iter_mut().filter(|w| !w.2.is_empty()).map(|w| { let fail = &fail; s.spawn(move || {
                     for m in self.mail.take() { self.note("Prover", "steer", &m); if let Some(l) = w.1.last_mut() { l.text += &format!("\n\n[Message from the user]\n{m}") } }
@@ -515,6 +516,7 @@ impl Run {
                 l.into_iter().map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
             }).iter().flat_map(|s| {
                 for (a, w) in tags(s, "false") { if let Some(n) = todo.iter().find(|n| *n == attr(a, "name")) { self.refute(n, w.trim(), false) } }
+                hard.lock().unwrap_or_else(|e| e.into_inner()).extend(tags(s, "hard").iter().map(|(a, _)| attr(a, "name").to_string()));
                 tags(s, "proof").into_iter().map(|(a, b)| (attr(a, "name").to_string(), b.to_string())).collect::<Vec<_>>()
             }).collect();
             if self.halt() { return Err("STOPPED".into()) }
@@ -529,8 +531,9 @@ impl Run {
             }
             bad.extend(self.fill(put)?);
             let open: Vec<String> = self.holes()?.into_iter().filter(|n| self.left(n).is_none()).collect();
+            let hard = hard.into_inner().unwrap_or_default();
             for (_, t, l) in &mut work {
-                l.retain(|n| open.contains(n));
+                l.retain(|n| open.contains(n) && !hard.contains(n));
                 if l.is_empty() { continue }
                 let why: String = l.iter().map(|n| format!("`{n}`:\n{}\n\n", bad.iter().find(|b| b.0 == *n).map_or(if self.doubted(n) { prompts::UNCONFIRMED } else { "no proof was given" }, |b| &b.1))).collect();
                 let s = format!("Everything else was accepted. These failed:\n\n{why}Send new proofs for these only, in the same form.");
