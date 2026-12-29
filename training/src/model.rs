@@ -1,5 +1,5 @@
 use crate::data::{LENGTH, SLOTS, WORDS};
-use burn::{nn::{conv::{Conv1d, Conv1dConfig}, transformer::{TransformerEncoder, TransformerEncoderConfig, TransformerEncoderInput}, Dropout, DropoutConfig, Embedding, EmbeddingConfig, LayerNorm, LayerNormConfig, Linear, LinearConfig, PaddingConfig1d}, prelude::*, tensor::activation::{gelu, log_softmax, sigmoid, softmax, tanh}};
+use burn::{nn::{conv::{Conv1d, Conv1dConfig}, transformer::{TransformerEncoder, TransformerEncoderConfig, TransformerEncoderInput}, Dropout, DropoutConfig, Embedding, EmbeddingConfig, LayerNorm, LayerNormConfig, Linear, LinearConfig, PaddingConfig1d}, prelude::*, tensor::activation::{gelu, log_softmax, sigmoid, softmax, softplus, tanh}};
 use serde::{Deserialize, Serialize};
 
 const STEPS: usize = LENGTH / 4;
@@ -52,7 +52,7 @@ impl Shape {
         let (liquid, direct) = (self.reader == Reader::Liquid, self.goal == Goal::Direct);
         Ranker {
             word: EmbeddingConfig::new(WORDS, w).init(device), part: EmbeddingConfig::new(4, w).init(device), place: EmbeddingConfig::new(STEPS, w).init(device),
-            first: conv(), second: conv(), calm: LayerNormConfig::new(w).init(device), drop: DropoutConfig::new(0.1).init(),
+            first: conv(), second: conv(), calm: LayerNormConfig::new(w).init(device), drop: DropoutConfig::new(0.2).init(),
             ahead: liquid.then(|| Liquid::new(w, device)), behind: liquid.then(|| Liquid::new(w, device)), join: liquid.then(|| LinearConfig::new(2 * w, w).init(device)),
             mixer: (!liquid).then(|| TransformerEncoderConfig::new(w, 2 * w, 4, 2).with_norm_first(true).init(device)),
             look: LinearConfig::new(w, 1).init(device), last: LayerNormConfig::new(w).init(device),
@@ -94,7 +94,7 @@ impl Ranker {
         match &self.direct { Some(d) => d.forward(z), None => self.energy(z).unwrap().neg() }
     }
 }
-pub fn loss(goal: Goal, score: Tensor<2>, run: Tensor<2>, gain: Tensor<2>) -> Tensor<1> {
+pub fn loss(goal: Goal, score: Tensor<2>, run: Tensor<2>, gain: Tensor<2>, want: Tensor<2>) -> Tensor<1> {
     let masked = score.clone() + (run.clone() - 1.0) * -FAR;
     let good = gain.clone().greater_elem(0.0).float();
     match goal {
@@ -104,11 +104,15 @@ pub fn loss(goal: Goal, score: Tensor<2>, run: Tensor<2>, gain: Tensor<2>) -> Te
             won.mean().neg() + 1.0 + each.sum() / run.sum()
         }
         Goal::Energy => {
-            let part = log_softmax(masked, 1) + (good.clone() - 1.0) * -FAR;
-            let top = part.clone().max_dim(1);
-            let near = ((part - top.clone()).exp().sum_dim(1)).log() + top;
+            let near = (log_softmax(masked, 1) * want).sum_dim(1).mean().neg();
+            let bad = run * (good.clone().neg() + 1.0);
+            let [batch, slots] = score.dims();
+            let above = score.clone().reshape([batch, slots, 1]);
+            let below = score.clone().reshape([batch, 1, slots]);
+            let pairs = good.clone().reshape([batch, slots, 1]) * bad.reshape([batch, 1, slots]);
+            let apart = (softplus(below - above + 1.0, 1.0) * pairs.clone()).sum() / pairs.sum().clamp_min(1.0);
             let deep = (score.neg() * good.clone()).sum() / good.sum();
-            near.mean().neg() + deep * 0.05
+            near + apart * 0.5 + deep * 0.05
         }
     }
 }

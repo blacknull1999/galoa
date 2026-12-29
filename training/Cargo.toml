@@ -10,7 +10,7 @@ cuda = ["burn/cuda"]
 cpu = ["burn/flex"]
 
 [dependencies]
-burn = { version = "0.22.1", default-features = false, features = ["std", "autodiff"] }
+burn = { version = "0.22.1", default-features = false, features = ["std", "autodiff", "optim"] }
 flate2 = "1"
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }
