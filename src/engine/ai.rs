@@ -13,6 +13,11 @@ impl Stop {
     pub fn nap(&self, ms: u64) { let t = std::time::Instant::now(); while !self.on() && t.elapsed() < Duration::from_millis(ms) { std::thread::sleep(Duration::from_millis(50)) } }
 }
 #[derive(Clone, Debug, PartialEq)] pub struct Turn { pub user: bool, pub text: String }
+const DRAFT: usize = 40_000;
+thread_local! { static NOTES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+pub fn draft() -> String { let s = NOTES.take(); let n = s.chars().count(); s.chars().skip(n.saturating_sub(DRAFT)).collect::<String>().trim().into() }
+fn jot(v: &V) { let d = v.at("event.delta"); let s = match d.s("type") { "text_delta" => d.s("text"), "thinking_delta" => d.s("thinking"), _ => return }; NOTES.with_borrow_mut(|n| n.push_str(s)) }
+fn patience(effort: &str, door: bool) -> Duration { Duration::from_secs(match effort { _ if door => 2400, "high" => 2700, "medium" => 1800, _ => 900 }) }
 pub fn user(s: impl Into<String>) -> Turn { Turn { user: true, text: s.into() } }
 #[derive(Clone, Debug, Default, PartialEq)] pub struct Reply { pub text: String, pub model: String, pub tokens: u64 }
 pub const TOOLS: [&str; 3] = ["claude", "codex", "hermes"];
@@ -116,7 +121,7 @@ impl Ai {
         clean(&mut c);
         let flat = || match turns { [t] => t.text.clone(), _ => turns.iter().map(|t| format!("<{0}>\n{1}\n</{0}>\n\n", if t.user { "user" } else { "you" }, t.text)).collect::<String>() + "The conversation so far is above. Write your next message only, without the tags." };
         c.current_dir(std::env::temp_dir());
-        let limit = Duration::from_secs(if door.is_empty() { 900 } else { 2400 });
+        let limit = patience(effort, !door.is_empty());
         let say = |e: String| if e == "STOPPED" || e == "TIMEOUT" { e } else { format!("{title}: {e}") };
         if self.tool == CODEX {
             if files.iter().any(|f| f.pdf()) { return Err("NO_PDF".into()) }
@@ -142,7 +147,7 @@ impl Ai {
                 static N: AtomicUsize = AtomicUsize::new(0);
                 let tell = store::dir().join("work").join(format!("ai-{}-{}.md", std::process::id(), N.fetch_add(1, SeqCst)));
                 store::put(&tell, system.as_bytes()).map_err(|e| e.to_string())?;
-                c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--effort", effort, "--system-prompt-file"]).arg(&tell);
+                c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--effort", effort, "--system-prompt-file"]).arg(&tell);
                 if door.is_empty() { c.arg("--safe-mode"); } else { c.args(["--mcp-config", &crate::obj! { "mcpServers" => crate::obj! { "lean" => crate::obj! { "type" => "http", "url" => door } } }.dump(), "--allowedTools", "mcp__lean"]).env("MCP_TOOL_TIMEOUT", "900000"); }
                 for k in ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"] { c.env(k, "1"); }
                 c.env("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000");
@@ -201,6 +206,7 @@ impl Line {
 }
 fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()) -> Result<(String, u64), String> {
     let (start, mut text, mut why) = (std::time::Instant::now(), String::new(), String::new());
+    NOTES.take();
     loop {
         serve();
         if stop.on() { return Err("STOPPED".into()) }
@@ -218,6 +224,8 @@ fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()
                 if v.b("is_error") || t.is_empty() { return Err(if t.is_empty() { v.s("subtype") } else { t }.chars().take(300).collect()) }
                 return Ok((t.into(), count(&["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"])))
             }
+            "stream_event" => jot(&v),
+            "item.completed" if v.at("item.type").str() == "reasoning" => NOTES.with_borrow_mut(|n| { n.push_str(v.at("item.text").str()); n.push('\n') }),
             "item.completed" if v.at("item.type").str() == "agent_message" => text = v.at("item.text").str().trim().into(),
             "error" => why = v.s("message").chars().take(300).collect(),
             "turn.failed" => return Err(Some(v.at("error.message").str()).filter(|s| !s.is_empty()).unwrap_or(&why).chars().take(300).collect()),
@@ -273,6 +281,13 @@ pub fn json(s: &str) -> Option<V> {
 
 #[cfg(test)]
 mod tests { use super::*;
+    #[test] fn keeps_a_draft() {
+        for s in [r#"{"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"idea "}}}"#, r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"<lean>"}}}"#, r#"{"type":"stream_event","event":{"type":"message_stop"}}"#] { jot(&parse(s).unwrap()) }
+        assert_eq!((draft(), draft()), ("idea <lean>".into(), String::new()));
+        NOTES.with_borrow_mut(|n| n.push_str(&"é".repeat(DRAFT + 9)));
+        assert_eq!(draft().chars().count(), DRAFT);
+        assert!(patience("high", false) > patience("medium", false) && patience("medium", false) > patience("low", false));
+    }
     #[test] fn exact_names() { assert_eq!((exact("opus"), exact("haiku"), exact("gpt-x")), ("claude-opus-5-6", "claude-haiku-5-5", "gpt-x")) }
     #[test] #[ignore] fn real_cli() {
         std::thread::scope(|s| for tool in 0..3 { s.spawn(move || {

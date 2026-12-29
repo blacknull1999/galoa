@@ -22,6 +22,15 @@ fn denied(r: &Raw) -> Res<()> {
     Ok(())
 }
 fn tag(name: &str) -> String { short(name).chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect() }
+#[derive(Default)] struct Stall { last: String, times: usize }
+impl Stall {
+    fn hit(&mut self, e: &str) -> usize {
+        let key: String = e.chars().filter(|c| !c.is_ascii_digit() && !c.is_whitespace()).take(600).collect();
+        self.times = if key == self.last { self.times + 1 } else { 1 };
+        self.last = key;
+        self.times
+    }
+}
 fn open(r: &Raw) -> Vec<String> { Graph::new(r, "", "goal").nodes.into_iter().filter(|n| n.state == State::Open).map(|n| n.name).collect() }
 struct Head { pre: String, says: String, end: usize }
 fn head(decl: &str) -> Option<Head> {
@@ -147,15 +156,30 @@ impl Run {
     #[allow(clippy::too_many_arguments)]
     fn press<T>(&self, first: usize, who: &str, system: &str, q: &str, effort: &str, tries: usize, good: &dyn Fn(&str) -> Res<T>) -> Res<Option<T>> {
         self.with(first, &mut |ai| {
+            let draft = self.get().dir().join(format!("{}.draft", hash::sha256(format!("{system}\0{q}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()));
             let mut t = vec![ai::user(q)];
+            if let Ok(d) = std::fs::read_to_string(&draft) { t[0].text += &prompts::resume(&d) }
+            let (mut stall, mut late) = (Stall::default(), false);
             for _ in 0..tries {
                 for m in self.mail.take() { self.note(who, "steer", &m); if let Some(l) = t.last_mut() { l.text += &format!("\n\n[Message from the user]\n{m}") } }
-                let r = ai.ask(system, &t, effort, &self.stop)?;
+                let r = match ai.ask(system, &t, effort, &self.stop) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let d = ai::draft();
+                        if !matches!(&*e, "TIMEOUT" | "STOPPED") || d.is_empty() { return Err(e) }
+                        let _ = std::fs::write(&draft, &d);
+                        if e == "STOPPED" || late { return Err(e) }
+                        late = true;
+                        self.note(&format!("{who} · {}", ai.title()), "", "LATE|");
+                        if let Some(l) = t.last_mut() { l.text += &prompts::resume(&d) }
+                        continue
+                    }
+                };
                 self.note(&format!("{who} · {}", ai.title()), "say", &format!("{}\u{1f}{}", r.tokens, r.text));
                 match good(&r.text) {
-                    Ok(x) => return Ok(Some(x)),
+                    Ok(x) => { let _ = std::fs::remove_file(&draft); return Ok(Some(x)) }
                     Err(_) if self.halt() => return Err("STOPPED".into()),
-                    Err(e) => { if [prompts::GEOMETRY, prompts::STEPS].contains(&system) { self.note("Geometry", "draw", &e) } else { self.note("Lean", "lean", &e) } t.push(Turn { user: false, text: r.text }); t.push(ai::user(format!("This was not accepted:\n{e}\n\nSend the corrected answer in full, in the same form."))) }
+                    Err(e) => { if [prompts::GEOMETRY, prompts::STEPS].contains(&system) { self.note("Geometry", "draw", &e) } else { self.note("Lean", "lean", &e) } let times = stall.hit(&e); if times > 2 { self.note(who, "", "STALLED|"); return Ok(None) } t.push(Turn { user: false, text: r.text }); t.push(ai::user(format!("This was not accepted:\n{e}\n\n{}Send the corrected answer in full, in the same form.", if times > 1 { prompts::SAME } else { "" }))) }
                 }
             }
             Ok(None)
@@ -166,6 +190,11 @@ impl Run {
     pub fn go(&self) {
         self.edit(|p| { p.running = true; p.error.clear(); if p.stage >= p.until { p.until = 0 } p.model = { let mut l: Vec<String> = self.ais.iter().map(|a| a.title()).collect(); l.dedup(); l.join(", ") } });
         if super::ready() && self.get().stage < STAGES - 1 && self.get().geometry != Some(true) { for side in [false, true] { let stop = self.stop.clone(); std::thread::spawn(move || { let _ = lean::open(side, &|| stop.on()); }); } }
+        if let Some(o) = Some(self.get()).filter(|p| p.stage == 0 && p.claim.is_empty() && p.until == 0).and_then(|p| p.twin()) {
+            let title = o.title.clone();
+            self.edit(|p| p.adopt(o));
+            self.note("Lean", "", &format!("REUSED|{title}"));
+        }
         let r = (|| loop {
             let p = self.get();
             if self.halt() || p.stage >= STAGES || p.until > 0 && p.stage >= p.until { return Ok(()) }
@@ -188,13 +217,24 @@ impl Run {
     fn raw(&self, code: &str) -> Res<Raw> { let c = self.check(code, true)?; match (c.ok, c.raw.clone()) { (true, Some(r)) => Ok(r), _ => Err(c.say(1500)) } }
     fn holes(&self) -> Res<Vec<String>> { Ok(open(&self.raw(&self.get().code)?)) }
     fn keep(&self, code: &str) -> Res<()> { let r = self.raw(code)?; self.edit(|p| { p.graph = Graph::new(&r, code, &p.goal); p.code = code.into() }); Ok(()) }
-    fn left(&self, name: &str) -> Option<String> { std::fs::read_to_string(self.get().dir().join(format!("{}.false", tag(name)))).ok() }
-    fn refute(&self, name: &str, why: &str) {
-        self.note("Lean", "wrong", &format!("{}: {why}", short(name)));
-        if name == self.get().goal {
-            if self.get().log.iter().any(|l| l.text == "DOUBT|") { return }
-            match self.disprove(name, why) { Ok(true) => self.edit(|p| p.note = format!("{SURE}{}", cut(why, 600))), _ if self.halt() => {} _ => self.note("Lean", "", "DOUBT|") }
-        } else { let _ = std::fs::write(self.get().dir().join(format!("{}.false", tag(name))), cut(why, 1500)); }
+    fn left(&self, name: &str) -> Option<String> { std::fs::read_to_string(self.get().dir().join(format!("{}.refuted", tag(name)))).ok() }
+    fn doubted(&self, name: &str) -> bool { let p = self.get(); if name == p.goal { p.log.iter().any(|l| l.text == "DOUBT|") } else { p.dir().join(format!("{}.doubt", tag(name))).exists() } }
+    fn refute(&self, name: &str, why: &str, sure: bool) {
+        let (p, note) = (self.get(), |s: &str| self.note("Lean", "", s));
+        self.note("Lean", if sure { "wrong" } else { "say" }, &format!("{}: {why}", short(name)));
+        let top = name == p.goal;
+        if self.doubted(name) && (top || !sure) { return }
+        if top || !sure {
+            match self.disprove(name, why) {
+                Ok(true) => {}
+                _ if self.halt() => return,
+                Ok(false) if !top => { let _ = std::fs::write(p.dir().join(format!("{}.doubt", tag(name))), cut(why, 1500)); return note(&format!("DOUBT|{}", short(name))) }
+                _ if !top => return,
+                _ => return note("DOUBT|"),
+            }
+            if !top { self.note("Lean", "wrong", &format!("{}: {why}", short(name))) }
+        }
+        if top { self.edit(|p| p.note = format!("{SURE}{}", cut(why, 600))) } else { let _ = std::fs::write(p.dir().join(format!("{}.refuted", tag(name))), cut(why, 1500)); }
     }
 
     fn disprove(&self, name: &str, why: &str) -> Res<bool> {
@@ -302,7 +342,7 @@ impl Run {
         let gone: Vec<&String> = was.iter().filter(|n| self.left(n).is_some()).collect();
         let good = |s: &str| -> Res<Plan> {
             let no = one(s, "false");
-            if !no.is_empty() { return Ok(Plan::False(no.into())) }
+            if !no.is_empty() { return if self.doubted(name) { Err(prompts::UNCONFIRMED.into()) } else { Ok(Plan::False(no.into())) } }
             let b = code_in(s)?;
             let r = self.sound(&base, self.check(&slot.with(&b), true)?, &[&p.goal, name])?;
             if open(&r).iter().any(|n| n == name) { return Err(format!("`{name}` itself must be proved from the lemmas, without `sorry`")) }
@@ -317,7 +357,7 @@ impl Run {
     }
     fn apply(&self, l: Vec<(String, Plan)>) -> Res<()> {
         let mut put = vec![];
-        for (n, x) in l { match x { Plan::False(w) => self.refute(&n, &w), Plan::Cut(b, s) => { if n == self.get().goal { self.tell(read(&s, &n)) } put.push((n, b)) } } }
+        for (n, x) in l { match x { Plan::False(w) => self.refute(&n, &w, false), Plan::Cut(b, s) => { if n == self.get().goal { self.tell(read(&s, &n)) } put.push((n, b)) } } }
         self.fill(put).map(|_| ())
     }
     fn tell(&self, t: Text) { self.edit(|p| { if !t.title.is_empty() { p.title = t.title.clone() } p.text = t }) }
@@ -390,7 +430,7 @@ impl Run {
             let mut put = vec![];
             for (n, o) in got.into_inner().unwrap_or_default() {
                 let slot = Slot::new(&code, &r, &n)?;
-                if let Some(e) = o.iter().filter_map(|x| x.as_ref().err()).find(|e| e.contains("counter-example")) { self.refute(&n, e) }
+                if let Some(e) = o.iter().filter_map(|x| x.as_ref().err()).find(|e| e.contains("counter-example")) { self.refute(&n, e, true) }
                 else if let Some(b) = o.iter().filter_map(|x| x.as_ref().ok()).find(|t| *t != "plausible").and_then(|t| fit(&slot.decl, t)) { put.push((n, b)) }
             }
             let (n, all) = (put.len(), todo.len());
@@ -422,7 +462,7 @@ impl Run {
                 }) }).collect();
                 l.into_iter().map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
             }).iter().flat_map(|s| {
-                for (a, w) in tags(s, "false") { if let Some(n) = todo.iter().find(|n| *n == attr(a, "name")) { self.refute(n, w.trim()) } }
+                for (a, w) in tags(s, "false") { if let Some(n) = todo.iter().find(|n| *n == attr(a, "name")) { self.refute(n, w.trim(), false) } }
                 tags(s, "proof").into_iter().map(|(a, b)| (attr(a, "name").to_string(), b.to_string())).collect::<Vec<_>>()
             }).collect();
             if self.halt() { return Err("STOPPED".into()) }
@@ -440,7 +480,7 @@ impl Run {
             for (_, t, l) in &mut work {
                 l.retain(|n| open.contains(n));
                 if l.is_empty() { continue }
-                let why: String = l.iter().map(|n| format!("`{n}`:\n{}\n\n", bad.iter().find(|b| b.0 == *n).map_or("no proof was given", |b| &b.1))).collect();
+                let why: String = l.iter().map(|n| format!("`{n}`:\n{}\n\n", bad.iter().find(|b| b.0 == *n).map_or(if self.doubted(n) { prompts::UNCONFIRMED } else { "no proof was given" }, |b| &b.1))).collect();
                 let s = format!("Everything else was accepted. These failed:\n\n{why}Send new proofs for these only, in the same form.");
                 if t.last().is_some_and(|t| t.user) { continue }
                 self.note("Lean", "lean", &why);
@@ -451,12 +491,14 @@ impl Run {
         Ok(())
     }
     fn branch(&self) -> Res<()> {
+        let mut idle = 0;
         for depth in 0..6 {
             self.mend()?;
+            let was = self.get().code;
             if self.halt() || !self.get().note.is_empty() { return Ok(()) }
             let todo: Vec<String> = self.holes()?.into_iter().filter(|n| self.left(n).is_none()).collect();
             if todo.is_empty() { break }
-            let hand = depth % 3 == 2;
+            let hand = depth % 3 == 2 || idle > 0;
             let (next, got, fail) = (AtomicUsize::new(0), Mutex::new(vec![]), Mutex::new(None));
             std::thread::scope(|s| for who in self.team() { let (next, got, fail, todo) = (&next, &got, &fail, &todo); s.spawn(move || while let Some(n) = todo.get(next.fetch_add(1, SeqCst)) {
                 if self.halt() { return }
@@ -467,6 +509,8 @@ impl Run {
             if got.is_empty() { if let Some(e) = fail.into_inner().unwrap_or_default() { return Err(e) } }
             self.apply(got)?;
             self.lemmas()?;
+            idle = if self.get().code == was { idle + 1 } else { 0 };
+            if idle > 1 { self.note("Lean", "", "STALLED|"); break }
         }
         self.mend()?;
         if self.halt() || !self.get().note.is_empty() || self.holes()?.is_empty() { Ok(()) } else { Err("OPEN".into()) }
@@ -490,7 +534,7 @@ impl Run {
             let mut g = Graph::new(&self.raw(&p.code)?, &p.code, &p.goal);
             for n in &mut g.nodes { n.same = None; n.used = n.used || self.left(&n.name).is_none() }
             let new = tidy(&p.code, &g, true);
-            if self.raw(&new).is_ok() { self.keep(&new)?; let l = self.holes()?; for n in names.iter().filter(|n| !l.contains(n)) { let _ = std::fs::remove_file(p.dir().join(format!("{}.false", tag(n)))); } }
+            if self.raw(&new).is_ok() { self.keep(&new)?; let l = self.holes()?; for n in names.iter().filter(|n| !l.contains(n)) { let _ = std::fs::remove_file(p.dir().join(format!("{}.refuted", tag(n)))); } }
         }
         Ok(())
     }

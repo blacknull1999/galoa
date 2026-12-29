@@ -129,6 +129,9 @@ If `{name}` is false, reply only with <false>an explicit counterexample</false>.
 the lemmas, then `{name}`
 </lean>", if problem.is_empty() { String::new() } else { format!("<problem>\n{problem}\n</problem>\n\n") })
 }
+pub const SAME: &str = "This is the same error as before, so small changes do not help. Work out why it fails, then take a different way: other lemmas, another decomposition or another formulation. ";
+pub const UNCONFIRMED: &str = "somebody already claimed that it is false, but Lean could not confirm any counterexample; treat it as true and prove it";
+pub fn resume(draft: &str) -> String { format!("\n\nAn earlier attempt at this answer ran out of time. Its unfinished notes:\n<draft>\n{draft}\n</draft>\nThe notes may contain mistakes. Do not start over: continue from what is right in them and give the answer in the required form.") }
 pub const PROVE: &str = "You prove small Lean 4 lemmas with Mathlib. A program inserts your proofs and the Lean kernel checks them. Write short, robust proofs that do not depend on guessed lemma names: when unsure of a name, prove the fact with basic tactics or give alternatives with `first | … | …`.";
 pub fn disprove(file: &str, name: &str, why: &str) -> String { format!("The file:
 ```lean
