@@ -38,7 +38,7 @@ fn state(p: &Project) -> String {
     if !p.geo.is_empty() { s += &format!("geometry problem, handled by the geometry prover instead of Lean; proved and re-checked in full: {}\n{}\n", p.solved(), cut(&super::geo::script(&p.geo), 8000)) }
     if !p.code.is_empty() { s += &format!("accepted by the Lean kernel in full: {}\nLean file:\n{}\n", p.graph.solved(), cut(&p.code, 6000)) }
     if p.stage >= STAGES { for c in &p.text.proof { s += &format!("prose of {}: {}\n", c.name, cut(&c.text, 2500)) } }
-    else { for l in p.log.iter().rev().take(8).rev() { s += &format!("[{} {}] {}\n", l.who, l.kind, cut(&l.text, 300)) } }
+    else { let led: Vec<_> = super::memory::Memory::of(&p.dir()).list().into_iter().filter(|e| e.kind == "lead").collect(); for e in &led[led.len().saturating_sub(3)..] { s += &format!("[your last orders to the team] {}\n", cut(&e.text, 1500)) } for l in p.log.iter().rev().take(8).rev() { s += &format!("[{} {}] {}\n", l.who, l.kind, cut(&l.text, 300)) } }
     s
 }
 fn turns(p: &Project) -> Vec<Turn> {
@@ -69,6 +69,7 @@ fn talk(ais: &[Arc<Ai>], room: &Room, stop: &Stop, aloud: bool) -> Result<Answer
 }
 impl Project {
     pub fn tell(&mut self, who: &str, kind: &str, text: &str) { if !text.trim().is_empty() { self.chat.push(Line { who: who.into(), kind: kind.into(), text: text.trim().into() }) } }
+    pub fn wishes(&self) -> Vec<String> { let from = self.chat.iter().rposition(|l| l.kind == "go").map_or(self.chat.len(), |i| i + 1); let mut l: Vec<String> = self.chat[from..].iter().filter(|l| l.who == "user").rev().take(6).map(|l| l.text.clone()).collect(); l.reverse(); l }
     pub fn asks(&self) -> usize { self.chat.iter().filter(|l| l.who == "user").count() }
     pub fn settle(&mut self, s: &str) {
         let form = self.chat.iter().rev().find(|l| l.kind == "form").map(|l| l.text.clone()).filter(|_| s.is_empty());
@@ -80,7 +81,7 @@ impl Project {
         self.settled = true;
     }
     pub fn restart(&mut self, s: &str) {
-        for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() { if f.path().extension().is_some_and(|e| ["jsonl", "false", "refuted", "doubt", "draft", "facts", "cuts", "web"].iter().any(|k| e == *k)) { let _ = std::fs::remove_file(f.path()); } }
+        for f in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() { if f.path().extension().is_some_and(|e| ["jsonl", "false", "refuted", "doubt", "draft", "facts", "cuts", "web", "memory"].iter().any(|k| e == *k)) { let _ = std::fs::remove_file(f.path()); } }
         let mut p = Project::new(s.into(), self.lang);
         (p.id, p.chat, p.talking, p.spent, p.pasted, p.settled) = (self.id.clone(), std::mem::take(&mut self.chat), self.talking, self.spent, false, true);
         p.tell("ai", "go", s);

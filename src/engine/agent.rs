@@ -1,7 +1,12 @@
 use super::{ai::{Ai, Stop, Turn}, json::{parse, V}, lean, prompts, tools::Door};
 use std::{fs, io::Write, path::PathBuf, sync::{Arc, Mutex}};
 
-const FULL: usize = 240_000;
+const FULL: usize = 400_000;
+const KEEP: usize = 40_000;
+const CLIP: usize = 1_500;
+const MARK: &str = "\n\n<checkpoint>\n";
+fn ends(s: &str, n: usize) -> String { let c = s.chars().count(); if c <= 2 * n { return s.into() } format!("{}\n[… {} characters left out …]\n{}", s.chars().take(n).collect::<String>(), c - 2 * n, s.chars().skip(c - n).collect::<String>()) }
+fn over(e: &str) -> bool { let e = e.to_lowercase(); ["prompt is too long", "context length", "context window", "context_length", "maximum context"].iter().any(|w| e.contains(w)) }
 #[derive(Clone, Debug, PartialEq)] pub struct Entry { pub id: usize, pub parent: Option<usize>, pub kind: String, pub text: String }
 pub struct Session { path: PathBuf, pub list: Vec<Entry>, pub leaf: Option<usize> }
 impl Session {
@@ -20,6 +25,33 @@ impl Session {
         id
     }
     fn walk(&self) -> Vec<&Entry> { let (mut v, mut at) = (vec![], self.leaf); while let Some(e) = at.and_then(|i| self.list.get(i)) { v.push(e); if e.kind == "summary" { break } at = e.parent } v.reverse(); v }
+    pub fn close(self) { let _ = fs::remove_file(&self.path); }
+    pub fn owed(&self) -> Option<String> { self.leaf.and_then(|i| self.list.get(i)).filter(|e| e.kind == "assistant").map(|e| e.text.clone()) }
+    fn size(&self) -> usize { self.walk().iter().map(|e| e.text.len()).sum() }
+    fn parts(&self) -> (String, Vec<&Entry>, Vec<&Entry>) {
+        let mut l = self.walk();
+        if l.is_empty() { return Default::default() }
+        let head = l.remove(0);
+        let (first, old) = head.text.split_once(MARK).map_or((head.text.clone(), false), |x| (x.0.into(), true));
+        let (mut at, mut n) = (l.len(), 0);
+        while at > 0 && n + l[at - 1].text.len() <= KEEP { at -= 1; n += l[at].text.len(); }
+        let tail = l.split_off(at);
+        if old { l.insert(0, head) }
+        (first, l, tail)
+    }
+    fn script(l: &[&Entry], level: usize) -> String {
+        l.iter().filter_map(|e| {
+            let t = if e.kind == "summary" { e.text.split_once(MARK).map_or(&*e.text, |x| x.1) } else { &e.text };
+            Some(match (&*e.kind, level) { ("result", 0) => format!("[result]\n{}", ends(t, CLIP / 2)), ("result", _) => return None, ("assistant", 1..) => format!("[assistant]\n{}", ends(t, CLIP)), ("summary", _) => t.into(), (k, _) => format!("[{k}]\n{t}") })
+        }).collect::<Vec<_>>().join("\n\n")
+    }
+    fn checkpoint(&mut self, words: Option<&str>) {
+        let (first, body, tail) = self.parts();
+        let recent = tail.iter().map(|e| format!("[{}]\n{}", e.kind, e.text)).collect::<Vec<_>>().join("\n\n");
+        let old = match words { Some(w) => w.trim().to_string(), None => { let s = Session::script(&body, 0); if s.len() <= FULL / 2 { s } else { ends(&Session::script(&body, 1), FULL / 8) } } };
+        let text = format!("{first}{MARK}{old}\n</checkpoint>\n\n<recent>\n{recent}\n</recent>\nThe checkpoint holds the earlier part of your own work, the recent part follows word for word. Go on from there.");
+        self.add("summary", &text);
+    }
     pub fn turns(&self) -> Vec<Turn> {
         let mut o: Vec<Turn> = vec![];
         for e in self.walk() { let user = e.kind != "assistant"; match o.last_mut() { Some(t) if t.user == user => { t.text += "\n\n"; t.text += &e.text } _ => o.push(Turn { user, text: e.text.clone() }) } }
@@ -60,14 +92,34 @@ pub type Note<'a> = &'a (dyn Fn(&str, &str) + Sync);
 pub struct Job<'a> { pub ai: &'a Ai, pub system: String, pub effort: &'a str, pub most: usize, pub stop: Stop, pub mail: Mail, pub note: Note<'a>, pub whole: &'a (dyn Fn(&str) -> bool + Sync) }
 #[derive(Debug, PartialEq)] pub enum End { Done(String), Wrong(String), Tired(String), Failed(String) }
 
+pub fn fit(ai: &Ai, system: &str, s: &mut Session, stop: &Stop) -> Result<bool, String> { if s.size() <= FULL { return Ok(false) } shrink(ai, system, s, stop).map(|_| true) }
+fn shrink(ai: &Ai, system: &str, s: &mut Session, stop: &Stop) -> Result<(), String> {
+    let light = Session::script(&s.parts().1, 0).len() <= FULL / 2;
+    let words = if light { None } else {
+        let mut t = s.turns();
+        if let Some(l) = t.last_mut().filter(|l| l.user) { l.text += "\n\n"; l.text += prompts::SHRINK } else { t.push(super::ai::user(prompts::SHRINK)) }
+        match ai.ask(system, &t, "low", stop) { Ok(r) => Some(r.text), Err(e) if e == "STOPPED" => return Err(e), Err(_) => None }
+    };
+    s.checkpoint(words.as_deref());
+    Ok(())
+}
+pub fn talk(ai: &Ai, system: &str, s: &mut Session, effort: &str, stop: &Stop) -> Result<super::ai::Reply, String> {
+    if let Some(text) = s.owed() { return Ok(super::ai::Reply { text, ..Default::default() }) }
+    fit(ai, system, s, stop)?;
+    let r = match ai.ask(system, &s.turns(), effort, stop) { Err(e) if over(&e) => { shrink(ai, system, s, stop)?; ai.ask(system, &s.turns(), effort, stop) } r => r }?;
+    s.add("assistant", &r.text);
+    Ok(r)
+}
+
 impl Job<'_> {
     pub fn run(&self, s: &mut Session, tryit: &dyn Fn(&str) -> String, accept: &dyn Fn(&str) -> Result<(), String>) -> End {
         if self.ai.hands() { return self.work(s, tryit, accept) }
-        let mut best = (String::new(), 0);
+        let (mut best, mut full) = ((String::new(), 0), false);
         for left in (0..self.most).rev() {
             for m in self.mail.take() { (self.note)("steer", &m); s.add("steer", &format!("[Message from the user]\n{m}")); }
             if let Err(e) = self.fit(s) { return End::Failed(e) }
-            let r = match self.ai.ask(&self.system, &s.turns(), self.effort, &self.stop) { Ok(r) => r, Err(e) => return End::Failed(e) };
+            let r = match self.ai.ask(&self.system, &s.turns(), self.effort, &self.stop) { Ok(r) => r, Err(e) if over(&e) && !full => { full = true; if let Err(e) = self.shrink(s) { return End::Failed(e) } continue } Err(e) => return End::Failed(e) };
+            full = false;
             s.add("assistant", &r.text);
             (self.note)("say", &format!("{}\u{1f}{}", r.tokens, r.text));
             let mut out = String::new();
@@ -95,7 +147,7 @@ impl Job<'_> {
         let door = match Door::open() { Ok(d) => d, Err(e) => return End::Failed(e) };
         let hands = |t: &str| t.replace(prompts::TOOLS, prompts::HANDS);
         let system = hands(&self.system);
-        let (mut best, mut left, mut end, mut idle) = ((String::new(), 0), self.most * 3, None, 0);
+        let (mut best, mut left, mut end, mut idle, mut full, mut faults) = ((String::new(), 0), self.most * 3, None, 0, false, 0);
         loop {
             for m in self.mail.take() { (self.note)("steer", &m); s.add("steer", &format!("[Message from the user]\n{m}")); }
             if let Err(e) = self.fit(s) { return End::Failed(e) }
@@ -123,7 +175,8 @@ impl Job<'_> {
                 out
             }));
             if let Some(e) = end { return e }
-            let r = match r { Ok(r) => r, Err(e) => return End::Failed(e) };
+            let r = match r { Ok(r) => r, Err(e) if over(&e) && !full => { full = true; if let Err(e) = self.shrink(s) { return End::Failed(e) } continue } Err(e) if super::ai::pause(&e, faults, &self.stop) => { faults += 1; continue } Err(e) => return End::Failed(e) };
+            (full, faults) = (false, 0);
             s.add("assistant", &r.text);
             (self.note)("say", &format!("{}\u{1f}{}", r.tokens, r.text));
             let mut out = String::new();
@@ -138,16 +191,9 @@ impl Job<'_> {
         }
         End::Tired(best.0)
     }
-    fn fit(&self, s: &mut Session) -> Result<(), String> { if s.turns().iter().map(|t| t.text.len()).sum::<usize>() > FULL { self.shrink(s) } else { Ok(()) } }
-    fn shrink(&self, s: &mut Session) -> Result<(), String> {
-        let mut t = s.turns();
-        if let Some(l) = t.last_mut().filter(|l| l.user) { l.text += "\n\n"; l.text += prompts::SHRINK } else { t.push(super::ai::user(prompts::SHRINK)) }
-        let first = t.first().map(|t| t.text.chars().take(30_000).collect::<String>()).unwrap_or_default();
-        let r = self.ai.ask(&self.system, &t, "low", &self.stop)?;
-        s.add("summary", &format!("{first}\n\n[Summary of the work so far]\n{}", r.text));
-        (self.note)("shrink", "");
-        Ok(())
-    }
+    fn fit(&self, s: &mut Session) -> Result<(), String> { if fit(self.ai, &self.system, s, &self.stop)? { (self.note)("shrink", ""); } Ok(()) }
+    fn shrink(&self, s: &mut Session) -> Result<(), String> { shrink(self.ai, &self.system, s, &self.stop)?; (self.note)("shrink", ""); Ok(()) }
+
 }
 pub fn typed(ai: &Ai, system: &str, q: &str, effort: &str, stop: &Stop, good: &dyn Fn(&V) -> Result<(), String>) -> Result<(V, u64), String> {
     let (mut t, mut spent, mut last) = (vec![super::ai::user(q)], 0, String::new());
@@ -172,6 +218,25 @@ mod tests { use super::*;
         let m = moves("Thinking…\n@search add comm\n@lean\n```lean\nimport Mathlib\ntheorem x : a := b\n```\n@end\n@read Nat.add_comm\n@done\nabc\n");
         assert_eq!(m, [Move::Search("add comm".into()), Move::Lean("theorem x : a := b".into()), Move::Read("Nat.add_comm".into()), Move::Done("abc".into())]);
         assert!(moves("@[simp] theorem\nemail@x").is_empty());
+    }
+    #[test] fn a_long_session_keeps_the_task_and_the_newest_work() {
+        let p = std::env::temp_dir().join(format!("{}-long-{}.jsonl", crate::ID, std::process::id()));
+        let _ = fs::remove_file(&p);
+        let mut s = Session::open(p.clone());
+        s.add("user", "the task");
+        for i in 0..60 { s.add("assistant", &format!("idea {i};")); s.add("result", &format!("answer {i}; {} last {i};", "x".repeat(9_000))); }
+        assert!(s.size() > FULL);
+        s.checkpoint(None);
+        let t = s.turns();
+        assert!(t.len() == 1 && s.size() < FULL / 2 && t[0].text.starts_with("the task") && ["idea 0;", "answer 0;", "last 0;", "idea 59;"].iter().all(|w| t[0].text.contains(w)));
+        assert!(t[0].text.contains(&format!("answer 59; {} last 59;", "x".repeat(9_000))));
+        s.add("assistant", "new idea");
+        s.checkpoint(Some("the summary"));
+        let t = s.turns();
+        assert!(t[0].text.starts_with("the task") && t[0].text.matches("<checkpoint>").count() == 1 && t[0].text.contains("the summary") && t[0].text.contains("new idea") && !t[0].text.contains("idea 0;"));
+        assert_eq!(Session::open(p.clone()).turns(), t);
+        fs::remove_file(p).unwrap();
+        assert!(over("Claude Code: Prompt is too long") && !over("no answer"));
     }
     #[test] fn history_is_a_tree() {
         let p = std::env::temp_dir().join(format!("{}-cay-{}.jsonl", crate::ID, std::process::id()));

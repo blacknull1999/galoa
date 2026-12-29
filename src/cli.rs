@@ -55,7 +55,7 @@ Steps, and who does them:
 1. state: one agent writes the statement in Lean. A condition it had to add, because the problem is false or unclear without it, is listed in `issues`: show it to the user. A Lean statement you `feed` together with a problem is compared with it by a second agent.
 2. solve: Lean's own automation first; otherwise one agent writes the whole solution and cuts it into small lemmas.
 3. lemmas: Lean proves what it can by itself, the agents share the rest.
-4. split: what is stuck is cut into smaller lemmas until nothing is left.
+4. split: the lead agent (Claude Code when there is one) reads a report after every round and orders each open lemma to be proved alone with Lean at hand or cut into smaller ones, until nothing is left. All agents share the notes of the problem, which survive a restart.
 5. shorten: by program only, no AI.
 6. explain: a fresh Lean process and the kernel check everything again; the words come from step 2.
 Plane geometry (points, lines, circles) skips Lean: an agent translates the problem for a geometry prover, whose proof an independent checker verifies step by step; then `explain`. `show` part lean gives those steps. If the prover finds nothing, the problem goes through the steps above.

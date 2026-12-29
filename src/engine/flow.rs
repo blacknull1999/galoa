@@ -1,8 +1,12 @@
-use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop, Turn}, geo, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, mathlib, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
-use std::{collections::HashSet, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
+use super::{hash, agent::{self, End, Job, Mail, Session}, ai::{self, Ai, Stop}, geo, memory::{Memory, Scene}, graph::{same_claim, short, Graph, Raw, State, SOUND}, json::V, lean, mathlib, project::{cut, links, Card, Project, Text, STAGES, STEPS}, prompts, chat::Room};
+use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
 
 pub struct Run { pub ais: Vec<Arc<Ai>>, pub down: AtomicUsize, pub room: Arc<Room>, pub stop: Stop, pub mail: Mail }
 type Res<T> = Result<T, String>;
+const GROUP: usize = 3;
+const LANES: usize = 3;
+fn born(block: &str, name: &str) -> Vec<String> { let code = lean::plain(block); let mut w = code.split_whitespace().peekable(); let mut o = vec![]; while let Some(x) = w.next() { if matches!(x, "theorem" | "lemma") { if let Some(n) = w.peek() { let n = n.trim_end_matches(':').to_string(); if n != short(name) && !o.contains(&n) { o.push(n) } } } } o }
+fn led(s: &str, todo: &[String]) -> Vec<(String, bool, String)> { tags(s, "order").into_iter().filter_map(|(a, b)| { let n = attr(a, "name"); let by = match attr(a, "do") { "prove" => true, "split" => false, _ => return None }; todo.iter().find(|t| *t == n).map(|t| (t.clone(), by, b.trim().into())) }).collect() }
 struct Slot { before: String, decl: String, after: String }
 impl Slot {
     fn new(code: &str, raw: &Raw, name: &str) -> Res<Slot> {
@@ -163,37 +167,68 @@ impl Run {
     fn brain(&self) -> usize { ai::lead(&self.ais) }
     fn deep(&self) -> usize { self.ais.iter().position(|a| a.tool == ai::CLAUDE && a.model.contains("opus")).unwrap_or(self.brain()) }
     fn team(&self) -> Vec<usize> { let b = self.brain(); std::iter::once(b).chain((0..self.ais.len()).filter(|&i| i != b && !self.ais[i].small())).collect() }
+    fn seats(&self) -> Vec<usize> { let t = self.team(); t.iter().copied().cycle().take(t.len() * LANES).collect() }
+    fn memory(&self) -> Memory { Memory::of(&self.get().dir()) }
+    fn recall(&self, names: &[String]) -> String {
+        let p = self.get();
+        let pick = |open: bool| p.graph.nodes.iter().filter(|n| n.kind == "theorem" && (n.state == State::Open) == open).map(|n| n.name.clone()).collect::<Vec<_>>();
+        let plan = std::iter::once(p.text.intro.clone()).chain(p.text.proof.iter().map(|c| c.text.clone())).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
+        prompts::recalled(&self.memory().recall(&Scene { goal: &p.goal, plan, said: p.wishes(), done: pick(false), open: pick(true) }, names))
+    }
+    fn direct(&self, todo: &[String]) -> Res<(HashMap<String, bool>, String)> {
+        let p = self.get();
+        let base = self.raw(&p.code)?;
+        let mut s = self.session("lead", &p.claim, &prompts::briefing(if p.pasted { "" } else { &p.input }, &p.claim));
+        if s.owed().is_none() {
+            let lemmas: String = todo.iter().filter_map(|n| Some(format!("```lean\n{}\n```\n", Slot::new(&p.code, &base, n).ok()?.decl.trim()))).collect();
+            s.add("user", &prompts::report(&self.recall(todo), &lemmas));
+        }
+        let mut who = String::new();
+        let r = match self.with(self.brain(), &mut |ai| { who = format!("Lead · {}", ai.title()); agent::talk(ai, &prompts::lead(prompts::LANGS[p.lang.min(3)]), &mut s, "medium", &self.stop) }) { Ok(r) => r, Err(_) if self.halt() => return Err("STOPPED".into()), Err(e) => return Err(e) };
+        self.note(&who, "say", &format!("{}\u{1f}{}", r.tokens, r.text));
+        s.add("result", "[orders given]");
+        let m = self.memory();
+        let orders = led(&r.text, todo);
+        for (n, _, a) in &orders { if !a.is_empty() { m.add("advice", n, a, &[]) } }
+        let (note, again) = (one(&r.text, "note"), one(&r.text, "replan"));
+        m.add("lead", &p.goal, &format!("{note}\n{}{}", orders.iter().map(|(n, by, a)| format!("{} {n}: {a}\n", if *by { "prove" } else { "split" })).collect::<String>(), if again.is_empty() { String::new() } else { format!("new plan: {again}") }), &[]);
+        if !note.is_empty() { self.edit(|p| p.tell("ai", "", note)) }
+        Ok((orders.into_iter().map(|x| (x.0, x.1)).collect(), again.into()))
+    }
     fn judge_seat(&self) -> usize { let b = self.brain(); self.team().get(1).copied().or((0..self.ais.len()).find(|&i| i != b)).unwrap_or(b) }
     fn clerk(&self) -> usize { self.ais.iter().position(|a| a.small()).unwrap_or(self.brain()) }
     #[allow(clippy::too_many_arguments)]
+    fn session(&self, kind: &str, key: &str, first: &str) -> Session {
+        let mut s = Session::open(self.get().dir().join(format!("{kind}-{}.jsonl", hash::sha256(key.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect::<String>())));
+        if s.list.is_empty() { s.add("user", first); }
+        s
+    }
     fn press<T>(&self, first: usize, who: &str, system: &str, q: &str, effort: &str, tries: usize, good: &dyn Fn(&str) -> Res<T>) -> Res<Option<T>> {
         self.with(first, &mut |ai| {
-            let draft = self.get().dir().join(format!("{}.draft", hash::sha256(format!("{system}\0{q}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()));
-            let mut t = vec![ai::user(q)];
-            if let Ok(d) = std::fs::read_to_string(&draft) { t[0].text += &prompts::resume(&d) }
+            let mut s = self.session("ask", &format!("{system}\0{q}"), q);
             let (mut stall, mut late) = (Stall::default(), false);
             for _ in 0..tries {
-                for m in self.mail.take() { self.note(who, "steer", &m); if let Some(l) = t.last_mut() { l.text += &format!("\n\n[Message from the user]\n{m}") } }
-                let r = match ai.ask(system, &t, effort, &self.stop) {
+                if s.owed().is_none() { for m in self.mail.take() { self.note(who, "steer", &m); s.add("steer", &format!("[Message from the user]\n{m}")); } }
+                let r = match agent::talk(ai, system, &mut s, effort, &self.stop) {
                     Ok(r) => r,
                     Err(e) => {
                         let d = ai::draft();
                         if !matches!(&*e, "TIMEOUT" | "STOPPED") || d.is_empty() { return Err(e) }
-                        let _ = std::fs::write(&draft, &d);
+                        s.add("steer", prompts::resume(&d).trim());
                         if e == "STOPPED" || late { return Err(e) }
                         late = true;
                         self.note(&format!("{who} · {}", ai.title()), "", "LATE|");
-                        if let Some(l) = t.last_mut() { l.text += &prompts::resume(&d) }
                         continue
                     }
                 };
                 self.note(&format!("{who} · {}", ai.title()), "say", &format!("{}\u{1f}{}", r.tokens, r.text));
                 match good(&r.text) {
-                    Ok(x) => { let _ = std::fs::remove_file(&draft); return Ok(Some(x)) }
+                    Ok(x) => { s.close(); return Ok(Some(x)) }
                     Err(_) if self.halt() => return Err("STOPPED".into()),
-                    Err(e) => { if [prompts::GEOMETRY, prompts::STEPS].contains(&system) { self.note("Geometry", "draw", &e) } else { self.note("Lean", "lean", &e) } let times = stall.hit(&e); if times > 2 { self.note(who, "", "STALLED|"); return Ok(None) } t.push(Turn { user: false, text: r.text }); t.push(ai::user(format!("This was not accepted:\n{e}\n\n{}Send the corrected answer in full, in the same form.", if times > 1 { prompts::SAME } else { "" }))) }
+                    Err(e) => { if [prompts::GEOMETRY, prompts::STEPS].contains(&system) { self.note("Geometry", "draw", &e) } else { self.note("Lean", "lean", &e) } let times = stall.hit(&e); if times > 2 { self.note(who, "", "STALLED|"); s.close(); return Ok(None) } s.add("result", &(format!("This was not accepted:\n{e}\n\n{}Send the corrected answer in full, in the same form.", if times > 1 { prompts::SAME } else { "" }))); }
                 }
             }
+            s.close();
             Ok(None)
         })
     }
@@ -248,7 +283,7 @@ impl Run {
             }
             if !top { self.note("Lean", "wrong", &format!("{}: {why}", short(name))) }
         }
-        if top { self.edit(|p| p.note = format!("{SURE}{}", cut(why, 600))) } else { let _ = std::fs::write(p.dir().join(format!("{}.refuted", tag(name))), cut(why, 1500)); }
+        if top { self.edit(|p| p.note = format!("{SURE}{}", cut(why, 600))) } else { self.memory().add("false", name, &cut(why, 1500), &[]); let _ = std::fs::write(p.dir().join(format!("{}.refuted", tag(name))), cut(why, 1500)); }
     }
 
     fn disprove(&self, name: &str, why: &str) -> Res<bool> {
@@ -401,13 +436,17 @@ impl Run {
         let cuts = std::fs::read_to_string(self.cuts(name)).unwrap_or_default();
         let web = if top && ai::online() { std::fs::read_to_string(self.report()).unwrap_or_default() } else { String::new() };
         if self.halt() { return Err("STOPPED".into()) }
-        let ask = prompts::outline(problem, &file, &facts, &cuts, &web, name, top.then(|| prompts::LANGS[p.lang.min(3)]), more);
+        let ask = prompts::outline(problem, &file, &facts, &cuts, &web, name, top.then(|| prompts::LANGS[p.lang.min(3)]), &if top && more.is_empty() { String::new() } else { self.recall(&[name.to_string()]) + more });
         self.press(who, &format!("{} · {}", if top { "Planner" } else { "Splitter" }, short(name)), prompts::PLAN, &ask, if top { "high" } else { "medium" }, tries, &good)
     }
     fn apply(&self, l: Vec<(String, Plan)>) -> Res<()> {
-        let mut put = vec![];
-        for (n, x) in l { match x { Plan::False(w) => self.refute(&n, &w, false), Plan::Cut(b, s) => { if n == self.get().goal { self.tell(read(&s, &n)) } put.push((n, b)) } } }
-        self.fill(put).map(|_| ())
+        let (mut put, mut ideas) = (vec![], vec![]);
+        for (n, x) in l { match x { Plan::False(w) => self.refute(&n, &w, false), Plan::Cut(b, s) => { if n == self.get().goal { self.tell(read(&s, &n)) } ideas.push((n.clone(), one(&s, "idea").to_string(), born(&b, &n))); put.push((n, b)) } } }
+        let bad = self.fill(put)?;
+        let m = self.memory();
+        for (n, e) in &bad { m.add("unsplit", n, e, &[]) }
+        for (n, idea, made) in ideas { if !made.is_empty() && !bad.iter().any(|b| b.0 == n) { m.add("split", &n, &idea, &made) } }
+        Ok(())
     }
     fn tell(&self, t: Text) { self.edit(|p| { if !t.title.is_empty() { p.title = t.title.clone() } p.text = t }) }
 
@@ -499,24 +538,27 @@ impl Run {
         let p = self.get();
         let r = self.raw(&p.code)?;
         let team = self.team();
-        let each = todo.len().div_ceil(team.len()).max(1);
-        let mut work: Vec<(usize, Vec<Turn>, Vec<String>)> = todo.chunks(each).zip(&team).map(|(l, &who)| (who, vec![ai::user(prompts::prove(&brief(&p.code, &r, &l[l.len() - 1]), &l.join(", ")))], l.to_vec())).collect();
-        for effort in ["low", "medium", "medium"] {
+        let mut last: HashMap<String, (&str, String)> = HashMap::new();
+        let mut work: Vec<(usize, Session, Vec<String>)> = todo.chunks(GROUP).zip(team.iter().cycle()).map(|(l, &who)| { let q = prompts::prove(&brief(&p.code, &r, &l[l.len() - 1]), &l.join(", ")) + &self.recall(l); (who, self.session("group", &q, &q), l.to_vec()) }).collect();
+        for effort in ["low", "medium"] {
             let fail = Mutex::new(None);
             let hard = Mutex::new(vec![]);
             let got: Vec<(String, String)> = std::thread::scope(|s| {
-                let l: Vec<_> = work.iter_mut().filter(|w| !w.2.is_empty()).map(|w| { let fail = &fail; s.spawn(move || {
-                    for m in self.mail.take() { self.note("Prover", "steer", &m); if let Some(l) = w.1.last_mut() { l.text += &format!("\n\n[Message from the user]\n{m}") } }
+                let queue = Arc::new(Mutex::new(work.iter_mut().filter(|w| !w.2.is_empty())));
+                let l: Vec<_> = self.seats().into_iter().map(|_| { let (fail, queue) = (&fail, queue.clone()); s.spawn(move || { let mut said = vec![]; loop {
+                    if self.halt() { return said }
+                    let Some(w) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else { return said };
+                    if w.1.owed().is_none() { for m in self.mail.take() { self.note("Prover", "steer", &m); w.1.add("steer", &format!("[Message from the user]\n{m}")); } }
                     let mut who = String::new();
-                    match self.with(w.0, &mut |ai| { who = format!("Prover · {}", ai.title()); ai.ask(prompts::PROVE, &w.1, effort, &self.stop) }) {
-                        Ok(r) => { self.note(&who, "say", &format!("{}\u{1f}{}", r.tokens, r.text)); w.1.push(Turn { user: false, text: r.text.clone() }); r.text }
-                        Err(e) => { *fail.lock().unwrap_or_else(|e| e.into_inner()) = Some(e); String::new() }
+                    match self.with(w.0, &mut |ai| { who = format!("Prover · {}", ai.title()); agent::talk(ai, prompts::PROVE, &mut w.1, effort, &self.stop) }) {
+                        Ok(r) => { self.note(&who, "say", &format!("{}\u{1f}{}", r.tokens, r.text)); said.push(r.text) }
+                        Err(e) => *fail.lock().unwrap_or_else(|e| e.into_inner()) = Some(e),
                     }
-                }) }).collect();
-                l.into_iter().map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
+                } }) }).collect();
+                l.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
             }).iter().flat_map(|s| {
                 for (a, w) in tags(s, "false") { if let Some(n) = todo.iter().find(|n| *n == attr(a, "name")) { self.refute(n, w.trim(), false) } }
-                hard.lock().unwrap_or_else(|e| e.into_inner()).extend(tags(s, "hard").iter().map(|(a, _)| attr(a, "name").to_string()));
+                hard.lock().unwrap_or_else(|e| e.into_inner()).extend(tags(s, "hard").iter().map(|(a, b)| (attr(a, "name").to_string(), b.trim().to_string())));
                 tags(s, "proof").into_iter().map(|(a, b)| (attr(a, "name").to_string(), b.to_string())).collect::<Vec<_>>()
             }).collect();
             if self.halt() { return Err("STOPPED".into()) }
@@ -531,33 +573,52 @@ impl Run {
             }
             bad.extend(self.fill(put)?);
             let open: Vec<String> = self.holes()?.into_iter().filter(|n| self.left(n).is_none()).collect();
-            let hard = hard.into_inner().unwrap_or_default();
+            let hard: HashMap<String, String> = hard.into_inner().unwrap_or_default().into_iter().collect();
+            for n in work.iter().flat_map(|w| &w.2).filter(|n| open.contains(n)) {
+                if let Some(h) = hard.get(n) { last.insert(n.clone(), ("hard", h.clone())); } else if let Some(b) = bad.iter().find(|b| b.0 == *n) { last.insert(n.clone(), ("failed", b.1.clone())); } else { last.entry(n.clone()).or_insert(("hard", String::new())); }
+            }
             for (_, t, l) in &mut work {
-                l.retain(|n| open.contains(n) && !hard.contains(n));
+                l.retain(|n| open.contains(n) && !hard.contains_key(n));
                 if l.is_empty() { continue }
                 let why: String = l.iter().map(|n| format!("`{n}`:\n{}\n\n", bad.iter().find(|b| b.0 == *n).map_or(if self.doubted(n) { prompts::UNCONFIRMED } else { "no proof was given" }, |b| &b.1))).collect();
                 let s = format!("Everything else was accepted. These failed:\n\n{why}Send new proofs for these only, in the same form.");
-                if t.last().is_some_and(|t| t.user) { continue }
+                if t.owed().is_none() { continue }
                 self.note("Lean", "lean", &why);
-                t.push(ai::user(s));
+                t.add("result", &s);
             }
             if work.iter().all(|w| w.2.is_empty()) { break }
         }
+        for w in work { w.1.close() }
+        let open = self.holes()?;
+        let m = self.memory();
+        for n in &todo { if let Some((k, t)) = last.get(n).filter(|_| open.contains(n) && self.left(n).is_none()) { m.add(k, n, t, &[]) } }
         Ok(())
     }
     fn branch(&self) -> Res<()> {
         let mut idle = 0;
-        for depth in 0..6 {
+        for _ in 0..12 {
             self.mend()?;
             let was = self.get().code;
             if self.halt() || !self.get().note.is_empty() { return Ok(()) }
             let todo: Vec<String> = self.holes()?.into_iter().filter(|n| self.left(n).is_none()).collect();
             if todo.is_empty() { break }
-            let hand = depth % 3 == 2 || idle > 0;
+            let (orders, again) = self.direct(&todo).or_else(|e| if e == "STOPPED" { Err(e) } else { Ok(Default::default()) })?;
+            if !again.is_empty() {
+                let goal = self.get().goal;
+                if let Some(x) = self.plan(self.brain(), &goal, &format!("\nThe lead gave up the plan in the notes and wants another one: {again}"), 6)? {
+                    self.apply(vec![(goal, x)])?;
+                    self.sweep()?;
+                    self.lemmas()?;
+                    continue
+                }
+            }
+            let m = self.memory();
+            let hand = |n: &str| orders.get(n).copied().unwrap_or_else(|| matches!(m.last(n).as_deref(), Some("failed" | "unsplit")));
             let (next, got, fail) = (AtomicUsize::new(0), Mutex::new(vec![]), Mutex::new(None));
-            std::thread::scope(|s| for who in self.team() { let (next, got, fail, todo) = (&next, &got, &fail, &todo); s.spawn(move || while let Some(n) = todo.get(next.fetch_add(1, SeqCst)) {
+            std::thread::scope(|s| for who in self.seats().into_iter().take(todo.len()) { let (next, got, fail, todo, hand, m) = (&next, &got, &fail, &todo, &hand, &m); s.spawn(move || while let Some(n) = todo.get(next.fetch_add(1, SeqCst)) {
                 if self.halt() { return }
-                match if hand { self.craft(who, n) } else { self.plan(who, n, "", 4) } { Ok(Some(x)) => got.lock().unwrap_or_else(|e| e.into_inner()).push((n.clone(), x)), Ok(None) => {} Err(e) => *fail.lock().unwrap_or_else(|e| e.into_inner()) = Some(e) }
+                let by = hand(n);
+                match if by { self.craft(who, n) } else { self.plan(who, n, "", 4) } { Ok(Some(x)) => got.lock().unwrap_or_else(|e| e.into_inner()).push((n.clone(), x)), Ok(None) => if !by { m.add("unsplit", n, "", &[]) } Err(e) => *fail.lock().unwrap_or_else(|e| e.into_inner()) = Some(e) }
             }); });
             if self.halt() { return Ok(()) }
             let got = got.into_inner().unwrap_or_default();
@@ -565,7 +626,7 @@ impl Run {
             self.apply(got)?;
             self.lemmas()?;
             idle = if self.get().code == was { idle + 1 } else { 0 };
-            if idle > 1 { self.note("Lean", "", "STALLED|"); break }
+            if idle > 2 { self.note("Lean", "", "STALLED|"); break }
         }
         self.mend()?;
         if self.halt() || !self.get().note.is_empty() || self.holes()?.is_empty() { Ok(()) } else { Err("OPEN".into()) }
@@ -602,13 +663,19 @@ impl Run {
         let tryit = |b: &str| { let c = if has(b, short(name)) { slot.with(b) } else { format!("{}\n\n{b}", slot.before) }; self.check(&c, false).map_or_else(|e| e, |c| c.say(6000)) };
         let accept = |b: &str| { let r = self.sound(&base, self.check(&slot.with(b), true)?, &[&p.goal, name])?; let was = open(&base); match open(&r).into_iter().find(|n| n == name || !was.contains(n)) { Some(n) => Err(format!("`{n}` still contains `sorry`")), None => Ok(()) } };
         let mut s = Session::open(p.dir().join(format!("{}.jsonl", tag(name))));
-        if s.list.is_empty() { s.add("user", &prompts::stuck(&brief(&p.code, &base, name), name, &slot.decl)); }
+        let (file, known) = (brief(&p.code, &base, name), self.recall(&[name.to_string()]));
+        s.add("user", &(if s.list.is_empty() { prompts::stuck(&file, name, &slot.decl) } else { prompts::again(&file, name, &slot.decl) } + &known));
         let end = self.with(who, &mut |ai| {
             let me = format!("Prover · {}", ai.title());
             let note = |k: &str, t: &str| self.note(&me, k, t);
-            match (Job { ai, system: prompts::worker(), effort: "medium", most: 14, stop: self.stop.child(), mail: self.mail.clone(), note: &note, whole: &whole }).run(&mut s, &tryit, &accept) { End::Failed(e) => Err(e), e => Ok(e) }
+            match (Job { ai, system: prompts::worker(), effort: "medium", most: 30, stop: self.stop.child(), mail: self.mail.clone(), note: &note, whole: &whole }).run(&mut s, &tryit, &accept) { End::Failed(e) => Err(e), e => Ok(e) }
         })?;
-        Ok(match end { End::Done(b) => Some(Plan::Cut(b, String::new())), End::Wrong(w) => Some(Plan::False(w)), _ => None })
+        Ok(match end {
+            End::Done(b) => Some(Plan::Cut(b, String::new())),
+            End::Wrong(w) => Some(Plan::False(w)),
+            End::Tired(best) => { let said = s.list.iter().rev().find(|e| e.kind == "assistant").map_or("", |e| &e.text); self.memory().add("stuck", name, &format!("{}\nThe last version:\n{}", cut(said, 1200), cut(&best, 3000)), &[]); None }
+            End::Failed(_) => None,
+        })
     }
 
     fn shorten(&self) -> Res<()> {
@@ -694,6 +761,7 @@ pub fn feed(p: &mut Project, step: usize, code: &str, words: &str) -> Res<()> {
     } else { (p.claim, p.checked, p.issues) = (claim_of(&code, &r, &goal, &Stop::default()), false, vec![]); p.goal = goal }
     if !words.trim().is_empty() { p.text = read(words, &p.goal); p.told.clear() } else if step < 5 { p.text = Text::default(); p.told.clear() }
     if !p.text.title.is_empty() { p.title = p.text.title.clone() }
+    if step < 3 { Memory::of(&p.dir()).clear() }
     (p.graph, p.code, p.stage) = (g, code, step);
     (p.geometry, p.geo) = (Some(false), vec![]);
     (p.before, p.after) = (0, 0);

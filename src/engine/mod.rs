@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod memory;
 pub mod ai;
 pub mod chat;
 pub mod ear;

@@ -4,6 +4,16 @@ use std::{sync::{atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}, Arc, Mutex
 pub const BASE: &str = "https://1gw.gwai.cloud";
 pub const MODEL: &str = "gpt-6.3-astra";
 pub const MOST: usize = 4;
+const LINES: usize = 8;
+const WAITS: [u64; 7] = [2, 5, 15, 30, 60, 120, 240];
+pub fn passing(e: &str) -> bool { let e = e.to_lowercase(); ["overloaded", "rate limit", "rate_limit", "too many requests", " 429", " 500", " 502", " 503", " 504", " 529", "internal server error", "connection", "network", "socket", "econnreset", "fetch failed", "stream disconnected", "no answer"].iter().any(|w| e.contains(w)) }
+pub fn pause(e: &str, n: usize, stop: &Stop) -> bool {
+    let Some(s) = WAITS.get(n).filter(|_| passing(e)) else { return false };
+    super::log::add("AI", &format!("{e} · again in {s} s"));
+    let until = std::time::Instant::now() + Duration::from_secs(if cfg!(test) { 0 } else { *s });
+    while std::time::Instant::now() < until { if stop.on() { return false } std::thread::sleep(Duration::from_millis(100)) }
+    !stop.on()
+}
 
 #[derive(Clone, Default)] pub struct Stop(Arc<(AtomicBool, Mutex<Vec<Stop>>)>);
 impl Stop {
@@ -144,7 +154,12 @@ impl Ai {
     #[allow(clippy::too_many_arguments)]
     fn send(&self, system: &str, turns: &[Turn], files: &[Media], effort: &str, door: &str, stop: &Stop, serve: &mut dyn FnMut()) -> Result<Reply, String> {
         let from = std::time::Instant::now();
-        let r = self.through(system, turns, files, effort, door, stop, serve);
+        let mut r = self.through(system, turns, files, effort, door, stop, serve);
+        for n in 0..WAITS.len() {
+            let Err(e) = &r else { break };
+            if !door.is_empty() || !pause(e, n, stop) { break }
+            r = self.through(system, turns, files, effort, door, stop, serve);
+        }
         if let Ok(r) = &r { self.bill.lock().unwrap_or_else(|e| e.into_inner()).add(Bill { tokens: r.tokens, cost: r.cost.unwrap_or(0.0), unpriced: if r.cost.is_some() { 0 } else { r.tokens } }) }
         let what = system.chars().take(60).collect::<String>();
         super::log::time(TOOL_NAMES[self.tool], from, &match &r { Ok(r) => format!("{} · {effort} · {} tokens{} · {what}", self.title(), r.tokens, r.cost.map_or(String::new(), |c| format!(" · ${c:.4}"))), Err(e) => format!("{} · {e} · {what}", self.title()) });
@@ -201,7 +216,7 @@ impl Ai {
             line.seen = turns.iter().map(|t| t.text.trim().to_string()).chain([text.clone()]).collect();
             let mut l = self.lines.lock().unwrap_or_else(|e| e.into_inner());
             l.push(line);
-            if l.len() > MOST { l.remove(0); }
+            if l.len() > LINES { l.remove(0); }
         }
         Ok(Reply { text, model: self.title(), tokens, cost })
     }
@@ -260,7 +275,7 @@ fn hear(talk: &proc::Talk, limit: Duration, stop: &Stop, serve: &mut dyn FnMut()
             "result" => {
                 let whole = parts.whole(v.s("result"));
                 let t = whole.as_str();
-                if v.b("is_error") || t.is_empty() { return Err(if t.is_empty() { v.s("subtype") } else { t }.chars().take(300).collect()) }
+                if v.b("is_error") || t.is_empty() { return Err(if !t.is_empty() { t } else if v.s("subtype") == "success" { "no answer" } else { v.s("subtype") }.chars().take(300).collect()) }
                 return Ok((t.into(), count(&["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]), v.n("total_cost_usd")))
             }
             "stream_event" => { jot(&v); parts.hear(&v) }
@@ -370,6 +385,14 @@ mod tests { use super::*;
         change(&mut c, 0, Tweak::Key(String::new())); assert!(!picks(&c)[0].key);
         for _ in 0..9 { change(&mut c, 0, Tweak::More) } assert_eq!(picks(&c).len(), MOST);
         for _ in 0..9 { change(&mut c, 0, Tweak::Less) } assert_eq!(picks(&c).len(), 1);
+    }
+    #[test] fn waits_only_for_faults_that_pass() {
+        assert!(passing("Claude Code: API Error: 529 Overloaded") && passing("no answer") && passing("Connection reset by peer"));
+        assert!(!passing("NO_KEY") && !passing("STOPPED") && !passing("TIMEOUT") && !passing("Invalid API key"));
+        let s = Stop::default();
+        assert!(!pause("NO_KEY", 0, &s) && !pause("overloaded", WAITS.len(), &s));
+        s.now();
+        assert!(!pause("overloaded", 5, &s));
     }
     #[test] fn joins_an_answer_sent_in_parts() {
         let start = r#"{"event":{"type":"message_start"}}"#;

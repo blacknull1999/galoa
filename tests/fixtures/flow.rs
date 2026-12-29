@@ -67,9 +67,9 @@ fn drive(mut p: Project, answer: impl Fn(&V) -> String + Send + Sync + 'static) 
     p
 }
 pub fn last(v: &V) -> (String, usize) { let l = v.get("input").list(); (l.last().unwrap().s("content").into(), l.iter().filter(|t| t.s("role") == "assistant").count()) }
-pub const EVEN: &str = "/-- Even number. -/\ndef Even (n : Nat) : Prop := ∃ k, n = 2 * k\n\ntheorem goal (a b : Nat) (ha : Even a) (hb : Even b) : Even (a + b)";
-pub const GOAL: &str = "theorem goal (a b : Nat) (ha : Even a) (hb : Even b) : Even (a + b)";
-pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is even.</abstract><problem>Let a, b be even.</problem><theorem>The number a + b is [[Even|even]].</theorem><def name=\"Even\" title=\"Even number\">The number n = 2k.</def><proof>By [[h2|the lemma]] and [[missing|a missing place]].</proof>";
+pub const EVEN: &str = "/-- Even number. -/\ndef Evenly (n : Nat) : Prop := ∃ k, n = 2 * k\n\ntheorem goal (a b : Nat) (ha : Evenly a) (hb : Evenly b) : Evenly (a + b)";
+pub const GOAL: &str = "theorem goal (a b : Nat) (ha : Evenly a) (hb : Evenly b) : Evenly (a + b)";
+pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is even.</abstract><problem>Let a, b be even.</problem><theorem>The number a + b is [[Evenly|even]].</theorem><def name=\"Evenly\" title=\"Even number\">The number n = 2k.</def><proof>By [[h2|the lemma]] and [[missing|a missing place]].</proof>";
 
 #[test] fn looks_things_up_before_planning() {
     assert_eq!(few(vec!["theorem A".into(), "theorem B".into()]), ["theorem A", "theorem B"]);
@@ -80,6 +80,11 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     assert!(ask("theorem A").contains("<web>\nsolved by A\n</web>") && !ask("").contains("<web>"));
     assert_eq!(cited("theorem A.b (x : N) : p [F]\nlemma c : q [F]\ndef d : r [F]\ntheorem Lean.x : p [F]"), ["A.b", "c"]);
     assert_eq!(starts("no chain after 9 moves\n- `apply A` leaves: `x`\nother"), "- `apply A` leaves: `x`");
+}
+#[test] fn reads_the_orders_of_the_lead() {
+    let l = led("<order name=\"a\" do=\"prove\"> by induction </order>\n<order name=\"b\" do=\"split\">two parts</order><order name=\"x\" do=\"split\">unknown</order><order name=\"a_1\" do=\"dance\">no</order>", &["a".into(), "b".into(), "a_1".into()]);
+    assert_eq!(l, [("a".to_string(), true, "by induction".to_string()), ("b".into(), false, "two parts".into())]);
+    assert_eq!(born("/-- theorem of old -/\ntheorem a_1 : 1 = 1 := by sorry\nlemma a_2 (n : ℕ) : n = n := rfl\ntheorem a : True := trivial", "a"), ["a_1", "a_2"]);
 }
 #[test] fn notices_a_stall() {
     let mut s = Stall::default();
@@ -94,7 +99,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     assert_eq!(indent("simp\n    omega\n  ring"), "  simp\n      omega\n    ring");
     assert!(tactics(" (x y : ℝ) : x / y ≤ 1").iter().any(|t| t.contains("sq_nonneg (x - y)")) && tactics(" : 1 = 1").last().unwrap() == "plausible");
     let t = read(TOLD, "goal");
-    assert!(t.title == "Sum of two even numbers" && t.cards.len() == 2 && t.cards[0].name == "Even" && t.cards[1].name == "goal" && t.proof[0].text.starts_with("By"));
+    assert!(t.title == "Sum of two even numbers" && t.cards.len() == 2 && t.cards[0].name == "Evenly" && t.cards[1].name == "goal" && t.proof[0].text.starts_with("By"));
     assert_eq!(read(&super::write(&t, "goal"), "goal"), t);
     assert!(read("Only a solution.", "goal").proof[0].text == "Only a solution." && tags("<proof name=\"a\">x</proof> <proof name=\"b\">y</proof> <proof", "proof").len() == 2);
     let s = brief(SRC, &Raw::read(crate::engine::graph::tests::OUT).unwrap(), "goal");
@@ -102,21 +107,21 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
 }
 #[test] #[ignore] fn whole_flow_solved() {
     let mut p = Project::new("Prove that the sum of two even numbers is even.".into(), 3);
-    p.settled = true;
+    (p.settled, p.geometry) = (true, Some(false));
     let p = drive(p, |v| {
         let (sys, (q, n)) = (v.s("instructions"), last(v));
         if sys.contains("You translate mathematics") { return if n == 0 { "<lean>\ntheorem goal : 1 = 2 := by exact foo\n</lean>".into() } else { format!("<lean>\nimport Mathlib\n-- added: a, b are natural numbers\n{EVEN} := by sorry\n</lean>") } }
         if sys.contains("You solve mathematics") { return format!("{TOLD}<lean>\n{}\n</lean>", match n {
-            0 => "theorem goal (a b : Nat) (ha : Even a) : Even (a + a) := ⟨a, by omega⟩".into(),
+            0 => "theorem goal (a b : Nat) (ha : Evenly a) : Evenly (a + a) := ⟨a, by omega⟩".into(),
             1 => format!("theorem h9 (k : Nat) : k = k := by sorry\n{GOAL} := by sorry"),
             2 => format!("axiom cheat : False\n{GOAL} := cheat.elim"),
-            _ => format!("theorem h1 (k l : Nat) : 2 * k + 2 * l = 2 * (k + l) := by sorry\ntheorem h2 (x y : Nat) : 2 * x + 2 * y = 2 * (x + y) := by sorry\ntheorem triple (n : Nat) (h : Even n) : Even (n + n + n) := by sorry\ntheorem extra : 1 = 1 := rfl\n{GOAL} := by\n  have _ := triple a ha\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  have h0 := h1 0 0\n  exact ⟨k + l, h2 k l⟩") }) }
+            _ => format!("theorem h1 (k l : Nat) : 2 * k + 2 * l = 2 * (k + l) := by sorry\ntheorem h2 (x y : Nat) : 2 * x + 2 * y = 2 * (x + y) := by sorry\ntheorem triple (n : Nat) (h : Evenly n) : Evenly (n + n + n) := by sorry\ntheorem extra : 1 = 1 := rfl\n{GOAL} := by\n  have _ := triple a ha\n  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n  have h0 := h1 0 0\n  exact ⟨k + l, h2 k l⟩") }) }
         assert!(sys.contains("You prove small"), "must not be asked: {sys}");
         assert!(q.contains("triple") && !q.contains("Prove these: h1"));
         if n == 0 { "<proof name=\"triple\">\nexact foo\n</proof>".into() } else { assert!(q.contains("foo")); "<proof name=\"triple\">\nobtain ⟨k, rfl⟩ := h\nexact ⟨3 * k, by omega⟩\n</proof>".into() }
     });
     assert!(p.stage == STAGES && p.error.is_empty() && p.graph.solved() && p.issues == ["a, b are natural numbers"] && p.checked, "{}", p.error);
-    assert!(p.claim.contains("(hb : Even b)") && !p.code.contains("cheat") && !p.code.contains("extra") && p.after < p.before, "{} → {}", p.before, p.after);
+    assert!(p.claim.contains("(hb : Evenly b)") && !p.code.contains("cheat") && !p.code.contains("extra") && p.after < p.before, "{} → {}", p.before, p.after);
     assert!(p.title == "Sum of two even numbers" && p.text.cards.len() == 2 && p.text.proof[0].text.ends_with("and a missing place."), "{:?}", p.text);
 }
 #[test] #[ignore] fn whole_flow_split() {
@@ -126,11 +131,12 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     let p = drive(p, |v| {
         let (sys, (q, _)) = (v.s("instructions"), last(v));
         let first = v.get("input").list()[0].s("content").to_string();
+        if sys.contains("You lead a team") { assert!(q.contains("lemma_1") || q.contains("helper") || q.contains("lemma_wrong")); return "<order name=\"lemma_1\" do=\"split\">one identity</order><note>Almost done.</note>".into() }
         if sys.contains("You solve mathematics") {
             let sorry = |s: &str| format!("<lean>\n{s} := by sorry\n\n");
             let end = "  obtain ⟨k, rfl⟩ := ha\n  obtain ⟨l, rfl⟩ := hb\n";
-            return if first.contains("First prove `lemma_1`") { format!("{}theorem lemma_1 (k l : Nat) : Even (2 * k + 2 * l) := ⟨k + l, helper k l⟩\n</lean>", sorry("theorem helper (k l : Nat) : 2 * k + 2 * l = 2 * (k + l)")) }
-            else if first.contains("are false") { assert!(first.contains("lemma_wrong")); format!("{TOLD}{}{GOAL} := by\n{end}  exact lemma_1 k l\n</lean>", sorry("theorem lemma_1 (k l : Nat) : Even (2 * k + 2 * l)")) }
+            return if first.contains("takes the place of the declaration `lemma_1`") { format!("{}theorem lemma_1 (k l : Nat) : Evenly (2 * k + 2 * l) := ⟨k + l, helper k l⟩\n</lean>", sorry("theorem helper (k l : Nat) : 2 * k + 2 * l = 2 * (k + l)")) }
+            else if first.contains("are false") { assert!(first.contains("lemma_wrong")); format!("{TOLD}{}{GOAL} := by\n{end}  exact lemma_1 k l\n</lean>", sorry("theorem lemma_1 (k l : Nat) : Evenly (2 * k + 2 * l)")) }
             else { format!("{TOLD}{}{GOAL} := by\n  have _ := lemma_wrong 1\n{end}  exact ⟨k + l, by omega⟩\n</lean>", sorry("theorem lemma_wrong (n : Nat) : n < 5")) }
         }
         assert!(sys.contains("You prove small"), "must not be asked: {sys}");
@@ -145,7 +151,7 @@ pub const TOLD: &str = "<title>Sum of two even numbers</title><abstract>It is ev
     p.settled = true;
     assert!(feed(&mut p, 4, &format!("{EVEN} := by sorry"), "").unwrap_err().contains("goal") && feed(&mut p, 1, "theorem goal : foo := rfl", "").is_err() && p.claim.is_empty());
     feed(&mut p, 4, &done, "My own words.").unwrap();
-    assert!(p.stage == 4 && p.claim.contains("sorry") && p.claim.contains("def Even") && !p.checked);
+    assert!(p.stage == 4 && p.claim.contains("sorry") && p.claim.contains("def Evenly") && !p.checked);
     assert!(feed(&mut p, 4, "theorem goal : 1 = 1 := rfl", "").is_err() && p.code == done);
     let mut q = p.clone(); q.until = 5;
     assert_eq!(drive(q, |_| panic!()).stage, 5);
