@@ -87,7 +87,9 @@ pub fn save_snap() -> Result<(), String> {
 }
 struct Server { quick: bool, talk: Talk, _room: Room, id: usize, used: Instant }
 static SERVERS: [Mutex<Option<Server>>; 8] = [const { Mutex::new(None) }; 8];
-pub fn hands() -> usize { std::thread::available_parallelism().map_or(2, |n| n.get()).min(crate::os::memory() as usize / 3_000).clamp(2, SERVERS.len()) }
+pub fn hands() -> usize { room_for(std::thread::available_parallelism().map_or(2, |n| n.get()), crate::os::memory() as usize) }
+fn room_for(cores: usize, memory: usize) -> usize { cores.min(memory.saturating_sub(6_500) / 3_000).clamp(2, SERVERS.len()) }
+#[cfg(test)] #[test] fn leaves_memory_for_the_rest() { for (cores, memory, n) in [(4, 8_192, 2), (2, 16_384, 2), (4, 15_600, 3), (10, 16_384, 3), (10, 24_576, 6), (12, 32_768, 8), (32, 131_072, 8)] { assert_eq!(room_for(cores, memory), n, "{cores} {memory}") } }
 const REST: Duration = Duration::from_secs(1800);
 impl Server {
     fn open() -> Result<Server, String> {
