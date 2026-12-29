@@ -361,14 +361,14 @@ impl Run {
         if let Ok(s) = std::fs::read_to_string(&at) { return s }
         let (asks, words) = queries(problem, decl);
         if asks.is_empty() { return String::new() }
-        let (from, found) = match leansearch::search(&asks.iter().map(|q| &**q).collect::<Vec<_>>(), 8) {
-            Ok(f) => ("LeanSearch".to_string(), f),
-            Err(e) => (format!("Mathlib on this computer, LeanSearch failed: {e}"), vec![lean::search(&words, 12)]),
+        let (failed, found) = match leansearch::search(&asks.iter().map(|q| &**q).collect::<Vec<_>>(), 8) {
+            Ok(f) => (String::new(), f),
+            Err(e) => (e, vec![lean::search(&words, 12)]),
         };
         let got = gather(&found);
-        self.note("Planner", "search", &format!("{}: {} ({from})", short(name), got.len()));
+        self.note("Planner", "search", &format!("{}: {} ({})", short(name), got.len(), if failed.is_empty() { "LeanSearch".into() } else { format!("Mathlib on this computer, LeanSearch failed: {failed}") }));
         let s = got.join("\n");
-        let _ = std::fs::write(&at, &s);
+        if failed.is_empty() { let _ = std::fs::write(&at, &s); }
         s
     }
     fn plan(&self, who: usize, name: &str, more: &str, tries: usize) -> Res<Option<Plan>> {
