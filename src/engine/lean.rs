@@ -2,7 +2,7 @@ use super::{graph::Raw, json::{parse, V}, proc::{self, Talk}, store};
 use std::{fs, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Mutex}, time::{Duration, Instant}};
 
 const EXPORT: &str = include_str!("../../assets/Export.lean");
-const LIMIT: Duration = Duration::from_secs(1200);
+const LIMIT: Duration = Duration::from_secs(3600);
 
 pub fn home() -> PathBuf { std::env::home_dir().unwrap_or_default().join(".galoa-app") }
 pub fn wipe() { let _ = fs::remove_dir_all(home()); }
